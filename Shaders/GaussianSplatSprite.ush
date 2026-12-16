@@ -1,0 +1,35 @@
+// Gaussian splat sprites for Niagara: the same falloff the web demo's splat renderer uses,
+// with the optional toon banding (flat body, hot core on bright splats, ink rim).
+//
+// Material: Translucent, Unlit, Used with Niagara Sprites. Two Custom nodes:
+//
+// --- Custom node "SplatAlpha" (Output Type CMOT Float1) -> multiply by Particle Color.A -> Opacity
+// Inputs: UV (TexCoord 0), Toon (scalar param, 1 = toon look)
+float2 d = (UV - 0.5) * 6.0;               // the quad spans +-3 sigma
+float r2 = dot(d, d);
+float g = exp(-0.5 * r2);
+if (Toon > 0.5)
+{
+	float r = sqrt(r2);
+	float aa = max(fwidth(r), 0.02);
+	float body = 1.0 - smoothstep(1.55 - aa, 1.55 + aa, r);
+	float edge = (1.0 - smoothstep(1.8 - aa, 1.8 + aa, r)) - body;
+	g = body + edge * 0.6;
+}
+return g;
+
+// --- Custom node "SplatColor" (Output Type CMOT Float3) -> Emissive Color
+// Inputs: UV (TexCoord 0), Color (Particle Color RGB, values above 1 are fine and drive bloom), Toon
+//
+// float r = length((UV - 0.5) * 6.0);
+// if (Toon < 0.5) return Color;
+// float lum = dot(Color, float3(0.3, 0.59, 0.11));
+// float core = (1.0 - smoothstep(0.55, 0.65, r)) * smoothstep(1.4, 3.2, lum);
+// float edge = smoothstep(1.5, 1.6, r);
+// float3 hot = lerp(Color, lum + Color * 0.35, 0.55) * 1.2;
+// float3 ink = Color / (1.0 + lum) * 0.45;
+// return lerp(lerp(Color, hot, core), ink, edge);
+//
+// Niagara sprite renderer settings that make these behave like splats:
+//   Sort Mode = View Depth (back to front), Alignment = Velocity Aligned for streaks,
+//   non-uniform Sprite Size (X long, Y thin) for anisotropic needles, Facing = Face Camera Plane.

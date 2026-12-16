@@ -1,0 +1,1278 @@
+#include "SFSpellFX.h"
+
+#include "Camera/PlayerCameraManager.h"
+#include "Components/LightComponent.h"
+#include "Components/PointLightComponent.h"
+#include "Engine/DirectionalLight.h"
+#include "Engine/PostProcessVolume.h"
+#include "Engine/World.h"
+#include "EngineUtils.h"
+#include "GameFramework/Actor.h"
+#include "HAL/PlatformTime.h"
+#include "Kismet/GameplayStatics.h"
+#include "SFSplatComponent.h"
+
+namespace
+{
+float Rand(float A, float B) { return FMath::FRandRange(A, B); }
+float Rn(float S) { return (FMath::FRand() * 2.f - 1.f) * S; }
+FVector3f Sph() { return FVector3f(FMath::VRand()); }
+FVector3f Up(const FVector3f& V, float Z) { return V + FVector3f(0.f, 0.f, Z); }
+FLinearColor L(const TCHAR* Hex, float K = 1.f)
+{
+	const FLinearColor C = FLinearColor::FromSRGBColor(FColor::FromHex(Hex));
+	return FLinearColor(C.R * K, C.G * K, C.B * K, 1.f);
+}
+float LVS(int32 Lv) { return Lv >= 3 ? 1.55f : Lv == 2 ? 1.25f : 1.f; }
+
+struct FRampSet
+{
+	FSplatRamp Fire, Smoke, Ice, Bolt, Heal, Holy, Voidr;
+};
+struct FStop
+{
+	float T;
+	const TCHAR* Hex;
+	float K;
+};
+FSplatRamp MakeRamp(std::initializer_list<FStop> Stops)
+{
+	FSplatRamp R;
+	for (const FStop& S : Stops)
+	{
+		R.T[R.Num] = S.T;
+		R.C[R.Num] = L(S.Hex, S.K);
+		++R.Num;
+	}
+	return R;
+}
+const FRampSet& Ramps()
+{
+	static const FRampSet Set = [] {
+		FRampSet X;
+		X.Fire = MakeRamp({{0.f, TEXT("#fff3d6"), 6.f}, {.12f, TEXT("#ffd27a"), 3.6f}, {.35f, TEXT("#ff7a1f"), 2.2f}, {.6f, TEXT("#c2300c"), 1.1f}, {.82f, TEXT("#3a1208"), .45f}, {1.f, TEXT("#141011"), .3f}});
+		X.Smoke = MakeRamp({{0.f, TEXT("#5a4a40"), .55f}, {.3f, TEXT("#2b2522"), .5f}, {1.f, TEXT("#121114"), .4f}});
+		X.Ice = MakeRamp({{0.f, TEXT("#ffffff"), 3.4f}, {.3f, TEXT("#9fe4ff"), 2.f}, {1.f, TEXT("#3a7fd6"), .9f}});
+		X.Bolt = MakeRamp({{0.f, TEXT("#ffffff"), 6.f}, {.4f, TEXT("#c9b6ff"), 3.4f}, {1.f, TEXT("#5a3cff"), 1.4f}});
+		X.Heal = MakeRamp({{0.f, TEXT("#fff9c2"), 3.2f}, {.4f, TEXT("#8dff8a"), 2.1f}, {1.f, TEXT("#1f9e5a"), .8f}});
+		X.Holy = MakeRamp({{0.f, TEXT("#ffffff"), 6.f}, {.35f, TEXT("#ffe08a"), 3.2f}, {1.f, TEXT("#c07a1e"), 1.f}});
+		X.Voidr = MakeRamp({{0.f, TEXT("#d98cff"), 2.8f}, {.25f, TEXT("#6a1fb0"), 1.1f}, {.55f, TEXT("#1a0626"), .5f}, {1.f, TEXT("#050208"), .35f}});
+		return X;
+	}();
+	return Set;
+}
+} // namespace
+
+FVector3f FSFFxCast::Hand(const FVector3f& Toward) const
+{
+	FVector3f P = CasterFeet + FVector3f(0.f, 0.f, CasterH * .68f);
+	FVector3f D = Toward - P;
+	D.Z = 0.f;
+	if (D.SizeSquared() > 1e-6f) P += D.GetSafeNormal() * .28f;
+	return P;
+}
+
+// ------------------------------------------------------------------ setup and per-frame
+void FSFSpellFX::Init(AActor* InOwner, USFSplatComponent* InSplats, APostProcessVolume* InPPV, TFunction<void(float)> InShake)
+{
+	Owner = InOwner;
+	Splats = InSplats;
+	PPV = InPPV;
+	ShakeFn = MoveTemp(InShake);
+	if (UWorld* W = Owner ? Owner->GetWorld() : nullptr)
+	{
+		for (TActorIterator<ADirectionalLight> It(W); It; ++It)
+		{
+			SunActor = *It;
+			if (ULightComponent* LC = It->GetLightComponent()) SunBase = LC->Intensity;
+			break;
+		}
+	}
+}
+
+void FSFSpellFX::Tick(float Dt)
+{
+	Now += Dt;
+	{
+		TArray<FEvent> Due;
+		for (int32 i = Events.Num() - 1; i >= 0; --i)
+			if (Events[i].T <= Now) { Due.Add(MoveTemp(Events[i])); Events.RemoveAt(i); }
+		for (int32 i = Due.Num() - 1; i >= 0; --i) if (Due[i].Fn) Due[i].Fn();
+	}
+	{
+		TArray<FTween> Run = MoveTemp(Tweens);
+		Tweens.Reset();
+		for (FTween& Tw : Run)
+		{
+			if (Now < Tw.T0) { Tweens.Add(MoveTemp(Tw)); continue; }
+			const float Step = Tw.Age == 0.f ? FMath::Min(Dt, Now - Tw.T0 + 1e-4f) : Dt;
+			Tw.Age += Step;
+			const float K = FMath::Min(1.f, Tw.Age / FMath::Max(Tw.Dur, 1e-4f));
+			Tw.Fn(K, Step);
+			if (K < 1.f) Tweens.Add(MoveTemp(Tw));
+		}
+	}
+
+	// spell lights
+	const float LightScale = FMath::Max(SunBase > 0.f ? SunBase : 8.f, 2.f) / 2.4f * 1.6f;
+	for (FLight& S : Lights)
+	{
+		if (!S.L) continue;
+		if (S.bActive) { S.Age += Dt; if (S.Age >= S.Life) S.bActive = false; }
+		if (!S.bActive) { S.L->SetIntensity(0.f); S.L->SetVisibility(false); continue; }
+		if (S.Follow.IsValid()) S.Pos = *S.Follow;
+		const float U = S.Age / S.Life;
+		const float Env = FMath::Min(1.f, S.Age / FMath::Max(S.Attack, 1e-3f)) * FMath::Pow(1.f - U, S.Curve);
+		const float I = S.I * Env * (1.f - S.Flicker * FMath::FRand());
+		S.L->SetVisibility(true);
+		S.L->SetWorldLocation(FVector(S.Pos) * 100.f);
+		S.L->SetIntensity(I * LightScale);
+	}
+
+	// hit-stop runs on real time
+	if (HitStopEnd > 0.0 && FPlatformTime::Seconds() >= HitStopEnd)
+	{
+		HitStopEnd = 0.0;
+		if (Owner) UGameplayStatics::SetGlobalTimeDilation(Owner, 1.f);
+	}
+	// darken the sun during big casts
+	if (EnvDimUntil > 0.f && Now >= EnvDimUntil) { EnvDimT = 1.f; EnvDimUntil = -1.f; }
+	EnvDim += (EnvDimT - EnvDim) * (1.f - FMath::Exp(-4.f * Dt));
+	if (SunActor.IsValid() && SunBase > 0.f)
+		if (ULightComponent* LC = SunActor->GetLightComponent()) LC->SetIntensity(SunBase * EnvDim);
+	// lens fringe kick on impacts
+	FringeV *= FMath::Exp(-5.f * Dt);
+	if (PPV)
+	{
+		PPV->Settings.bOverride_SceneFringeIntensity = true;
+		PPV->Settings.SceneFringeIntensity = FMath::Min(5.f, FringeV * 2.5f);
+	}
+}
+
+void FSFSpellFX::Flight(float T0, const FVector3f& From, const FVector3f& To, float Dur, float Arc, TFunction<void(const FVector3f&, float, const FVector3f&, float)> InStep)
+{
+	const FVector3f D = To - From;
+	const FVector3f Dir = D.GetSafeNormal();
+	During(T0, Dur, [From, D, Dir, Arc, Step = MoveTemp(InStep)](float K, float Dt) {
+		FVector3f P = From + D * K;
+		P.Z += Arc * 4.f * K * (1.f - K);
+		Step(P, Dt, Dir, K);
+	});
+}
+
+FSFSpellFX::FLight* FSFSpellFX::Light(const FLightDesc& D)
+{
+	FLight* Slot = nullptr;
+	for (FLight& S : Lights) if (!S.bActive && S.bShadow == D.bShadow) { Slot = &S; break; }
+	if (!Slot) for (FLight& S : Lights) if (!S.bActive) { Slot = &S; break; }
+	if (!Slot && Lights.Num() < 8 && Owner)
+	{
+		FLight NewL;
+		NewL.bShadow = Lights.Num() < 2;
+		UPointLightComponent* PL = NewObject<UPointLightComponent>(Owner);
+		PL->SetMobility(EComponentMobility::Movable);
+		PL->SetUsingAbsoluteLocation(true);
+		PL->SetIntensityUnits(ELightUnits::Candelas);
+		PL->SetIntensity(0.f);
+		PL->SetAttenuationRadius(1000.f);
+		PL->SetSourceRadius(6.f);
+		PL->SetCastShadows(NewL.bShadow);
+		PL->RegisterComponent();
+		Owner->AddInstanceComponent(PL);
+		NewL.L = PL;
+		Lights.Add(NewL);
+		Slot = &Lights.Last();
+	}
+	if (!Slot)
+	{
+		float Best = TNumericLimits<float>::Max();
+		for (FLight& S : Lights)
+		{
+			const float Energy = S.I * (1.f - S.Age / S.Life);
+			if (Energy < Best) { Best = Energy; Slot = &S; }
+		}
+	}
+	if (!Slot || !Slot->L) return nullptr;
+	Slot->bActive = true;
+	Slot->Age = 0.f;
+	Slot->Life = D.Life;
+	Slot->I = D.I;
+	Slot->Attack = D.Attack;
+	Slot->Curve = D.Curve;
+	Slot->Flicker = D.Flicker;
+	Slot->Follow = D.Follow;
+	Slot->Pos = D.Follow.IsValid() ? *D.Follow : D.Pos;
+	const float M = FMath::Max3(D.Color.R, D.Color.G, D.Color.B);
+	Slot->L->SetLightColor(M > 1e-3f ? FLinearColor(D.Color.R / M, D.Color.G / M, D.Color.B / M) : FLinearColor::White);
+	return Slot;
+}
+
+void FSFSpellFX::Shake(float A) { if (ShakeFn) ShakeFn(A * 1.6f); }
+
+void FSFSpellFX::HitStop(float Sec)
+{
+	if (!Owner) return;
+	UGameplayStatics::SetGlobalTimeDilation(Owner, .04f);
+	HitStopEnd = FMath::Max(HitStopEnd, FPlatformTime::Seconds() + Sec);
+}
+
+void FSFSpellFX::DimEnv(float To, float Hold)
+{
+	EnvDimT = To;
+	EnvDimUntil = Now + Hold;
+}
+
+void FSFSpellFX::CamBasis(FVector3f& Right, FVector3f& Upv) const
+{
+	Right = FVector3f(1.f, 0.f, 0.f);
+	Upv = FVector3f(0.f, 0.f, 1.f);
+	if (!Owner) return;
+	if (APlayerCameraManager* Cam = UGameplayStatics::GetPlayerCameraManager(Owner, 0))
+	{
+		const FQuat Q = Cam->GetCameraRotation().Quaternion();
+		Right = FVector3f(Q.GetRightVector());
+		Upv = FVector3f(Q.GetUpVector());
+	}
+}
+
+// ------------------------------------------------------------------ building blocks
+void FSFSpellFX::Emit(const FSplat& S) { if (Splats) Splats->Add(S); }
+
+void FSFSpellFX::Glyph(const FVector3f& C, float Radius, const FLinearColor& Col, float Life, float Spin)
+{
+	const int32 N = FMath::RoundToInt(46.f * Radius);
+	for (int32 i = 0; i < N; ++i)
+	{
+		const float Ang = i / static_cast<float>(N) * UE_TWO_PI;
+		Emit(FSplat(Up(C, .03f)).Lifetime(Life).Rad(.07f).Stretch(.18f, 2).Color(Col).Alpha(.85f).Fade(.2f, .7f)
+			  .Motion(ESplatFn::Orbit, C).Param(0, Ang).Param(1, Radius).Param(2, Spin));
+	}
+	for (int32 i = 0; i < 6; ++i)
+	{
+		const float Ang = i / 6.f * UE_TWO_PI;
+		Emit(FSplat(Up(C, .035f)).Lifetime(Life).Rad(.045f).Stretch(.25f, 2).Color(Col).Alpha(.8f).Fade(.2f, .7f)
+			  .Motion(ESplatFn::Orbit, C).Param(0, Ang).Param(1, Radius * .55f).Param(2, -Spin * 1.6f));
+	}
+}
+
+float FSFSpellFX::Charge(float T, const FSFFxCast& C, const FSplatRamp& Rmp, const FLinearColor& GlyphCol, float Dur)
+{
+	At(T, [this, C, &Rmp, GlyphCol, Dur] {
+		const FVector3f Base = C.CasterFeet;
+		const float HandZ = C.CasterFeet.Z + C.CasterH * .68f;
+		Glyph(Base, .75f, GlyphCol, Dur + .35f);
+		FLightDesc D;
+		D.Pos = Up(Base, .5f);
+		D.Color = GlyphCol;
+		D.I = 11.f;
+		D.Life = Dur + .4f;
+		D.Attack = .35f;
+		D.Curve = 1.5f;
+		Light(D);
+		for (int32 i = 0; i < 80; ++i)
+		{
+			const float Ang = FMath::FRand() * UE_TWO_PI;
+			Emit(FSplat(FVector3f(Base.X, Base.Y, Base.Z + Rand(0.f, 1.4f))).Lifetime(Dur * Rand(.7f, 1.f)).Delay(Rand(0.f, Dur * .3f)).Rad(Rand(.025f, .05f), .02f)
+				  .WithRamp(Rmp).Alpha(.9f).Fade(.2f, .7f).Motion(ESplatFn::ChargeSpiral, Base)
+				  .Param(0, Ang).Param(1, Rand(.9f, 1.5f)).Param(2, Rand(3.f, 6.f) * (FMath::FRand() < .5f ? -1.f : 1.f)).Param(3, HandZ));
+		}
+	});
+	return T + Dur;
+}
+
+void FSFSpellFX::Flash(const FVector3f& P, float R, const FLinearColor& Col, float Life)
+{
+	Emit(FSplat(P).Lifetime(Life).Rad(R, R * 1.3f).Color(Col).Alpha(.75f).Fade(0.f, 0.f));
+}
+
+void FSFSpellFX::Explode(const FVector3f& C, float S)
+{
+	const FRampSet& R = Ramps();
+	HitStop(.07f);
+	Fringe(1.2f);
+	Flash(C, .8f * S, L(TEXT("#fff1d0"), 3.5f));
+	FLightDesc D1;
+	D1.Pos = Up(C, .45f);
+	D1.Color = L(TEXT("#ffb060"));
+	D1.I = 72.f * S;
+	D1.Life = 1.1f;
+	D1.bShadow = true;
+	D1.Curve = 2.2f;
+	D1.Attack = .02f;
+	Light(D1);
+	FLightDesc D2;
+	D2.Pos = Up(C, .15f);
+	D2.Color = L(TEXT("#ff5a1a"));
+	D2.I = 14.f;
+	D2.Life = 2.8f;
+	D2.Curve = 1.f;
+	D2.Flicker = .35f;
+	D2.Attack = .3f;
+	Light(D2);
+	for (int32 i = 0; i < 650; ++i)
+	{
+		FVector3f V = Sph();
+		V.Z = FMath::Abs(V.Z) * .9f + .1f;
+		const float Sp = Rand(1.2f, 4.2f) * S;
+		Emit(FSplat(C + FVector3f(Rn(.1f), Rn(.1f), Rn(.1f))).Vel(V * Sp).Damp(3.4f).Grav(1.4f).Lifetime(Rand(.45f, 1.1f))
+			  .Rad(Rand(.045f, .08f) * S, Rand(.12f, .24f) * S).Stretch(1.7f, 1).WithRamp(R.Fire).Alpha(Rand(.55f, .9f)).Fade(.03f, .4f));
+	}
+	for (int32 i = 0; i < 240; ++i)
+	{
+		FVector3f V = Sph();
+		V.Z = FMath::Abs(V.Z);
+		const float Sp = Rand(.4f, 1.8f) * S;
+		Emit(FSplat(C).Vel(V * Sp).Damp(2.f).Grav(.9f).Lifetime(Rand(1.4f, 2.6f)).Delay(Rand(.05f, .3f)).Rad(.1f * S, Rand(.3f, .5f) * S)
+			  .WithRamp(R.Smoke).Alpha(.5f).Fade(.15f, .45f));
+	}
+	for (int32 i = 0; i < 150; ++i)
+	{
+		FVector3f V = Sph();
+		V.Z = FMath::Abs(V.Z) * 1.2f + .2f;
+		const float Sp = Rand(3.5f, 8.f);
+		Emit(FSplat(C).Vel(V * Sp).Damp(.9f).Grav(-9.f).Lifetime(Rand(.5f, 1.1f)).Rad(.018f, .012f).Stretch(6.f, 1).Color(L(TEXT("#ffb35a"), 4.f)).Alpha(1.f).Fade(0.f, .6f));
+	}
+	for (int32 i = 0; i < 90; ++i)
+	{
+		const float Ang = i / 90.f * UE_TWO_PI;
+		const float Sp = 5.f * S;
+		Emit(FSplat(Up(C, -.3f)).Vel(FVector3f(FMath::Cos(Ang) * Sp, FMath::Sin(Ang) * Sp, 0.f)).Damp(4.5f).Lifetime(.55f).Rad(.08f, .16f).Stretch(.2f, 2)
+			  .Color(L(TEXT("#ff9a40"), 2.4f)).Alpha(.7f).Fade(0.f, .2f));
+	}
+}
+
+void FSFSpellFX::Sparks(const FVector3f& C, const FLinearColor& Col, int32 N, float Sp)
+{
+	for (int32 i = 0; i < N; ++i)
+	{
+		const FVector3f V = Sph();
+		const float S = Rand(Sp * .4f, Sp);
+		Emit(FSplat(C).Vel(FVector3f(V.X * S, V.Y * S, V.Z * S + 1.f)).Damp(1.5f).Grav(-7.f).Lifetime(Rand(.25f, .6f)).Rad(.016f).Stretch(5.f, 1).Color(Col).Alpha(1.f).Fade(0.f, .5f));
+	}
+}
+
+void FSFSpellFX::Dust(const FVector3f& P, int32 N)
+{
+	for (int32 i = 0; i < N; ++i)
+	{
+		const float A = FMath::FRand() * UE_TWO_PI, S = Rand(.4f, 1.1f);
+		Emit(FSplat(Up(P, .05f)).Vel(FVector3f(FMath::Cos(A) * S, FMath::Sin(A) * S, Rand(.1f, .5f))).Damp(4.f).Lifetime(Rand(.4f, .8f)).Rad(.05f, .14f)
+			  .Color(L(TEXT("#8a7558"), .8f)).Alpha(.45f).Fade(.1f, .3f));
+	}
+}
+
+void FSFSpellFX::FireColumn(const FVector3f& C)
+{
+	const FRampSet& R = Ramps();
+	for (int32 i = 0; i < 140; ++i)
+		Emit(FSplat(FVector3f(C.X + Rn(.12f), C.Y + Rn(.12f), C.Z - .1f)).Vel(FVector3f(Rn(.3f), Rn(.3f), Rand(2.2f, 3.6f))).Damp(1.6f).Grav(.3f).Delay(Rand(0.f, .18f))
+			  .Lifetime(Rand(.7f, 1.2f)).Rad(.08f, Rand(.18f, .3f)).WithRamp(R.Fire).Alpha(.75f).Fade(.03f, .35f));
+	for (int32 i = 0; i < 90; ++i)
+	{
+		const float A = FMath::FRand() * UE_TWO_PI, Sp = Rand(.5f, 1.3f);
+		Emit(FSplat(Up(C, 1.5f)).Vel(FVector3f(FMath::Cos(A) * Sp, FMath::Sin(A) * Sp, Rand(-.1f, .4f))).Damp(1.8f).Grav(.25f).Delay(Rand(.25f, .45f))
+			  .Lifetime(Rand(1.4f, 2.4f)).Rad(.14f, Rand(.35f, .55f)).WithRamp(R.Smoke).Alpha(.5f).Fade(.15f, .45f));
+	}
+}
+
+void FSFSpellFX::Scorch(const FVector3f& P, float Sc)
+{
+	for (int32 i = 0; i < 7; ++i)
+		Emit(FSplat(FVector3f(P.X + Rn(.32f * Sc), P.Y + Rn(.32f * Sc), P.Z)).Lifetime(Rand(5.f, 7.f)).Delay(.1f).Rad(Rand(.1f, .18f) * Sc).Stretch(.12f, 2)
+			  .Color(L(TEXT("#120805"), .5f)).Alpha(.7f).Fade(.05f, .75f));
+}
+
+void FSFSpellFX::FrostCircle(const FVector3f& C)
+{
+	for (int32 i = 0; i < 70; ++i)
+	{
+		const float A = i / 70.f * UE_TWO_PI;
+		Emit(FSplat(Up(C, .04f)).Vel(FVector3f(FMath::Cos(A) * 2.6f, FMath::Sin(A) * 2.6f, 0.f)).Damp(3.2f).Lifetime(2.2f).Rad(.09f, .13f).Stretch(.15f, 2)
+			  .Color(L(TEXT("#dff4ff"), 1.4f)).Alpha(.6f).Fade(.02f, .6f));
+	}
+	for (int32 i = 0; i < 20; ++i)
+	{
+		const float A = i / 20.f * UE_TWO_PI, Rr = .8f;
+		const FVector3f Ax = FVector3f(FMath::Cos(A) * .5f, FMath::Sin(A) * .5f, 1.f).GetSafeNormal();
+		Emit(FSplat(FVector3f(C.X + FMath::Cos(A) * Rr, C.Y + FMath::Sin(A) * Rr, C.Z + .12f)).Delay(.12f).Lifetime(1.8f).Rad(.03f).Stretch(5.f, 2, Ax)
+			  .Color(L(TEXT("#c8eeff"), 2.2f)).Alpha(.85f).Fade(.05f, .7f).Motion(ESplatFn::Grow).Param(0, .1f));
+	}
+}
+
+void FSFSpellFX::Snow(const FVector3f& C)
+{
+	for (int32 i = 0; i < 110; ++i)
+		Emit(FSplat(FVector3f(C.X + Rn(1.3f), C.Y + Rn(1.3f), C.Z + Rand(1.2f, 3.f))).Vel(FVector3f(0.f, 0.f, -Rand(.4f, .8f))).Lifetime(Rand(1.6f, 2.6f)).Delay(Rand(0.f, .6f))
+			  .Rad(Rand(.015f, .03f)).Color(L(TEXT("#ffffff"), 1.6f)).Alpha(.9f).Fade(.15f, .7f).Motion(ESplatFn::Sway).Param(0, FMath::FRand() * 6.f).Param(1, 2.f).Param(2, .3f));
+}
+
+TArray<FVector3f> FSFSpellFX::BoltPts(const FVector3f& A, const FVector3f& B, int32 Segs, float Jag) const
+{
+	const FVector3f D = B - A;
+	const float L0 = D.Size();
+	const FVector3f Dir = D.GetSafeNormal();
+	FVector3f P1 = FVector3f::CrossProduct(Dir, FVector3f(0.f, 0.f, 1.f));
+	if (P1.SizeSquared() < 1e-4f) P1 = FVector3f(1.f, 0.f, 0.f);
+	P1.Normalize();
+	const FVector3f P2 = FVector3f::CrossProduct(Dir, P1).GetSafeNormal();
+	TArray<FVector3f> Pts;
+	Pts.Add(A);
+	for (int32 i = 1; i < Segs; ++i)
+	{
+		const float T = i / static_cast<float>(Segs);
+		const float Env = FMath::Sin(UE_PI * T) * Jag * FMath::Min(1.f, L0 / 2.f);
+		Pts.Add(A + D * T + P1 * Rn(Env) + P2 * Rn(Env));
+	}
+	Pts.Add(B);
+	return Pts;
+}
+
+void FSFSpellFX::DrawBolt(const TArray<FVector3f>& Pts, float W, float Life, bool bGlow)
+{
+	for (int32 i = 0; i + 1 < Pts.Num(); ++i)
+	{
+		FVector3f D = Pts[i + 1] - Pts[i];
+		const float Len = D.Size();
+		if (Len < 1e-4f) continue;
+		D /= Len;
+		const int32 N = FMath::Max(1, FMath::CeilToInt(Len / .14f));
+		const float StepL = Len / N;
+		for (int32 k = 0; k < N; ++k)
+		{
+			const FVector3f P = Pts[i] + D * ((k + .5f) * StepL);
+			Emit(FSplat(P).Lifetime(Life).Rad(W).Stretch(StepL * .62f / W, 2, D).Color(L(TEXT("#f4f0ff"), 6.f)).Alpha(1.f).Fade(0.f, .35f).Flicker(.35f));
+			if (bGlow && k % 2 == 0) Emit(FSplat(P).Lifetime(Life * 1.4f).Rad(.14f).Color(L(TEXT("#7a5cff"), 2.2f)).Alpha(.16f).Fade(0.f, .3f));
+		}
+	}
+}
+
+void FSFSpellFX::Crawl(float T, const FVector3f& C, int32 N)
+{
+	for (int32 j = 0; j < N; ++j)
+		At(T + j * .06f, [this, C] { DrawBolt(BoltPts(C + Sph() * .3f, C + Sph() * .3f, 5, .15f), .012f, .09f, false); });
+}
+
+void FSFSpellFX::RockBurst(const FVector3f& P, int32 N, float S, float Upv)
+{
+	for (int32 i = 0; i < N; ++i)
+	{
+		const FVector3f V = Sph();
+		Emit(FSplat(FVector3f(P.X + Rn(.3f), P.Y + Rn(.3f), P.Z)).Vel(FVector3f(Rn(1.1f) * S, Rn(1.1f) * S, Rand(2.4f, 4.4f) * S * Upv)).Grav(-12.f).Damp(.5f)
+			  .Lifetime(Rand(.5f, .95f)).Rad(Rand(.035f, .06f) * S).Stretch(Rand(.6f, 1.7f), 2, V)
+			  .Color(L(FMath::FRand() < .5f ? TEXT("#6d5a48") : TEXT("#8a7a68"), Rand(.7f, 1.1f))).Alpha(1.f).Fade(0.f, .7f));
+	}
+}
+
+void FSFSpellFX::GroundImpact(const FVector3f& P, float S, const FLinearColor& Col)
+{
+	Shake(.4f * S);
+	HitStop(.08f);
+	Fringe(.8f);
+	FLightDesc D;
+	D.Pos = Up(P, .4f);
+	D.Color = Col;
+	D.I = 32.f * S;
+	D.Life = .5f;
+	D.bShadow = true;
+	D.Attack = .01f;
+	Light(D);
+	for (int32 i = 0; i < 70; ++i)
+	{
+		const float A = i / 70.f * UE_TWO_PI, Sp = Rand(2.5f, 4.f) * S;
+		Emit(FSplat(Up(P, .06f)).Vel(FVector3f(FMath::Cos(A) * Sp, FMath::Sin(A) * Sp, Rand(.1f, .5f))).Damp(3.5f).Lifetime(Rand(.6f, 1.f)).Rad(.08f, .2f)
+			  .Color(L(TEXT("#8a7558"), .8f)).Alpha(.45f).Fade(.05f, .35f));
+	}
+	for (int32 i = 0; i < 50; ++i)
+	{
+		const float A = i / 50.f * UE_TWO_PI;
+		Emit(FSplat(Up(P, .05f)).Vel(FVector3f(FMath::Cos(A) * 5.f * S, FMath::Sin(A) * 5.f * S, 0.f)).Damp(5.f).Lifetime(.5f).Rad(.05f, .1f).Stretch(.2f, 2)
+			  .Color(Col * 1.5f).Alpha(.6f).Fade(0.f, .25f));
+	}
+	RockBurst(P, FMath::RoundToInt(40.f * S), S);
+	for (int32 i = 0; i < 10; ++i)
+	{
+		const float A = FMath::FRand() * UE_TWO_PI;
+		Emit(FSplat(FVector3f(P.X + FMath::Cos(A) * .35f, P.Y + FMath::Sin(A) * .35f, P.Z + .03f)).Lifetime(Rand(3.f, 4.5f)).Rad(.018f)
+			  .Stretch(12.f, 2, FVector3f(FMath::Cos(A), FMath::Sin(A), 0.f)).Color(L(TEXT("#1a120c"), .6f)).Alpha(.8f).Fade(.02f, .7f));
+	}
+}
+
+void FSFSpellFX::Dome(const FSFFxHit& H, float S)
+{
+	const FVector3f C0 = Up(H.Feet, H.H * .45f);
+	const float R = .62f * H.H / 1.25f;
+	const int32 N = FMath::RoundToInt(110.f * S);
+	for (int32 i = 0; i < N; ++i)
+	{
+		const float Y = 1.f - 2.f * (i + .5f) / N;
+		if (Y < -.35f) continue;
+		const float Rr = FMath::Sqrt(1.f - Y * Y), Ph = i * 2.39996f;
+		const FVector3f Nrm(FMath::Cos(Ph) * Rr, FMath::Sin(Ph) * Rr, Y);
+		Emit(FSplat(C0 + Nrm * R).Delay((Y + .35f) * .3f).Lifetime(1.25f).Rad(.075f).Stretch(.2f, 2, Nrm)
+			  .Color(i % 3 ? L(TEXT("#9fe8ff"), 2.1f) : L(TEXT("#ffe7a0"), 2.6f)).Alpha(.55f).Fade(.15f, .6f).Motion(ESplatFn::Grow).Param(0, .12f));
+	}
+	Glyph(H.Feet, .55f, L(TEXT("#9fe8ff"), 2.f), 1.4f, 1.6f);
+	FLightDesc D;
+	D.Pos = C0;
+	D.Color = L(TEXT("#9fe8ff"));
+	D.I = 14.f;
+	D.Life = 1.3f;
+	D.Curve = 1.f;
+	D.Attack = .2f;
+	Light(D);
+}
+
+void FSFSpellFX::SunImpact(const FVector3f& T, float S)
+{
+	const FRampSet& R = Ramps();
+	Flash(Up(T, .4f), .8f * S, L(TEXT("#fff6d8"), 5.f), .16f);
+	FLightDesc D;
+	D.Pos = Up(T, .35f);
+	D.Color = L(TEXT("#ffd56a"));
+	D.I = 55.f * S;
+	D.Life = .7f;
+	D.Attack = .01f;
+	Light(D);
+	for (int32 i = 0; i < FMath::RoundToInt(220.f * S); ++i)
+	{
+		const float A = FMath::FRand() * UE_TWO_PI, Rr = FMath::Sqrt(FMath::FRand()) * .38f * S;
+		Emit(FSplat(FVector3f(T.X + FMath::Cos(A) * Rr, T.Y + FMath::Sin(A) * Rr, T.Z + Rand(0.f, 4.5f))).Vel(FVector3f(0.f, 0.f, Rand(.5f, 2.f))).Lifetime(Rand(.4f, .8f))
+			  .Rad(.06f, .16f).Stretch(3.f, 2).WithRamp(R.Holy).Alpha(.5f).Fade(0.f, .3f));
+	}
+	for (int32 i = 0; i < 70; ++i)
+	{
+		const float A = i / 70.f * UE_TWO_PI;
+		Emit(FSplat(Up(T, .05f)).Vel(FVector3f(FMath::Cos(A) * 4.f * S, FMath::Sin(A) * 4.f * S, 0.f)).Damp(4.5f).Lifetime(.6f).Rad(.07f, .14f).Stretch(.2f, 2)
+			  .Color(L(TEXT("#ffd56a"), 3.f)).Alpha(.7f).Fade(0.f, .2f));
+	}
+	for (int32 i = 0; i < 90; ++i)
+		Emit(FSplat(FVector3f(T.X + Rn(.6f), T.Y + Rn(.6f), T.Z + Rand(0.f, .3f))).Vel(FVector3f(0.f, 0.f, Rand(.5f, 1.6f))).Damp(.8f).Delay(Rand(0.f, .4f))
+			  .Lifetime(Rand(.8f, 1.5f)).Rad(.02f).Color(L(TEXT("#ffe9a8"), 4.f)).Alpha(.9f).Flicker(.3f).Fade(.1f, .4f));
+	for (int32 i = 0; i < 30; ++i)
+	{
+		FVector3f V = Sph();
+		V.Z = FMath::Abs(V.Z);
+		Emit(FSplat(FVector3f(T.X + Rn(.8f), T.Y + Rn(.8f), T.Z + Rand(1.f, 2.4f))).Vel(FVector3f(0.f, 0.f, -Rand(.2f, .45f))).Lifetime(Rand(1.8f, 2.8f)).Delay(Rand(0.f, .5f))
+			  .Rad(.045f).Stretch(.3f, 2, V).Color(L(TEXT("#fff2c8"), 2.f)).Alpha(.85f).Fade(.15f, .6f).Motion(ESplatFn::Sway).Param(0, FMath::FRand() * 6.f).Param(1, 2.2f).Param(2, .45f));
+	}
+}
+
+void FSFSpellFX::SunDescend(float T0, const FVector3f& T, float S, bool bDeco)
+{
+	At(T0, [this, T, S, bDeco] {
+		FLightDesc D;
+		D.Pos = Up(T, 3.2f);
+		D.Color = L(TEXT("#ffe3a0"));
+		D.I = (bDeco ? 30.f : 110.f) * S;
+		D.Life = 1.2f;
+		D.bShadow = !bDeco;
+		D.Attack = .3f;
+		D.Curve = 2.f;
+		Light(D);
+		for (int32 r = 0; r < 3; ++r)
+		{
+			const float Y0 = T.Z + 3.2f + r * .7f, Rr = (.75f - r * .15f) * S;
+			const int32 N = bDeco ? 16 : 40;
+			for (int32 i = 0; i < N; ++i)
+			{
+				const float A = i / static_cast<float>(N) * UE_TWO_PI;
+				Emit(FSplat(FVector3f(T.X + FMath::Cos(A) * Rr, T.Y + FMath::Sin(A) * Rr, Y0)).Vel(FVector3f(0.f, 0.f, -(Y0 - T.Z - .1f) / .42f)).Lifetime(.42f).Delay(r * .05f)
+					  .Rad(.05f).Stretch(.25f, 2).Color(L(TEXT("#ffe7a0"), 3.2f)).Alpha(.85f).Fade(.1f, .75f));
+			}
+		}
+	});
+	During(T0, .3f, [this, T, S, bDeco](float K, float) {
+		const float YLow = T.Z + 7.f * (1.f - K);
+		for (int32 i = 0; i < (bDeco ? 8 : 22); ++i)
+			Emit(FSplat(FVector3f(T.X + Rn(.07f), T.Y + Rn(.07f), Rand(YLow, T.Z + 7.f))).Lifetime(.35f).Rad(.055f * S).Stretch(Rand(6.f, 10.f), 2)
+				  .Color(L(TEXT("#fff1c2"), 4.f)).Alpha(.75f).Fade(0.f, .3f));
+	});
+}
+
+// ------------------------------------------------------------------ spells
+float FSFSpellFX::Play(const FSFFxCast& C, TFunction<void(int32)> Land)
+{
+	const FString& Id = C.Id;
+	if (Id == TEXT("fireball")) return Fireball(C, Land);
+	if (Id == TEXT("frost")) return Frost(C, Land);
+	if (Id == TEXT("chain")) return Chain(C, Land);
+	if (Id == TEXT("renewal")) return Renewal(C, Land);
+	if (Id == TEXT("sunlance")) return Sun(C, Land);
+	if (Id == TEXT("sanctuary")) return Sanctuary(C, Land);
+	if (Id == TEXT("shockwave")) return Shockwave(C, Land);
+	if (Id == TEXT("leap")) return Leap(C, Land);
+	if (Id == TEXT("voidbolt")) return Void(C, Land);
+	if (Id == TEXT("hex")) return Hex(C, Land);
+	if (Id == TEXT("slam")) return Slam(C, Land);
+	if (Id == TEXT("bomb")) return Bomb(C, Land);
+	return Melee(C, Land);
+}
+
+float FSFSpellFX::Fireball(const FSFFxCast& C, TFunction<void(int32)> Land)
+{
+	const FRampSet& R = Ramps();
+	const float LS = LVS(C.Lv);
+	const FVector3f To = Up(C.Target, .35f);
+	float T = Charge(0.f, C, R.Fire, L(TEXT("#ff8a30"), 2.4f), .75f);
+	const FVector3f From = C.Hand(To);
+	const float Dur = .4f + (To - From).Size() * .06f;
+	TSharedPtr<FVector3f> Bp = MakeShared<FVector3f>(From);
+	At(T, [this, Bp, Dur] {
+		FLightDesc D;
+		D.Follow = Bp;
+		D.Color = L(TEXT("#ff9a40"));
+		D.I = 40.f;
+		D.Life = Dur + .05f;
+		D.bShadow = true;
+		D.Curve = 0.f;
+		D.Flicker = .15f;
+		Light(D);
+	});
+	TSharedPtr<float> Acc = MakeShared<float>(0.f);
+	Flight(T, From, To, Dur, 1.3f, [this, Bp, Acc, LS, &R](const FVector3f& P, float Dt, const FVector3f& Dir, float) {
+		*Bp = P;
+		{
+			const float A0 = Splats ? Splats->Clock() * 22.f : 0.f;
+			FVector3f P1 = FVector3f::CrossProduct(Dir, FVector3f(0.f, 0.f, 1.f));
+			if (P1.SizeSquared() < .01f) P1 = FVector3f(1.f, 0.f, 0.f);
+			P1.Normalize();
+			const FVector3f P2 = FVector3f::CrossProduct(Dir, P1);
+			for (int32 k = 0; k < 6; ++k)
+			{
+				const float A = A0 + k * UE_PI / 3.f;
+				Emit(FSplat(P + P1 * (FMath::Cos(A) * .16f) + P2 * (FMath::Sin(A) * .16f)).Lifetime(.18f).Rad(.03f, .012f).WithRamp(R.Fire).Alpha(.95f).Fade(0.f, .3f));
+			}
+		}
+		for (int32 i = 0; i < 5; ++i)
+			Emit(FSplat(P + FVector3f(Rn(.05f), Rn(.05f), Rn(.05f))).Lifetime(Rand(.12f, .22f)).Rad(Rand(.07f, .11f) * LS, .03f).WithRamp(R.Fire).Alpha(.9f).Fade(0.f, .3f));
+		*Acc += Dt * 260.f;
+		while (*Acc > 1.f)
+		{
+			*Acc -= 1.f;
+			Emit(FSplat(P + FVector3f(Rn(.08f), Rn(.08f), Rn(.08f)))
+				  .Vel(FVector3f(-Dir.X * Rand(.3f, 1.f) + Rn(.6f), -Dir.Y * Rand(.3f, 1.f) + Rn(.6f), Rn(.6f) + .3f)).Damp(2.2f).Lifetime(Rand(.3f, .7f))
+				  .Rad(Rand(.025f, .05f), .012f).Stretch(2.4f, 1).WithRamp(R.Fire).Alpha(.9f).Fade(0.f, .6f));
+		}
+		if (FMath::FRand() < Dt * 45.f)
+			Emit(FSplat(P).Vel(FVector3f(0.f, 0.f, .3f)).Grav(.5f).Lifetime(Rand(.8f, 1.3f)).Rad(.05f, Rand(.18f, .28f)).WithRamp(R.Smoke).Alpha(.4f).Fade(.2f, .4f));
+	});
+	T += Dur;
+	At(T, [this, C, To, LS, Land, &R] {
+		Explode(To, LS);
+		Shake(.35f * LS);
+		FireColumn(To);
+		for (int32 i = 0; i < C.AoeTiles.Num(); ++i) Scorch(Up(C.AoeTiles[i], .03f), i == 0 ? 1.f : .6f);
+		for (int32 i = 0; i < C.Hits.Num(); ++i) Land(i);
+		for (int32 t = 1; t < C.AoeTiles.Num(); ++t)
+		{
+			const FVector3f P = Up(C.AoeTiles[t], .15f);
+			for (int32 i = 0; i < 70; ++i)
+			{
+				FVector3f V = Sph();
+				V.Z = FMath::Abs(V.Z) * 1.3f;
+				const float S = Rand(.5f, 2.2f);
+				Emit(FSplat(FVector3f(P.X + Rn(.2f), P.Y + Rn(.2f), P.Z)).Vel(V * S).Damp(3.f).Grav(1.2f).Delay(Rand(.04f, .14f)).Lifetime(Rand(.4f, .85f))
+					  .Rad(.045f, Rand(.1f, .18f)).Stretch(1.5f, 1).WithRamp(R.Fire).Alpha(.75f).Fade(.05f, .4f));
+			}
+		}
+		for (const FVector3f& Tile : C.AoeTiles)
+		{
+			const FVector3f P = Up(Tile, .04f);
+			for (int32 i = 0; i < 22; ++i)
+				Emit(FSplat(FVector3f(P.X + Rn(.45f), P.Y + Rn(.45f), P.Z)).Vel(FVector3f(0.f, 0.f, Rand(.15f, .5f))).Damp(.5f).Delay(Rand(.2f, .9f)).Lifetime(Rand(.8f, 1.8f))
+					  .Rad(.018f, .01f).Color(L(TEXT("#ff8a3a"), 3.f)).Alpha(.9f).Flicker(.3f).Fade(.1f, .4f));
+		}
+	});
+	if (C.Lv >= 3 && C.AoeTiles.Num() > 1)
+		for (int32 i = 0; i < 4; ++i)
+		{
+			const FVector3f P = Up(C.AoeTiles[1 + FMath::RandHelper(C.AoeTiles.Num() - 1)], .3f);
+			At(T + .18f + i * .14f, [this, P] { Explode(P, .6f); });
+		}
+	return T + 1.f;
+}
+
+float FSFSpellFX::Frost(const FSFFxCast& C, TFunction<void(int32)> Land)
+{
+	const FRampSet& R = Ramps();
+	if (C.Hits.Num() == 0) return .5f;
+	const float LS = LVS(C.Lv);
+	const FSFFxHit Tgt = C.Hits[0];
+	const FVector3f To = Tgt.Chest();
+	float T = Charge(0.f, C, R.Ice, L(TEXT("#7fd8ff"), 2.2f), .6f);
+	const FVector3f From = C.Hand(To);
+	const float Dur = .2f + (To - From).Size() * .035f;
+	TSharedPtr<FVector3f> Lp = MakeShared<FVector3f>(From);
+	At(T, [this, Lp, Dur] {
+		FLightDesc D;
+		D.Follow = Lp;
+		D.Color = L(TEXT("#8fdcff"));
+		D.I = 22.f;
+		D.Life = Dur + .05f;
+		D.bShadow = true;
+		D.Curve = 0.f;
+		Light(D);
+	});
+	auto Trail = [this, &R](const FVector3f& P, const FVector3f& Dir, int32 N, float Back, float W) {
+		for (int32 i = 0; i < N; ++i)
+		{
+			const float B = Rand(0.f, Back);
+			Emit(FSplat(P - Dir * B + FVector3f(Rn(.03f), Rn(.03f), Rn(.03f))).Vel(FVector3f(Rn(.3f), Rn(.3f), Rn(.3f))).Lifetime(Rand(.15f, .32f)).Rad(W, .015f)
+				  .Stretch(Rand(5.f, 9.f), 2, Dir).WithRamp(R.Ice).Alpha(.95f).Fade(0.f, .2f));
+		}
+	};
+	Flight(T, From, To, Dur, .15f, [this, Lp, Trail](const FVector3f& P, float, const FVector3f& Dir, float) {
+		*Lp = P;
+		Trail(P, Dir, 10, .6f, .03f);
+		for (int32 i = 0; i < 3; ++i)
+			Emit(FSplat(P + FVector3f(Rn(.08f), Rn(.08f), Rn(.08f))).Lifetime(.7f).Rad(.06f, .2f).Color(L(TEXT("#bfe9ff"), .9f)).Alpha(.22f).Fade(.1f, .3f));
+	});
+	T += Dur;
+	At(T, [this, Tgt, To, LS, Land, &R] {
+		Flash(To, .28f, L(TEXT("#e8fbff"), 3.f), .1f);
+		Sparks(To, L(TEXT("#c8f2ff"), 3.f), 40, 4.f);
+		HitStop(.05f);
+		Fringe(.5f);
+		FrostCircle(Tgt.Feet);
+		Snow(Tgt.Feet);
+		FLightDesc D1;
+		D1.Pos = To;
+		D1.Color = L(TEXT("#bfeeff"));
+		D1.I = 80.f;
+		D1.Life = .5f;
+		D1.bShadow = true;
+		D1.Attack = .01f;
+		Light(D1);
+		FLightDesc D2;
+		D2.Pos = Up(Tgt.Feet, .45f);
+		D2.Color = L(TEXT("#5fc8ff"));
+		D2.I = 16.f;
+		D2.Life = 1.7f;
+		D2.Curve = .7f;
+		D2.Attack = .1f;
+		Light(D2);
+		Land(0);
+		Shake(.15f);
+		// crystals erupt, then shatter
+		const FVector3f Base = Tgt.Feet;
+		const int32 NC = FMath::RoundToInt(12.f * LS);
+		TArray<FVector3f> Cc, Ax;
+		TArray<float> Ln;
+		for (int32 i = 0; i < NC; ++i)
+		{
+			const FVector3f A = FVector3f(Rn(.8f), Rn(.8f), Rand(.6f, 1.4f)).GetSafeNormal();
+			const float Len = Rand(.35f, .85f), Rr = Rand(.05f, .08f);
+			const FVector3f Ctr = FVector3f(Base.X + Rn(.32f), Base.Y + Rn(.32f), Base.Z) + A * (Len * .5f);
+			Cc.Add(Ctr);
+			Ax.Add(A);
+			Ln.Add(Len);
+			Emit(FSplat(Ctr).Delay(i * .012f).Lifetime(1.5f).Rad(Rr).Stretch(Len / Rr * .38f, 2, A).Color(L(TEXT("#7cc8ff"), 1.3f)).Alpha(.6f).Fade(0.f, .85f)
+				  .Motion(ESplatFn::Grow).Param(0, .12f));
+			Emit(FSplat(Ctr).Delay(i * .012f).Lifetime(1.5f).Rad(Rr * .4f).Stretch(Len / (Rr * .4f) * .34f, 2, A).Color(L(TEXT("#eafaff"), 3.f)).Alpha(.95f).Fade(0.f, .85f)
+				  .Motion(ESplatFn::Grow).Param(0, .12f));
+		}
+		for (int32 i = 0; i < 150; ++i)
+		{
+			const float A = FMath::FRand() * UE_TWO_PI, S = Rand(.8f, 2.4f);
+			Emit(FSplat(Up(Base, .08f)).Vel(FVector3f(FMath::Cos(A) * S, FMath::Sin(A) * S, Rand(0.f, .2f))).Damp(3.f).Lifetime(Rand(1.2f, 2.f)).Rad(.06f, .2f)
+				  .Color(L(TEXT("#7fb8e8"), .45f)).Alpha(.16f).Fade(.1f, .4f));
+		}
+		At(1.3f, [this, Cc, Ax, Ln, &R] {
+			for (int32 c = 0; c < Cc.Num(); ++c)
+				for (int32 i = 0; i < 12; ++i)
+				{
+					const float Tt = Rand(-.5f, .5f);
+					const FVector3f V = Sph();
+					const float S = Rand(1.f, 3.f);
+					Emit(FSplat(Cc[c] + Ax[c] * (Ln[c] * Tt)).Vel(FVector3f(V.X * S, V.Y * S, FMath::Abs(V.Z) * S + 1.f)).Grav(-9.f).Damp(.6f).Lifetime(Rand(.5f, .9f))
+						  .Rad(.02f).Stretch(4.f, 1).WithRamp(R.Ice).Alpha(.95f).Fade(0.f, .5f));
+				}
+		});
+	});
+	// pierce: the lance carries on through the line
+	FVector3f Prev = To;
+	for (int32 h = 1; h < C.Hits.Num(); ++h)
+	{
+		const FSFFxHit Hh = C.Hits[h];
+		const FVector3f Nx = Hh.Chest();
+		Flight(T, Prev, Nx, .16f, 0.f, [Trail](const FVector3f& P, float, const FVector3f& Dir, float) { Trail(P, Dir, 8, .5f, .028f); });
+		T += .16f;
+		At(T, [this, Hh, Nx, h, Land] {
+			Land(h);
+			Sparks(Nx, L(TEXT("#c8f2ff"), 3.f), 30, 4.f);
+			FrostCircle(Hh.Feet);
+			HitStop(.04f);
+			for (int32 i = 0; i < 6; ++i)
+			{
+				const FVector3f A = FVector3f(Rn(.8f), Rn(.8f), Rand(.6f, 1.4f)).GetSafeNormal();
+				const float Len = Rand(.3f, .6f);
+				Emit(FSplat(Hh.Feet + A * (Len * .5f)).Lifetime(1.3f).Rad(.06f).Stretch(Len / .06f * .38f, 2, A).Color(L(TEXT("#7cc8ff"), 1.3f)).Alpha(.6f).Fade(0.f, .8f)
+					  .Motion(ESplatFn::Grow).Param(0, .12f));
+			}
+		});
+		Prev = Nx;
+	}
+	return T + 1.6f;
+}
+
+float FSFSpellFX::Chain(const FSFFxCast& C, TFunction<void(int32)> Land)
+{
+	const FRampSet& R = Ramps();
+	if (C.Hits.Num() == 0) return .5f;
+	const float BW = 1.f + .18f * (C.Lv - 1);
+	DimEnv(.5f, 1.4f);
+	float T = Charge(0.f, C, R.Bolt, L(TEXT("#a48cff"), 2.6f), .6f);
+	FVector3f Prev = C.Hand(C.Hits[0].Chest());
+	for (int32 i = 0; i < C.Hits.Num(); ++i)
+	{
+		const FSFFxHit Hh = C.Hits[i];
+		const FVector3f B = Hh.Chest();
+		for (int32 r = 0; r < 3; ++r)
+		{
+			At(T, [this, Prev, B, i, r, BW] {
+				const TArray<FVector3f> Pts = BoltPts(Prev, B, 12, .45f);
+				DrawBolt(Pts, (i == 0 ? .032f : .025f) * BW);
+				if (r == 0)
+				{
+					FLightDesc D;
+					D.Pos = FMath::Lerp(Prev, B, .5f);
+					D.Color = L(TEXT("#9a86ff"));
+					D.I = 45.f;
+					D.Life = .25f;
+					D.Flicker = .7f;
+					D.Attack = .01f;
+					Light(D);
+				}
+				for (int32 q = 0; q < 2 && Pts.Num() > 3; ++q)
+				{
+					const int32 J = 1 + FMath::RandHelper(Pts.Num() - 3);
+					const FVector3f Tip = Pts[J] + FVector3f(Rn(.6f), Rn(.6f), Rn(.5f));
+					DrawBolt(BoltPts(Pts[J], Tip, 4, .2f), .014f, .12f, false);
+				}
+			});
+			T += .06f;
+		}
+		At(T, [this, Hh, B, i, Land] {
+			Flash(B, .55f, L(TEXT("#e6dcff"), 5.f), .1f);
+			Sparks(B, L(TEXT("#cbbcff"), 4.f), 45, 5.f);
+			Land(i);
+			Shake(.18f);
+			HitStop(.04f);
+			Fringe(.6f);
+			Scorch(Up(Hh.Feet, .03f), .5f);
+			FLightDesc D;
+			D.Pos = B;
+			D.Color = L(TEXT("#c2b0ff"));
+			D.I = 110.f;
+			D.Life = .38f;
+			D.bShadow = true;
+			D.Flicker = .6f;
+			D.Attack = .01f;
+			D.Curve = 1.5f;
+			Light(D);
+		});
+		Crawl(T, B);
+		Prev = B;
+		T += .14f;
+	}
+	return T + .5f;
+}
+
+float FSFSpellFX::Renewal(const FSFFxCast& C, TFunction<void(int32)> Land)
+{
+	const FRampSet& R = Ramps();
+	float T = Charge(0.f, C, R.Heal, L(TEXT("#9cff9a"), 2.f), .5f);
+	At(T, [this, C, &R] {
+		Glyph(C.Target, C.Aoe >= 2 ? 2.5f : 1.55f, L(TEXT("#b8ff9a"), 2.2f), 1.8f, .6f);
+		for (const FSFFxHit& Hh : C.Hits)
+		{
+			const FVector3f B = Hh.Feet;
+			FLightDesc D;
+			D.Pos = Up(B, .7f);
+			D.Color = L(TEXT("#8dff9a"));
+			D.I = 16.f;
+			D.Life = 1.7f;
+			D.Curve = 1.f;
+			D.Attack = .35f;
+			Light(D);
+			for (int32 i = 0; i < 26; ++i)
+				Emit(FSplat(FVector3f(B.X + Rn(.22f), B.Y + Rn(.22f), B.Z + Rand(.2f, 1.8f))).Vel(FVector3f(0.f, 0.f, Rand(.3f, .8f))).Delay(Rand(0.f, .4f))
+					  .Lifetime(Rand(.8f, 1.3f)).Rad(.06f).Stretch(7.f, 2).Color(L(TEXT("#c9ffb0"), 2.f)).Alpha(.3f).Fade(.25f, .5f));
+			for (int32 i = 0; i < 170; ++i)
+				Emit(FSplat(B).Delay(Rand(0.f, .5f)).Lifetime(Rand(.9f, 1.4f)).Rad(Rand(.03f, .06f), .02f).WithRamp(R.Heal).Alpha(.85f).Fade(.15f, .6f)
+					  .Motion(ESplatFn::HealSpiral, B).Param(0, FMath::FRand() * UE_TWO_PI).Param(1, Rand(.25f, .5f)).Param(2, Rand(3.f, 5.f)).Param(3, Rand(1.2f, 2.f)));
+			for (int32 i = 0; i < 36; ++i)
+				Emit(FSplat(FVector3f(B.X + Rn(.5f), B.Y + Rn(.5f), B.Z + Rand(1.4f, 2.2f))).Vel(FVector3f(0.f, 0.f, -Rand(.3f, .6f))).Delay(Rand(0.f, .6f)).Lifetime(Rand(1.4f, 2.2f))
+					  .Rad(.05f).Stretch(.3f, 2, Sph()).Color(L(FMath::FRand() < .5f ? TEXT("#e9ff9a") : TEXT("#9dff8f"), 1.8f)).Alpha(.8f).Fade(.15f, .6f)
+					  .Motion(ESplatFn::Sway).Param(0, FMath::FRand() * 6.f).Param(1, 3.f).Param(2, .5f));
+		}
+	});
+	T += .55f;
+	At(T, [C, Land] { for (int32 i = 0; i < C.Hits.Num(); ++i) Land(i); });
+	return T + 1.f;
+}
+
+float FSFSpellFX::Sun(const FSFFxCast& C, TFunction<void(int32)> Land)
+{
+	const FRampSet& R = Ramps();
+	const float S = C.Lv >= 3 ? 1.3f : C.Lv == 2 ? 1.12f : 1.f;
+	float T = Charge(0.f, C, R.Holy, L(TEXT("#ffd27a"), 2.4f), .6f);
+	for (const FSFFxHit& Hh : C.Hits) SunDescend(T, Hh.Feet, S, false);
+	if (C.Lv >= 3)
+		for (const FVector3f& P : C.PillarTiles)
+			if (FMath::FRand() < .45f) SunDescend(T, P, .7f, true);
+	T += .32f;
+	At(T, [this, C, S, Land] {
+		Shake(.25f * S);
+		HitStop(.08f);
+		Fringe(.8f);
+		for (const FSFFxHit& Hh : C.Hits) SunImpact(Hh.Feet, S);
+		for (int32 i = 0; i < C.Hits.Num(); ++i) Land(i);
+	});
+	return T + 1.f;
+}
+
+float FSFSpellFX::Sanctuary(const FSFFxCast& C, TFunction<void(int32)> Land)
+{
+	const FRampSet& R = Ramps();
+	float T = Charge(0.f, C, R.Holy, L(TEXT("#9fe8ff"), 2.2f), .55f);
+	const float S = LVS(C.Lv);
+	At(T, [this, C, S] { for (const FSFFxHit& Hh : C.Hits) Dome(Hh, S); });
+	T += .4f;
+	At(T, [C, Land] { for (int32 i = 0; i < C.Hits.Num(); ++i) Land(i); });
+	return T + .9f;
+}
+
+float FSFSpellFX::Shockwave(const FSFFxCast& C, TFunction<void(int32)> Land)
+{
+	const float S = LVS(C.Lv);
+	const int32 Dx = FMath::Sign(C.Tx - C.Cx), Dz = FMath::Sign(C.Tz - C.Cz);
+	float T = .27f; // wind-up lunge
+	At(T, [this, S] { Shake(.22f * S); });
+	TSharedPtr<FVector3f> Wp = MakeShared<FVector3f>(C.CasterFeet);
+	const float Total = .075f * C.LineTiles.Num();
+	At(T, [this, Wp, S, Total] {
+		FLightDesc D;
+		D.Follow = Wp;
+		D.Color = L(TEXT("#cfe6ff"));
+		D.I = 12.f * S;
+		D.Life = Total + .1f;
+		D.Curve = 0.f;
+		D.bShadow = true;
+		Light(D);
+	});
+	const FVector3f Fw(static_cast<float>(Dx), static_cast<float>(Dz), 0.f);
+	const FVector3f Side(static_cast<float>(-Dz), static_cast<float>(Dx), 0.f);
+	TSet<int32> Landed;
+	for (int32 k = 0; k < C.LineTiles.Num(); ++k)
+	{
+		const FVector3f P = Up(C.LineTiles[k], .04f);
+		const FIntPoint Tc = C.LineCoords[k];
+		TArray<int32> HitsHere;
+		for (int32 h = 0; h < C.Hits.Num(); ++h)
+			if (C.Hits[h].Tx == Tc.X && C.Hits[h].Tz == Tc.Y && !Landed.Contains(h)) { HitsHere.Add(h); Landed.Add(h); }
+		At(T, [this, P, Wp, S, Fw, Side, HitsHere, C, Land] {
+			*Wp = Up(P, .85f);
+			RockBurst(P, FMath::RoundToInt(22.f * S), S * .9f);
+			Dust(P, 8);
+			for (int32 i = 0; i < 16; ++i)
+			{
+				const float Q = (i / 15.f - .5f) * .95f;
+				Emit(FSplat(P + Side * Q + Fw * (.2f - Q * Q * .5f) + FVector3f(0.f, 0.f, .32f + FMath::Abs(Q) * .12f)).Vel(Fw * 3.f).Lifetime(.24f).Rad(.03f * S)
+					  .Stretch(5.f, 2, Fw).Color(L(TEXT("#d8ecff"), 1.9f + .5f * S)).Alpha(.75f).Fade(0.f, .4f));
+			}
+			for (int32 i = 0; i < 4; ++i)
+			{
+				const float Ang = FMath::Atan2(Fw.Y, Fw.X) + Rn(.5f);
+				Emit(FSplat(FVector3f(P.X + Rn(.25f), P.Y + Rn(.25f), P.Z)).Lifetime(Rand(3.f, 4.f)).Rad(.016f).Stretch(14.f, 2, FVector3f(FMath::Cos(Ang), FMath::Sin(Ang), 0.f))
+					  .Color(L(TEXT("#1a120c"), .6f)).Alpha(.8f).Fade(.02f, .7f));
+			}
+			for (int32 h : HitsHere)
+			{
+				Land(h);
+				if (!C.Hits[h].bMiss)
+				{
+					Sparks(C.Hits[h].Chest(), L(TEXT("#e6f2ff"), 3.5f), 35, 4.f);
+					HitStop(.05f);
+				}
+			}
+		});
+		T += .075f;
+	}
+	At(T, [C, Land, Landed] { for (int32 h = 0; h < C.Hits.Num(); ++h) if (!Landed.Contains(h)) Land(h); });
+	return T + .5f;
+}
+
+float FSFSpellFX::Leap(const FSFFxCast& C, TFunction<void(int32)> Land)
+{
+	const float S = C.Lv >= 3 ? 1.35f : C.Lv == 2 ? 1.15f : 1.f;
+	const FVector3f From = C.CasterFeet, To = C.Target;
+	const float Hh = C.CasterH;
+	Dust(From, 12);
+	During(0.f, .6f, [this, From, To, Hh](float K, float) {
+		FVector3f P = FMath::Lerp(From, To, K);
+		P.Z += 2.4f * 4.f * K * (1.f - K) + Hh * .5f;
+		for (int32 i = 0; i < 3; ++i)
+			Emit(FSplat(P + FVector3f(Rn(.15f), Rn(.15f), Rn(.3f))).Lifetime(.28f).Rad(.03f).Stretch(4.f, 2).Color(L(TEXT("#ffe2b0"), 2.6f)).Alpha(.8f).Fade(0.f, .3f));
+	});
+	At(.6f, [this, C, To, S, Land] {
+		GroundImpact(To, S, L(TEXT("#ffd08a")));
+		for (int32 i = 1; i < C.AoeTiles.Num(); ++i) RockBurst(Up(C.AoeTiles[i], .03f), FMath::RoundToInt(10.f * S), .8f * S);
+		for (int32 i = 0; i < C.Hits.Num(); ++i)
+		{
+			Land(i);
+			if (!C.Hits[i].bMiss) Sparks(C.Hits[i].Chest(), L(TEXT("#ffe2b0"), 3.5f), 25, 4.f);
+		}
+	});
+	return 1.3f;
+}
+
+float FSFSpellFX::Void(const FSFFxCast& C, TFunction<void(int32)> Land)
+{
+	const FRampSet& R = Ramps();
+	if (C.Hits.Num() == 0) return .5f;
+	const FSFFxHit Tgt = C.Hits[0];
+	const FVector3f To = Tgt.Chest();
+	DimEnv(.32f, 1.9f);
+	float T = Charge(0.f, C, R.Voidr, L(TEXT("#b04dff"), 2.2f), .7f);
+	const FVector3f From = C.Hand(To);
+	const float Dur = .5f + (To - From).Size() * .05f;
+	TSharedPtr<FVector3f> Vp = MakeShared<FVector3f>(From);
+	At(T, [this, Vp, Dur] {
+		FLightDesc D;
+		D.Follow = Vp;
+		D.Color = L(TEXT("#a040ff"));
+		D.I = 12.f;
+		D.Life = Dur + .4f;
+		D.Curve = 0.f;
+		D.bShadow = true;
+		Light(D);
+	});
+	Flight(T, From, To, Dur, .7f, [this, Vp, &R](const FVector3f& P, float, const FVector3f&, float) {
+		*Vp = P;
+		for (int32 i = 0; i < 5; ++i)
+			Emit(FSplat(P + FVector3f(Rn(.05f), Rn(.05f), Rn(.05f))).Lifetime(Rand(.12f, .2f)).Rad(Rand(.08f, .12f), .04f).Color(L(TEXT("#05010a"), 1.f)).Alpha(.9f).Fade(0.f, .3f));
+		for (int32 i = 0; i < 4; ++i)
+			Emit(FSplat(P + Sph() * .16f).Lifetime(.18f).Rad(.035f).Color(L(TEXT("#c46bff"), 3.f)).Alpha(.8f).Fade(0.f, .3f));
+		for (int32 i = 0; i < 3; ++i)
+			Emit(FSplat(P).Vel(FVector3f(Rn(.3f), Rn(.3f), Rn(.3f))).Lifetime(Rand(.6f, 1.f)).Rad(.06f, Rand(.2f, .3f)).WithRamp(R.Voidr).Alpha(.55f).Fade(.05f, .4f));
+	});
+	T += Dur;
+	At(T, [this, To] {
+		// a tilted whirlpool and an implosion: dark splats occlude, which additive particles can't do
+		const FVector3f Tilt = FVector3f(.35f, .2f, 1.f).GetSafeNormal();
+		const FVector3f E1 = FVector3f::CrossProduct(Tilt, FVector3f(1.f, 0.f, 0.f)).GetSafeNormal();
+		const FVector3f E2 = FVector3f::CrossProduct(Tilt, E1);
+		for (int32 i = 0; i < 180; ++i)
+			Emit(FSplat(To).Lifetime(.42f).Rad(Rand(.03f, .06f)).Stretch(.3f, 2, Tilt).Color(i % 3 ? L(TEXT("#0a0310"), 1.f) : L(TEXT("#d080ff"), 2.8f)).Alpha(.9f).Fade(.1f, .8f)
+				  .Motion(ESplatFn::Vortex, To).Param(0, FMath::FRand() * UE_TWO_PI).Param(1, Rand(.35f, 1.1f))
+				  .Param(2, E1.X).Param(3, E1.Y).Param(4, E1.Z).Param(5, E2.X).Param(6, E2.Y).Param(7, E2.Z));
+		for (int32 i = 0; i < 280; ++i)
+		{
+			const FVector3f St = To + Sph() * Rand(.9f, 1.5f);
+			Emit(FSplat(St).Lifetime(.38f).Rad(.07f, .03f).Color(i % 3 ? L(TEXT("#0a0312"), 1.f) : L(TEXT("#c46bff"), 2.6f)).Alpha(.85f).Fade(.1f, .8f)
+				  .Motion(ESplatFn::Converge, To).Param(0, St.X).Param(1, St.Y).Param(2, St.Z));
+		}
+	});
+	T += .38f;
+	At(T, [this, To, Land, &R] {
+		Shake(.25f);
+		Land(0);
+		FLightDesc D;
+		D.Pos = To;
+		D.Color = L(TEXT("#c46bff"));
+		D.I = 60.f;
+		D.Life = .8f;
+		D.bShadow = true;
+		D.Attack = .01f;
+		Light(D);
+		for (int32 i = 0; i < 260; ++i)
+		{
+			const FVector3f V = Sph();
+			const float S = Rand(.6f, 2.6f);
+			Emit(FSplat(To).Vel(FVector3f(V.X * S, V.Y * S, V.Z * S + .3f)).Damp(2.6f).Lifetime(Rand(.8f, 1.6f)).Rad(.06f, Rand(.18f, .32f)).WithRamp(R.Voidr).Alpha(.6f).Fade(.02f, .4f));
+		}
+		Sparks(To, L(TEXT("#e08cff"), 4.f), 50, 5.f);
+		HitStop(.09f);
+		Fringe(1.5f);
+	});
+	return T + .9f;
+}
+
+float FSFSpellFX::Hex(const FSFFxCast& C, TFunction<void(int32)> Land)
+{
+	const FRampSet& R = Ramps();
+	if (C.Hits.Num() == 0) return .5f;
+	const FSFFxHit Tgt = C.Hits[0];
+	float T = Charge(0.f, C, R.Voidr, L(TEXT("#b04dff"), 2.f), .55f);
+	At(T, [this, C, Tgt] {
+		const FVector3f To = Tgt.Chest(), From = C.Hand(To);
+		const FVector3f D = To - From;
+		const FVector3f Dir = D.GetSafeNormal();
+		FVector3f Pp = FVector3f::CrossProduct(Dir, FVector3f(0.f, 0.f, 1.f));
+		if (Pp.SizeSquared() < .01f) Pp = FVector3f(1.f, 0.f, 0.f);
+		Pp.Normalize();
+		const int32 N = 24;
+		for (int32 i = 0; i < N; ++i)
+		{
+			const float K = i / static_cast<float>(N);
+			const FVector3f P = From + D * K + Pp * (FMath::Sin(K * UE_PI * 3.f) * .16f * (1.f - K));
+			Emit(FSplat(P).Delay(K * .32f).Lifetime(.9f).Rad(.035f).Stretch(2.3f, 2, i % 2 ? Dir : Pp).Color(i % 2 ? L(TEXT("#1a0a28"), 1.f) : L(TEXT("#a060ff"), 1.9f)).Alpha(.92f).Fade(.05f, .55f));
+		}
+		FLightDesc Ld;
+		Ld.Pos = To;
+		Ld.Color = L(TEXT("#a040ff"));
+		Ld.I = 18.f;
+		Ld.Life = 1.3f;
+		Ld.Curve = 1.f;
+		Light(Ld);
+	});
+	T += .4f;
+	At(T, [this, Tgt, Land] {
+		const FVector3f B = Tgt.Feet;
+		for (int32 i = 0; i < 34; ++i)
+		{
+			const float K = i / 34.f, A = K * UE_PI * 6.f;
+			const FVector3f P(B.X + FMath::Cos(A) * .3f, B.Y + FMath::Sin(A) * .3f, B.Z + .15f + K * Tgt.H * .8f);
+			const FVector3f Tg = FVector3f(-FMath::Sin(A), FMath::Cos(A), .12f).GetSafeNormal();
+			Emit(FSplat(P).Delay(K * .25f).Lifetime(1.1f).Rad(.035f).Stretch(2.2f, 2, i % 2 ? Tg : FVector3f(0.f, 0.f, 1.f)).Color(i % 2 ? L(TEXT("#1a0a28"), 1.f) : L(TEXT("#b070ff"), 2.f))
+				  .Alpha(.92f).Fade(.05f, .6f));
+		}
+		Land(0);
+		HitStop(.04f);
+		At(1.f, [this, B] {
+			for (int32 i = 0; i < 40; ++i)
+				Emit(FSplat(FVector3f(B.X + Rn(.32f), B.Y + Rn(.32f), B.Z + Rand(.2f, 1.f))).Vel(FVector3f(0.f, 0.f, Rand(-.5f, .2f))).Grav(-3.f).Lifetime(Rand(.5f, .9f)).Rad(.03f)
+					  .Color(L(TEXT("#2a1240"), 1.f)).Alpha(.9f).Fade(0.f, .5f));
+		});
+	});
+	return T + .9f;
+}
+
+float FSFSpellFX::Slam(const FSFFxCast& C, TFunction<void(int32)> Land)
+{
+	At(.35f, [this, C, Land] {
+		GroundImpact(C.CasterFeet, 1.3f, L(TEXT("#ff9a5a")));
+		for (int32 i = 0; i < C.AoeTiles.Num(); ++i) RockBurst(Up(C.AoeTiles[i], .03f), 14, 1.f);
+		for (int32 i = 0; i < C.Hits.Num(); ++i)
+		{
+			Land(i);
+			if (!C.Hits[i].bMiss) Sparks(C.Hits[i].Chest(), L(TEXT("#ffd2a0"), 3.f), 25, 4.f);
+		}
+	});
+	return .95f;
+}
+
+float FSFSpellFX::Bomb(const FSFFxCast& C, TFunction<void(int32)> Land)
+{
+	const FRampSet& R = Ramps();
+	const FVector3f To = Up(C.Target, .3f), From = C.Hand(To);
+	Flight(0.f, From, To, .55f, 1.3f, [this, &R](const FVector3f& P, float, const FVector3f&, float) {
+		Emit(FSplat(P).Lifetime(.06f).Rad(.06f).Color(L(TEXT("#6fbf5a"), 1.1f)).Alpha(.95f).Fade(0.f, 0.f));
+		for (int32 i = 0; i < 3; ++i)
+			Emit(FSplat(P + FVector3f(Rn(.03f), Rn(.03f), .07f)).Vel(FVector3f(0.f, 0.f, .4f)).Lifetime(.25f).Rad(.02f).WithRamp(R.Fire).Alpha(.9f).Fade(0.f, .3f));
+	});
+	At(.55f, [this, C, To, Land] {
+		Explode(To, .55f);
+		for (int32 i = 0; i < C.Hits.Num(); ++i) Land(i);
+	});
+	return 1.25f;
+}
+
+float FSFSpellFX::Melee(const FSFFxCast& C, TFunction<void(int32)> Land)
+{
+	if (C.Hits.Num() == 0) return .5f;
+	const bool bHeavy = C.CasterClass == TEXT("brute");
+	const FSFFxHit Hh = C.Hits[0];
+	At(.15f, [this, Hh, bHeavy, Land] {
+		const FVector3f Ctr = Hh.Chest();
+		FVector3f Right, Upv;
+		CamBasis(Right, Upv);
+		const float R = bHeavy ? .55f : .42f;
+		const float S0 = FMath::FRand() < .5f ? 1.f : -1.f;
+		for (int32 i = 0; i < 30; ++i)
+		{
+			const float Ang = FMath::DegreesToRadians(-60.f + i * 4.f) * S0;
+			const FVector3f P = Ctr + Right * (FMath::Cos(Ang) * R * .8f) + Upv * (FMath::Sin(Ang) * R);
+			const FVector3f Tg = (Right * (-FMath::Sin(Ang) * .8f) + Upv * FMath::Cos(Ang)).GetSafeNormal();
+			Emit(FSplat(P).Delay(i * .004f).Lifetime(.2f).Rad(bHeavy ? .04f : .028f).Stretch(4.f, 2, Tg).Color(bHeavy ? L(TEXT("#ffd2a0"), 3.f) : L(TEXT("#eef4ff"), 3.4f))
+				  .Alpha(.9f).Fade(0.f, .3f));
+		}
+		FLightDesc D;
+		D.Pos = Ctr;
+		D.Color = bHeavy ? L(TEXT("#ffb070")) : L(TEXT("#dde8ff"));
+		D.I = bHeavy ? 34.f : 18.f;
+		D.Life = .2f;
+		D.Attack = .01f;
+		Light(D);
+		Land(0);
+		if (!Hh.bMiss)
+		{
+			HitStop(bHeavy ? .08f : .05f);
+			Sparks(Ctr, L(TEXT("#ffe2b0"), 3.5f), bHeavy ? 55 : 30, bHeavy ? 5.f : 4.f);
+			if (bHeavy) { Dust(Hh.Feet, 16); Shake(.25f); }
+			else Shake(.08f);
+		}
+	});
+	return .7f;
+}
+
+// ------------------------------------------------------------------ units to splats and back
+void FSFSpellFX::Materialize(const TArray<FVector3f>& Pts, const TArray<FLinearColor>& Cols, float Size, const FVector3f& Feet, bool bPlayer)
+{
+	for (int32 i = 0; i < Pts.Num(); ++i)
+	{
+		const FVector3f V = Sph();
+		const float Rr = Rand(.8f, 2.2f);
+		const FVector3f St = Pts[i] + FVector3f(V.X * Rr, V.Y * Rr, FMath::Abs(V.Z) * Rr);
+		Emit(FSplat(St).Lifetime(1.f).Rad(Size * .6f).Color(Cols[i]).Alpha(1.f).Fade(.25f, .88f).Motion(ESplatFn::ConvergeEase, Pts[i]).Param(0, St.X).Param(1, St.Y).Param(2, St.Z));
+	}
+	const FLinearColor Tl = bPlayer ? L(TEXT("#9ff0c8"), 2.f) : L(TEXT("#ff9a8a"), 2.f);
+	FLightDesc D;
+	D.Pos = Up(Feet, .6f);
+	D.Color = Tl;
+	D.I = 9.f;
+	D.Life = 1.2f;
+	D.Curve = 1.f;
+	D.Attack = .4f;
+	Light(D);
+	for (int32 i = 0; i < 30; ++i)
+		Emit(FSplat(FVector3f(Feet.X + Rn(.3f), Feet.Y + Rn(.3f), Feet.Z + Rand(0.f, 1.2f))).Vel(FVector3f(0.f, 0.f, Rand(.3f, 1.f))).Lifetime(Rand(.6f, 1.1f)).Delay(.6f).Rad(.02f).Color(Tl).Alpha(.9f).Fade(.1f, .6f));
+}
+
+void FSFSpellFX::Dissolve(const TArray<FVector3f>& Pts, const TArray<FLinearColor>& Cols, float Size, const FVector3f& Feet)
+{
+	float MinZ = TNumericLimits<float>::Max(), MaxZ = -TNumericLimits<float>::Max();
+	for (const FVector3f& P : Pts) { MinZ = FMath::Min(MinZ, P.Z); MaxZ = FMath::Max(MaxZ, P.Z); }
+	const float Span = FMath::Max(MaxZ - MinZ, .01f);
+	for (int32 i = 0; i < Pts.Num(); ++i)
+	{
+		const float Row = (Pts[i].Z - MinZ) / Span; // the top goes first, like the web build
+		Emit(FSplat(Pts[i]).Vel(FVector3f(Rn(.4f), Rn(.4f), Rand(.3f, 1.2f))).Damp(.6f).Grav(.6f).Delay((1.f - Row) * .55f).Lifetime(Rand(1.1f, 1.8f)).Rad(Size * .6f, Size * .25f).Color(Cols[i]).Alpha(1.f).Fade(0.f, .35f)
+			  .Motion(ESplatFn::Drift).Param(0, FMath::FRand() * 6.f));
+	}
+	FLightDesc D;
+	D.Pos = Up(Feet, .6f);
+	D.Color = L(TEXT("#ffd8c0"));
+	D.I = 10.f;
+	D.Life = 1.5f;
+	D.Curve = 1.2f;
+	D.Attack = .2f;
+	Light(D);
+}
+
+void FSFSpellFX::LevelUp(const FVector3f& Feet)
+{
+	for (int32 i = 0; i < 160; ++i)
+		Emit(FSplat(Feet).Delay(i * .004f).Lifetime(1.1f).Rad(.035f, .015f).Color(i % 2 ? L(TEXT("#ffe08a"), 3.f) : L(TEXT("#ffffff"), 3.f)).Alpha(.95f).Fade(.1f, .6f)
+			  .Motion(ESplatFn::LevelSpiral, Feet).Param(0, i * .4f).Param(1, .5f));
+	At(.6f, [this, Feet] { Sparks(Up(Feet, 1.5f), L(TEXT("#ffe08a"), 4.f), 40, 3.f); });
+	FLightDesc D;
+	D.Pos = Up(Feet, .8f);
+	D.Color = L(TEXT("#ffe08a"));
+	D.I = 22.f;
+	D.Life = 1.2f;
+	D.Curve = 1.2f;
+	D.Attack = .2f;
+	Light(D);
+}

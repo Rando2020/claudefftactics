@@ -1,0 +1,89 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "GameFramework/Actor.h"
+#include "Core/SFCore.h"
+#include "SFUnitActor.generated.h"
+
+class UStaticMeshComponent;
+class UStaticMesh;
+class UMaterialInterface;
+class UMaterialInstanceDynamic;
+
+// Visual stand-in for one unit. If /Game/Splatfall/Characters/SM_<class> exists (for example the
+// painterly models exported from the web demo as glTF), it is used; otherwise a primitive figure is built.
+UCLASS()
+class SPLATFALL_API ASFUnitActor : public AActor
+{
+	GENERATED_BODY()
+
+public:
+	ASFUnitActor();
+	virtual void Tick(float DeltaSeconds) override;
+
+	void Setup(const sf::Unit& U, float InHeight);
+	void PlayPath(const TArray<FVector>& Points);
+	void SetFacing(int32 Fx, int32 Fz);
+	void Lunge(const FVector& Toward);
+	void Leap(const FVector& To, float Seconds = .6f, float Height = 240.f);
+	void Flash() { FlashT = 1.f; }
+	void Die();
+	void Cast(float Seconds) { CastT = Seconds; }
+	bool IsBusy() const { return Path.Num() > 0 || LungeT >= 0.f || LeapT >= 0.f; }
+	FVector Chest() const { return GetActorLocation() + FVector(0, 0, Height * .5f); }
+	FVector HeadTop() const { return GetActorLocation() + FVector(0, 0, Height + 25.f); }
+	float GetHeight() const { return Height; }
+	bool IsPlayerSide() const { return bPlayerSide; }
+	void SetShown(bool bShow);
+	// Points (metres) and colours sampled through the figure, for materialising and dissolving as splats.
+	void SplatSamples(TArray<FVector3f>& OutPts, TArray<FLinearColor>& OutCols, int32 Budget = 520) const;
+
+	UPROPERTY(EditAnywhere, Category = "Splatfall")
+	float MeshYawOffset = 0.f; // adjust if imported character meshes face the wrong way
+
+	UPROPERTY(VisibleAnywhere, Category = "Splatfall")
+	TObjectPtr<USceneComponent> Root;
+
+	UPROPERTY(VisibleAnywhere, Category = "Splatfall")
+	TObjectPtr<USceneComponent> Visual; // everything that bobs, lunges and faces
+
+	UPROPERTY()
+	TArray<TObjectPtr<UMaterialInstanceDynamic>> Mids;
+
+private:
+	UStaticMeshComponent* AddPart(UStaticMesh* Mesh, const FVector& Loc, const FVector& Scale, const FLinearColor& Color, const FRotator& Rot = FRotator::ZeroRotator);
+
+	UPROPERTY()
+	TObjectPtr<UStaticMesh> Cube;
+	UPROPERTY()
+	TObjectPtr<UStaticMesh> Sphere;
+	UPROPERTY()
+	TObjectPtr<UStaticMesh> Cylinder;
+	UPROPERTY()
+	TObjectPtr<UStaticMesh> Cone;
+	UPROPERTY()
+	TObjectPtr<UMaterialInterface> BaseMaterial;
+
+	TArray<FLinearColor> BaseColors;
+	UPROPERTY()
+	TArray<TObjectPtr<UStaticMeshComponent>> PartComps;
+	bool bPlayerSide = true;
+	float Height = 125.f;
+	bool bFloat = false;
+	float FacingYaw = 0.f;
+	float Age = 0.f;
+
+	TArray<FVector> Path;
+	FVector SegFrom = FVector::ZeroVector;
+	float SegT = 0.f;
+
+	FVector LungeDir = FVector::ZeroVector;
+	float LungeT = -1.f;
+
+	FVector LeapFrom = FVector::ZeroVector, LeapTo = FVector::ZeroVector;
+	float LeapT = -1.f, LeapDur = .6f, LeapHeight = 240.f;
+
+	float FlashT = 0.f;
+	float CastT = 0.f;
+	float DeathT = -1.f;
+};

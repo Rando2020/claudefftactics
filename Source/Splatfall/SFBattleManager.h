@@ -1,0 +1,240 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "GameFramework/Actor.h"
+#include "Core/SFCore.h"
+#include "SFSpellFX.h"
+#include "SFBattleManager.generated.h"
+
+class ASFUnitActor;
+class ASFCameraPawn;
+class UInstancedStaticMeshComponent;
+class UMaterialInterface;
+class UStaticMesh;
+class UPointLightComponent;
+class USFSplatComponent;
+class APostProcessVolume;
+
+UENUM(BlueprintType)
+enum class ESFState : uint8
+{
+	Intro,
+	TurnStart,
+	Menu,
+	SelectMove,
+	SelectTarget,
+	SelectFacing,
+	Animating,
+	EnemyThink,
+	Over
+};
+
+struct FSFMenuEntry
+{
+	FString Label, Detail, Action; // Action: move, act, wait, status, attack, skills, ab:<id>
+	bool bEnabled = true;
+	int32 Lv = 0, MaxLv = 0, Mp = -1; // ability rows only
+	FString Desc;
+};
+
+// What the HUD shows between attacker and target before you confirm (Final Fantasy Tactics style).
+struct FSFPreview
+{
+	bool bValid = false;
+	int32 Target = -1;
+	int32 Hit = 100;
+	int32 Amount = 0;
+	bool bHeal = false, bBuff = false;
+	int32 Others = 0; // more units caught in the area
+	FString Dir, Ability;
+};
+
+// Terrain kinds the painted tile material and the tile info window know about.
+enum class ESFTerrain : uint8
+{
+	Lush,
+	Grass,
+	Earth,
+	Rock,
+	Stone,
+	Sand,
+	Water,
+	Count
+};
+
+struct FSFFloater
+{
+	FVector World = FVector::ZeroVector;
+	FString Text, Sub;
+	FLinearColor Color = FLinearColor::White;
+	float Age = 0.f;
+};
+
+struct FSFFlash
+{
+	UPointLightComponent* Light = nullptr;
+	float Age = 0.f, Life = 1.f, Attack = .03f, Peak = 1000.f;
+};
+
+struct FSFTimed
+{
+	float T = 0.f;
+	TFunction<void()> Fn;
+};
+
+UCLASS()
+class SPLATFALL_API ASFBattleManager : public AActor
+{
+	GENERATED_BODY()
+
+public:
+	ASFBattleManager();
+	virtual void BeginPlay() override;
+	virtual void Tick(float DeltaSeconds) override;
+
+	UPROPERTY(EditAnywhere, Category = "Splatfall")
+	bool bSpawnLightingRig = true;
+
+	UPROPERTY(EditAnywhere, Category = "Splatfall")
+	float TileSize = 100.f;
+
+	UPROPERTY(EditAnywhere, Category = "Splatfall")
+	float LevelHeight = 50.f;
+
+	// Optional post-process material (see Shaders/ToonPostProcess.ush) added to the spawned post-process volume.
+	UPROPERTY(EditAnywhere, Category = "Splatfall|FX")
+	FString ToonPostProcessMaterial = TEXT("/Game/Splatfall/Materials/PP_Toon.PP_Toon");
+
+	// Scales every spell light. Lumen + ray-traced shadows make these the scene's key lights during casts.
+	UPROPERTY(EditAnywhere, Category = "Splatfall|FX")
+	float SpellLightScale = 1.f;
+
+	// Every spell, the materialise intro and death dissolves are drawn as Gaussian splats by this component.
+	UPROPERTY(VisibleAnywhere, Category = "Splatfall|FX")
+	TObjectPtr<USFSplatComponent> Splats;
+
+	// ---- input (from ASFPlayerController)
+	void HoverTile(int32 X, int32 Z);
+	void ClickTile(int32 X, int32 Z);
+	void MenuSelect(int32 Index);
+	void MenuMove(int32 Delta);
+	void MenuHover(int32 Index);
+	void MenuConfirm();
+	void MenuWait();
+	void Cancel();
+	void FacingRotate(int32 Delta);
+	bool IsFacing() const { return State == ESFState::SelectFacing; }
+	bool WorldToTile(const FVector& World, int32& OutX, int32& OutZ) const;
+	FVector TileTop(int32 X, int32 Z) const;
+
+	// ---- read by ASFHUD
+	const sf::Battle& GetBattle() const { return Battle; }
+	ESFState GetState() const { return State; }
+	int32 GetActive() const { return Active; }
+	const TArray<FSFMenuEntry>& GetMenu() const { return Menu; }
+	int32 GetMenuSel() const { return MenuSel; }
+	bool InSubMenu() const { return bSubMenu; }
+	int32 GetMenuDepth() const { return MenuDepth; }
+	const FString& GetMenuTitle() const { return MenuTitle; }
+	bool IsStatusOpen() const { return bStatus; }
+	const FSFPreview& GetPreview() const { return Preview; }
+	int32 GetHoverX() const { return HoverX; }
+	int32 GetHoverZ() const { return HoverZ; }
+	int32 GetFacingIndex() const { return FacingIdx; }
+	static FIntPoint FacingDir(int32 Index);
+	ESFTerrain TerrainAt(int32 X, int32 Z) const;
+	static const TCHAR* TerrainName(ESFTerrain T);
+	FString SkillsetName(const std::string& Cls) const;
+	const FString& GetHint() const { return Hint; }
+	const TArray<FSFFloater>& GetFloaters() const { return Floaters; }
+	const FString& GetBanner() const { return Banner; }
+	const FString& GetBannerSub() const { return BannerSub; }
+	float GetBannerAge() const { return BannerAge; }
+	const TArray<FString>& GetLog() const { return LogLines; }
+	FVector UnitWorld(int32 Idx) const;
+	FVector UnitHead(int32 Idx) const;
+	bool UnitVisible(int32 Idx) const;
+
+private:
+	void BuildBoard();
+	void SpawnUnits();
+	void SpawnLightingRig();
+	void RefreshHighlights();
+	void StartNextTurn();
+	void OpenMenu();
+	void OpenAct();
+	void OpenMagic();
+	void BeginFacing();
+	void ConfirmFacing();
+	void BeginMove();
+	void BeginTarget(const std::string& AbilityId);
+	void UpdateTargetHint();
+	void Execute(int32 CasterIdx, const sf::Resolved& Ab, int32 Tx, int32 Tz);
+	void AfterPlayerAction();
+	void EnemyAct();
+	void FinishTurn();
+	void AddFloater(int32 UnitIdx, const FString& Text, const FLinearColor& Color, const FString& Sub = FString());
+	void AddLog(const FString& Line);
+	void SetBanner(const FString& Big, const FString& Sub);
+	void After(float Seconds, TFunction<void()> Fn) { Timers.Add({Seconds, MoveTemp(Fn)}); }
+	void FlashLight(const FVector& Where, const FLinearColor& Color, float Peak, float Life, bool bShadows);
+	void DissolveUnit(int32 Idx);
+	FSFFxHit FxHit(int32 Idx) const;
+	ASFCameraPawn* CameraPawn() const;
+	TArray<FVector> PathWorld(const std::vector<sf::Step>& Path) const;
+
+	sf::Battle Battle;
+	ESFState State = ESFState::Intro;
+	int32 Active = -1;
+	bool bMoved = false, bActed = false;
+	TArray<FSFMenuEntry> Menu;
+	int32 MenuSel = 0;
+	bool bSubMenu = false;
+	int32 MenuDepth = 0;
+	FString MenuTitle;
+	bool bStatus = false;
+	int32 FacingIdx = 0;
+	bool bFacingChosen = false;
+	FSFPreview Preview;
+	TArray<ESFTerrain> Terrain;
+	sf::Resolved Targeting;
+	sf::AIPlan Plan;
+	FString Hint, Banner, BannerSub;
+	float BannerAge = 99.f;
+	float WaitT = 0.f;
+	TFunction<void()> AfterAnim;
+	TArray<FSFTimed> Timers;
+	TArray<FSFFloater> Floaters;
+	TArray<FSFFlash> Flashes;
+	TArray<FString> LogLines;
+	int32 HoverX = -1, HoverZ = -1;
+	TSet<int32> MoveSet, RangeSet, AoeSet;
+
+	UPROPERTY()
+	TArray<TObjectPtr<UInstancedStaticMeshComponent>> TileISMs;
+
+	UPROPERTY()
+	TArray<TObjectPtr<UInstancedStaticMeshComponent>> HighlightISMs; // move, range, aoe, cursor
+
+	UPROPERTY()
+	TArray<TObjectPtr<ASFUnitActor>> UnitActors;
+
+	UPROPERTY()
+	TObjectPtr<UStaticMesh> CubeMesh;
+	UPROPERTY()
+	TObjectPtr<UStaticMesh> SphereMesh;
+	UPROPERTY()
+	TObjectPtr<UStaticMesh> CylinderMesh;
+	UPROPERTY()
+	TObjectPtr<UStaticMesh> ConeMesh;
+	UPROPERTY()
+	TObjectPtr<UMaterialInterface> TileMaterial;
+	UPROPERTY()
+	TObjectPtr<UMaterialInterface> BaseMaterial;
+
+	UPROPERTY()
+	TObjectPtr<APostProcessVolume> PostVolume;
+
+	FSFSpellFX SpellFX;
+	TSet<int32> Dissolved;
+};

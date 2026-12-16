@@ -1,0 +1,32 @@
+# Unreal build output and caches
+Binaries/
+Intermediate/
+Saved/
+DerivedDataCache/
+Plugins/*/Binaries/
+Plugins/*/Intermediate/
+
+# IDE
+.vs/
+.vscode/
+.idea/
+*.sln
+*.slnx
+*.VC.db
+*.opensdf
+*.sdf
+*.suo
+*.xcworkspace
+
+# Rules test binaries
+Tests/sftests*
+*.obj
+*.exe
+
+# Local agent/tool state
+.claude/
+.claude-flow/
+.swarm/
+
+# Older copy of the original source drop (kept on disk, not tracked)
+/Splatfall/

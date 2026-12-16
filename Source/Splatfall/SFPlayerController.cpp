@@ -1,0 +1,87 @@
+#include "SFPlayerController.h"
+
+#include "EngineUtils.h"
+#include "Kismet/GameplayStatics.h"
+#include "SFBattleManager.h"
+#include "SFCameraPawn.h"
+#include "SFHUD.h"
+
+ASFPlayerController::ASFPlayerController()
+{
+	bShowMouseCursor = true;
+	bEnableClickEvents = true;
+	bEnableMouseOverEvents = true;
+}
+
+void ASFPlayerController::BeginPlay()
+{
+	Super::BeginPlay();
+	FInputModeGameAndUI Mode;
+	Mode.SetHideCursorDuringCapture(false);
+	Mode.SetLockMouseToViewportBehavior(EMouseLockMode::DoNotLock);
+	SetInputMode(Mode);
+}
+
+ASFBattleManager* ASFPlayerController::Manager()
+{
+	if (!CachedManager.IsValid())
+		for (TActorIterator<ASFBattleManager> It(GetWorld()); It; ++It) { CachedManager = *It; break; }
+	return CachedManager.Get();
+}
+
+void ASFPlayerController::PlayerTick(float DeltaTime)
+{
+	Super::PlayerTick(DeltaTime);
+	ASFBattleManager* M = Manager();
+	if (!M) return;
+	ASFCameraPawn* Cam = Cast<ASFCameraPawn>(GetPawn());
+
+	FHitResult Hit;
+	int32 X = -1, Z = -1;
+	if (GetHitResultUnderCursor(ECC_Visibility, false, Hit) && M->WorldToTile(Hit.Location, X, Z)) M->HoverTile(X, Z);
+	else M->HoverTile(-1, -1);
+
+	// the command menu takes the mouse first: hover moves the hand, click picks the row
+	int32 Row = -1;
+	float Mx = 0.f, My = 0.f;
+	if (const ASFHUD* Hud = Cast<ASFHUD>(GetHUD()))
+		if (GetMousePosition(Mx, My)) Row = Hud->MenuRowAt(FVector2D(Mx, My));
+	if (Row >= 0) M->MenuHover(Row);
+	if (WasInputKeyJustPressed(EKeys::LeftMouseButton))
+	{
+		if (Row >= 0) M->MenuSelect(Row);
+		else if (X >= 0) M->ClickTile(X, Z);
+	}
+	if (WasInputKeyJustPressed(EKeys::RightMouseButton) || WasInputKeyJustPressed(EKeys::Escape) || WasInputKeyJustPressed(EKeys::BackSpace)) M->Cancel();
+	if (WasInputKeyJustPressed(EKeys::Up)) M->MenuMove(-1);
+	if (WasInputKeyJustPressed(EKeys::Down)) M->MenuMove(1);
+	if (M->IsFacing())
+	{
+		// choosing which way to face: left/right turn the unit, Enter confirms
+		if (WasInputKeyJustPressed(EKeys::Left)) M->FacingRotate(-1);
+		if (WasInputKeyJustPressed(EKeys::Right)) M->FacingRotate(1);
+		if (WasInputKeyJustPressed(EKeys::Enter) || WasInputKeyJustPressed(EKeys::SpaceBar)) M->MenuConfirm();
+	}
+	else
+	{
+		if (WasInputKeyJustPressed(EKeys::Enter) || WasInputKeyJustPressed(EKeys::SpaceBar) || WasInputKeyJustPressed(EKeys::Right)) M->MenuConfirm();
+		if (WasInputKeyJustPressed(EKeys::Left)) M->Cancel();
+	}
+	if (WasInputKeyJustPressed(EKeys::W)) M->MenuWait();
+	const FKey Digits[9] = {EKeys::One, EKeys::Two, EKeys::Three, EKeys::Four, EKeys::Five, EKeys::Six, EKeys::Seven, EKeys::Eight, EKeys::Nine};
+	for (int32 i = 0; i < 9; ++i)
+		if (WasInputKeyJustPressed(Digits[i])) M->MenuSelect(i);
+
+	if (Cam)
+	{
+		if (WasInputKeyJustPressed(EKeys::Q)) Cam->RotateStep(-1);
+		if (WasInputKeyJustPressed(EKeys::E)) Cam->RotateStep(1);
+		if (WasInputKeyJustPressed(EKeys::MouseScrollUp)) Cam->Zoom(.9f);
+		if (WasInputKeyJustPressed(EKeys::MouseScrollDown)) Cam->Zoom(1.1f);
+	}
+	if (WasInputKeyJustPressed(EKeys::T))
+	{
+		bSlowMo = !bSlowMo;
+		UGameplayStatics::SetGlobalTimeDilation(this, bSlowMo ? .25f : 1.f);
+	}
+}

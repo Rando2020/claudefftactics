@@ -1,0 +1,37 @@
+// Splatfall toon / painterly post-process (paste into a Custom node in PP_Toon).
+// Re-bands whatever the real lights did (sun, sky, Lumen bounce, ray-traced spell lights) into
+// 3 painted tones with warm highlights, cool shadows, brush-broken edges and ink outlines.
+// Because it works on the lit result, coloured spell lights keep their colour and still band.
+//
+// Custom node: Output Type = CMOT Float3. Inputs (name : what to wire in):
+//   UV         : ScreenPosition (ViewportUV)
+//   Scene      : SceneTexture:PostProcessInput0 (Color, RGB)
+//   Albedo     : SceneTexture:BaseColor (RGB)
+//   Brush      : a tiling brush-stroke texture sampled in world space (R channel), see README
+//   ShadowTint : float3, e.g. (0.43, 0.47, 0.78)
+//   LitTint    : float3, e.g. (1.0, 0.94, 0.84)
+//   InkColor   : float3, e.g. (0.09, 0.06, 0.2)
+//   InkStrength: float,  e.g. 0.85
+//   TexelSize  : float2, 1 / ViewSize
+// Material: Material Domain = Post Process, Blendable Location = Before Tonemapping.
+
+float3 a = max(Albedo, 0.04);
+float3 light = Scene / a;
+float L = dot(light, float3(0.3, 0.59, 0.11));
+float3 hue = light / max(L, 1e-3);
+
+float x = L + (Brush - 0.5) * 0.35;
+float s1 = smoothstep(0.30, 0.36, x);
+float s2 = smoothstep(0.85, 0.92, x);
+float3 ramp = lerp(lerp(ShadowTint * 0.45, float3(0.92, 0.90, 0.95), s1), LitTint * 1.1, s2);
+float hdr = max(L - 1.2, 0.0);              // spell light and emissive energy rides above the bands, so bloom still blooms
+float3 col = a * (ramp + hdr) * hue;
+
+// ink: depth discontinuities (index 1 = SceneDepth)
+float d0 = SceneTextureLookup(UV, 1, false).r;
+float dx = SceneTextureLookup(UV + float2(TexelSize.x, 0), 1, false).r;
+float dy = SceneTextureLookup(UV + float2(0, TexelSize.y), 1, false).r;
+float edge = saturate((abs(dx - d0) + abs(dy - d0)) / max(d0, 1.0) * 40.0) * InkStrength;
+
+float sky = step(1.0e6, d0);                // leave the sky untouched
+return lerp(lerp(col, InkColor, edge), Scene, sky);

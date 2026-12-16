@@ -1,0 +1,721 @@
+// Splatfall tactics rules. A straight port of the web demo's rules so both builds play the same.
+#include "SFCore.h"
+
+#include <cmath>
+#include <cstdlib>
+#include <limits>
+
+namespace sf
+{
+const int LV_AT[3] = {0, 1, 3}; // uses needed to reach Lv 1 / 2 / 3
+
+namespace
+{
+const char* MAP[D] = {
+	"112222100001",
+	"112332100011",
+	"11233210w011",
+	"0012221ww001",
+	"00011100w000",
+	"00000000ww00",
+	"000ww0000w00",
+	"00ww00000100",
+	"0ww000001210",
+	"000000012321",
+	"000000123321",
+	"000001223210",
+};
+const int TREES[][2] = {{0, 6}, {1, 10}, {10, 2}, {5, 8}, {6, 4}};
+const int CRYSTAL[2] = {11, 4};
+
+struct ClassDef
+{
+	const char* label;
+	int hp, mp, pa, ma, def, mdef, spd, move, jump;
+	float scale;
+	std::vector<std::string> spells;
+};
+
+const std::map<std::string, ClassDef>& Classes()
+{
+	static const std::map<std::string, ClassDef> C = {
+		{"knight", {"Knight", 46, 24, 13, 3, 7, 3, 8, 4, 3, 1.f, {"shockwave", "leap"}}},
+		{"mage", {"Arcanist", 28, 48, 5, 15, 3, 8, 7, 3, 2, 1.f, {"fireball", "frost", "chain"}}},
+		{"cleric", {"Cleric", 34, 40, 7, 12, 4, 8, 6, 4, 2, 1.f, {"renewal", "sunlance", "sanctuary"}}},
+		{"goblin", {"Goblin", 34, 12, 11, 0, 4, 2, 9, 4, 3, .86f, {"bomb"}}},
+		{"brute", {"Ogre Brute", 56, 12, 16, 0, 8, 2, 5, 3, 2, 1.22f, {"slam"}}},
+		{"hexer", {"Hexer", 34, 50, 5, 13, 3, 7, 7, 3, 2, 1.f, {"voidbolt", "hex"}}},
+	};
+	return C;
+}
+
+Ability Make(const char* id, const char* name, Kind kind, int range, int minRange, int aoe, std::vector<AbilityLevel> levels)
+{
+	Ability a;
+	a.id = id;
+	a.name = name;
+	a.kind = kind;
+	a.range = range;
+	a.minRange = minRange;
+	a.aoe = aoe;
+	a.levels = std::move(levels);
+	return a;
+}
+
+AbilityLevel Lv(int mp, float power, const char* desc)
+{
+	AbilityLevel l;
+	l.mp = mp;
+	l.power = power;
+	l.desc = desc;
+	return l;
+}
+
+int Sign(int v) { return (v > 0) - (v < 0); }
+int RoundI(float v) { return static_cast<int>(std::floor(v + 0.5f)); } // matches JS Math.round for our ranges
+} // namespace
+
+const std::map<std::string, Ability>& Abilities()
+{
+	static const std::map<std::string, Ability> A = [] {
+		std::map<std::string, Ability> m;
+		{
+			Ability a = Make("attack", "Attack", Kind::Phys, 1, 1, 0, {Lv(0, 1.f, "Weapon strike. Side and back hits are stronger.")});
+			a.vert = 2;
+			m["attack"] = a;
+		}
+		{
+			AbilityLevel l1 = Lv(10, 1.3f, "Arcing fire orb. Hits everyone in a cross."); l1.aoe = 1;
+			AbilityLevel l2 = Lv(14, 1.5f, "Bigger blast. Leaves targets burning."); l2.aoe = 1; l2.burn = 2;
+			AbilityLevel l3 = Lv(20, 1.7f, "Inferno: wide blast with chain explosions. Long burn."); l3.aoe = 2; l3.burn = 3;
+			m["fireball"] = Make("fireball", "Fireball", Kind::Mag, 5, 1, 1, {l1, l2, l3});
+		}
+		{
+			AbilityLevel l1 = Lv(7, 1.6f, "Ice needle. Crystals erupt, then shatter.");
+			AbilityLevel l2 = Lv(10, 1.75f, "Pierces through to one unit behind."); l2.pierce = 1;
+			AbilityLevel l3 = Lv(14, 1.9f, "Pierces two deep and Slows everything it hits."); l3.pierce = 2; l3.slow = 2;
+			m["frost"] = Make("frost", "Frost Lance", Kind::Mag, 6, 1, 0, {l1, l2, l3});
+		}
+		{
+			AbilityLevel l1 = Lv(12, 1.15f, "Arcs to two more on the same side."); l1.chain = 2;
+			AbilityLevel l2 = Lv(15, 1.25f, "Arcs to three more."); l2.chain = 3;
+			AbilityLevel l3 = Lv(19, 1.35f, "Arcs to four more with heavier bolts."); l3.chain = 4;
+			m["chain"] = Make("chain", "Chain Lightning", Kind::Mag, 5, 1, 0, {l1, l2, l3});
+		}
+		{
+			AbilityLevel l1 = Lv(8, 1.6f, "Restores HP to everyone in a cross."); l1.aoe = 1;
+			AbilityLevel l2 = Lv(11, 2.f, "Stronger healing."); l2.aoe = 1;
+			AbilityLevel l3 = Lv(15, 2.1f, "Wide heal that adds Regen."); l3.aoe = 2; l3.regen = 2;
+			m["renewal"] = Make("renewal", "Renewal", Kind::Heal, 4, 0, 1, {l1, l2, l3});
+		}
+		{
+			AbilityLevel l1 = Lv(9, 1.5f, "A pillar of light on one target."); l1.aoe = 0;
+			AbilityLevel l2 = Lv(12, 1.55f, "Pillars fall on everyone in a cross."); l2.aoe = 1;
+			AbilityLevel l3 = Lv(16, 1.8f, "A storm of pillars around the cross."); l3.aoe = 1; l3.pillars = true;
+			m["sunlance"] = Make("sunlance", "Sunlance", Kind::Mag, 4, 1, 0, {l1, l2, l3});
+		}
+		{
+			AbilityLevel l1 = Lv(7, 1.f, "Shield dome: Protect cuts damage taken by 40%."); l1.aoe = 0; l1.protect = 2;
+			AbilityLevel l2 = Lv(10, 1.f, "Protect everyone in a cross."); l2.aoe = 1; l2.protect = 2;
+			AbilityLevel l3 = Lv(13, 1.f, "Longer-lasting Protect in a cross."); l3.aoe = 1; l3.protect = 3;
+			m["sanctuary"] = Make("sanctuary", "Sanctuary", Kind::Buff, 3, 0, 0, {l1, l2, l3});
+		}
+		{
+			AbilityLevel l3 = Lv(10, 1.25f, "Staggers everything hit (Slow)."); l3.slow = 1;
+			Ability a = Make("shockwave", "Shockwave", Kind::Phys, 4, 1, 0,
+				{Lv(6, .95f, "Sword blast tears a trench in a straight line. Hits all in its path."), Lv(8, 1.1f, "Stronger blast."), l3});
+			a.line = true;
+			a.hitMin = 95;
+			m["shockwave"] = a;
+		}
+		{
+			AbilityLevel l3 = Lv(11, 1.35f, "Longer reach, harder landing."); l3.range = 4;
+			Ability a = Make("leap", "Skybreaker", Kind::Phys, 3, 2, 1,
+				{Lv(7, 1.05f, "Leap to an empty tile and crater it, hitting all adjacent."), Lv(9, 1.2f, "Harder landing."), l3});
+			a.leap = true;
+			a.noSelf = true;
+			a.hitMin = 90;
+			m["leap"] = a;
+		}
+		m["voidbolt"] = Make("voidbolt", "Void Bolt", Kind::Mag, 5, 1, 0,
+			{Lv(8, 1.4f, "Collapsing shadow orb."), Lv(10, 1.55f, "Collapsing shadow orb."), Lv(12, 1.7f, "Collapsing shadow orb.")});
+		{
+			AbilityLevel l = Lv(9, .7f, "Shadow chains bind and Slow."); l.slow = 2;
+			m["hex"] = Make("hex", "Hex Chains", Kind::Mag, 4, 1, 0, {l});
+		}
+		{
+			Ability a = Make("slam", "Ground Slam", Kind::Phys, 0, 0, 1, {Lv(5, 1.1f, "Smashes everyone adjacent.")});
+			a.noSelf = true;
+			a.hitMin = 90;
+			m["slam"] = a;
+		}
+		{
+			AbilityLevel l = Lv(6, .95f, "Thrown flask that leaves its target burning."); l.burn = 2;
+			m["bomb"] = Make("bomb", "Firebomb", Kind::Thrown, 4, 2, 0, {l});
+		}
+		return m;
+	}();
+	return A;
+}
+
+// ------------------------------------------------------------------ setup
+Battle Battle::Demo(uint32_t seed)
+{
+	Battle b;
+	b.rng.seed(seed);
+	for (int z = 0; z < D; ++z)
+	{
+		for (int x = 0; x < W; ++x)
+		{
+			Tile& t = b.tiles[z][x];
+			t.x = x;
+			t.z = z;
+			const char c = MAP[z][x];
+			t.water = (c == 'w');
+			t.h = t.water ? 0 : (c - '0');
+			t.blocked = t.water;
+		}
+	}
+	for (const auto& tr : TREES)
+	{
+		b.tiles[tr[1]][tr[0]].blocked = true;
+		b.tiles[tr[1]][tr[0]].tree = true;
+	}
+	b.tiles[CRYSTAL[1]][CRYSTAL[0]].blocked = true;
+	b.tiles[CRYSTAL[1]][CRYSTAL[0]].crystal = true;
+
+	struct R { const char* name; const char* cls; Team team; int x, z; };
+	const R roster[] = {
+		{"Aldric", "knight", Team::Player, 4, 4}, {"Seren", "mage", Team::Player, 3, 2}, {"Lys", "cleric", Team::Player, 2, 3},
+		{"Snik", "goblin", Team::Enemy, 7, 8}, {"Grub", "goblin", Team::Enemy, 9, 7}, {"Morg", "brute", Team::Enemy, 8, 10},
+		{"Vael", "hexer", Team::Enemy, 10, 9},
+	};
+	int id = 0;
+	for (const R& r : roster)
+	{
+		const ClassDef& c = Classes().at(r.cls);
+		Unit u;
+		u.id = id++;
+		u.name = r.name;
+		u.cls = r.cls;
+		u.label = c.label;
+		u.team = r.team;
+		u.x = r.x;
+		u.z = r.z;
+		u.hp = u.hpMax = c.hp;
+		u.mp = u.mpMax = c.mp;
+		u.pa = c.pa; u.ma = c.ma; u.def = c.def; u.mdef = c.mdef;
+		u.spd = c.spd; u.move = c.move; u.jump = c.jump;
+		u.scale = c.scale;
+		u.spells = c.spells;
+		u.ct = static_cast<float>(c.spd * 3);
+		u.fx = 0;
+		u.fz = r.team == Team::Player ? 1 : -1;
+		if (u.cls == "hexer") u.xp["voidbolt"] = 1;
+		b.units.push_back(u);
+	}
+	return b;
+}
+
+Unit* Battle::UnitAt(int x, int z)
+{
+	for (Unit& u : units) if (u.alive && u.x == x && u.z == z) return &u;
+	return nullptr;
+}
+const Unit* Battle::UnitAt(int x, int z) const
+{
+	for (const Unit& u : units) if (u.alive && u.x == x && u.z == z) return &u;
+	return nullptr;
+}
+int Battle::Manh(int ax, int az, int bx, int bz) { return std::abs(ax - bx) + std::abs(az - bz); }
+
+// ------------------------------------------------------------------ movement
+std::map<int, ReachNode> Battle::Seen(const Unit& u) const
+{
+	static const int DIRS[4][2] = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+	std::map<int, ReachNode> seen;
+	seen[Key(u.x, u.z)] = {u.x, u.z, 0, -1};
+	std::vector<int> queue{Key(u.x, u.z)};
+	for (size_t qi = 0; qi < queue.size(); ++qi)
+	{
+		const ReachNode cur = seen[queue[qi]];
+		if (cur.d >= u.move) continue;
+		for (const auto& dir : DIRS)
+		{
+			const int nx = cur.x + dir[0], nz = cur.z + dir[1];
+			const Tile* t = TileAt(nx, nz);
+			if (!t || t->blocked) continue;
+			if (std::abs(t->h - tiles[cur.z][cur.x].h) > u.jump) continue;
+			const Unit* o = UnitAt(nx, nz);
+			if (o && o->team != u.team) continue;
+			const int k = Key(nx, nz);
+			if (seen.count(k)) continue;
+			seen[k] = {nx, nz, cur.d + 1, Key(cur.x, cur.z)};
+			queue.push_back(k);
+		}
+	}
+	return seen;
+}
+
+std::vector<Step> Battle::Reachable(const Unit& u) const
+{
+	std::vector<Step> out;
+	for (const auto& kv : Seen(u))
+		if (kv.second.d > 0 && !UnitAt(kv.second.x, kv.second.z)) out.push_back({kv.second.x, kv.second.z});
+	return out;
+}
+
+std::vector<Step> Battle::PathTo(const Unit& u, int x, int z) const
+{
+	const std::map<int, ReachNode> seen = Seen(u);
+	auto it = seen.find(Key(x, z));
+	std::vector<Step> path;
+	if (it == seen.end() || UnitAt(x, z)) return path;
+	int k = it->first;
+	while (k >= 0)
+	{
+		const ReachNode& n = seen.at(k);
+		if (n.prev < 0) break;
+		path.insert(path.begin(), Step{n.x, n.z});
+		k = n.prev;
+	}
+	return path;
+}
+
+void Battle::MoveUnit(Unit& u, const std::vector<Step>& path)
+{
+	for (const Step& s : path)
+	{
+		FaceToward(u, s.x, s.z);
+		u.x = s.x;
+		u.z = s.z;
+	}
+}
+
+// ------------------------------------------------------------------ abilities
+int Battle::SpellLv(const Unit& u, const std::string& id) const
+{
+	auto it = u.xp.find(id);
+	const int x = it == u.xp.end() ? 0 : it->second;
+	return x >= LV_AT[2] ? 3 : x >= LV_AT[1] ? 2 : 1;
+}
+
+Resolved Battle::AbFor(const Unit& u, const std::string& id) const
+{
+	const Ability& a = Abilities().at(id);
+	Resolved r;
+	r.base = &a;
+	r.id = a.id;
+	r.name = a.name;
+	r.kind = a.kind;
+	r.range = a.range;
+	r.minRange = a.minRange;
+	r.aoe = a.aoe;
+	r.vert = a.vert;
+	r.hitMin = a.hitMin;
+	r.line = a.line;
+	r.leap = a.leap;
+	r.noSelf = a.noSelf;
+	const int nLevels = static_cast<int>(a.levels.size());
+	int top = nLevels > 1 ? std::min(SpellLv(u, id), nLevels) : 1;
+	r.maxLv = top;
+	int lv = top;
+	while (lv > 1 && u.mp < a.levels[lv - 1].mp) --lv; // cast at the highest level we can afford
+	r.lv = lv;
+	const AbilityLevel& L = a.levels[lv - 1];
+	r.mp = L.mp;
+	r.power = L.power;
+	if (L.aoe >= 0) r.aoe = L.aoe;
+	if (L.range >= 0) r.range = L.range;
+	r.burn = L.burn; r.slow = L.slow; r.protect = L.protect; r.regen = L.regen;
+	r.pierce = L.pierce; r.chain = L.chain; r.pillars = L.pillars;
+	r.desc = L.desc;
+	return r;
+}
+
+std::vector<Step> Battle::RangeTiles(const Resolved& ab, int fromX, int fromZ) const
+{
+	std::vector<Step> out;
+	const int fh = tiles[fromZ][fromX].h;
+	for (int z = 0; z < D; ++z)
+	{
+		for (int x = 0; x < W; ++x)
+		{
+			const int d = Manh(x, z, fromX, fromZ);
+			if (d < ab.minRange || d > ab.range) continue;
+			const Tile& t = tiles[z][x];
+			if (ab.vert >= 0 && std::abs(t.h - fh) > ab.vert) continue;
+			if (ab.line && x != fromX && z != fromZ) continue;
+			if (ab.leap && (t.blocked || UnitAt(x, z))) continue;
+			out.push_back({x, z});
+		}
+	}
+	return out;
+}
+
+std::vector<Step> Battle::AoeTiles(const Resolved& ab, int tx, int tz) const
+{
+	std::vector<Step> out;
+	if (ab.aoe <= 0) { out.push_back({tx, tz}); return out; }
+	for (int z = 0; z < D; ++z)
+		for (int x = 0; x < W; ++x)
+			if (Manh(x, z, tx, tz) <= ab.aoe) out.push_back({x, z});
+	return out;
+}
+
+std::vector<int> Battle::Affected(const Resolved& ab, const Unit& caster, int tx, int tz) const
+{
+	std::vector<int> list;
+	const Unit* primary = UnitAt(tx, tz);
+	auto has = [&list](int id) { return std::find(list.begin(), list.end(), id) != list.end(); };
+	if (ab.chain > 0)
+	{
+		if (!primary) return list;
+		list.push_back(primary->id);
+		for (int i = 0; i < ab.chain; ++i)
+		{
+			const Unit& last = units[list.back()];
+			const Unit* best = nullptr;
+			int bestD = 1 << 20;
+			for (const Unit& o : units)
+			{
+				if (!o.alive || o.team != primary->team || has(o.id)) continue;
+				const int d = Manh(o.x, o.z, last.x, last.z);
+				if (d <= 3 && d < bestD) { bestD = d; best = &o; }
+			}
+			if (!best) break;
+			list.push_back(best->id);
+		}
+	}
+	else if (ab.line)
+	{
+		const int dx = Sign(tx - caster.x), dz = Sign(tz - caster.z);
+		const int n = Manh(caster.x, caster.z, tx, tz);
+		for (int k = 1; k <= n; ++k)
+			if (const Unit* o = UnitAt(caster.x + dx * k, caster.z + dz * k)) list.push_back(o->id);
+	}
+	else if (ab.pierce > 0)
+	{
+		if (!primary) return list;
+		list.push_back(primary->id);
+		const int vx = tx - caster.x, vz = tz - caster.z;
+		const int dx = std::abs(vx) >= std::abs(vz) ? Sign(vx) : 0;
+		const int dz = dx ? 0 : Sign(vz);
+		for (int k = 1; k <= ab.pierce; ++k)
+		{
+			const Unit* o = UnitAt(tx + dx * k, tz + dz * k);
+			if (o && o->id != caster.id) list.push_back(o->id);
+		}
+	}
+	else
+	{
+		for (const Step& s : AoeTiles(ab, tx, tz))
+			if (const Unit* o = UnitAt(s.x, s.z)) list.push_back(o->id);
+	}
+	if (ab.noSelf) list.erase(std::remove(list.begin(), list.end(), caster.id), list.end());
+	return list;
+}
+
+bool Battle::ValidTarget(const Resolved& ab, const Unit& caster, int tx, int tz) const
+{
+	if (ab.leap)
+	{
+		const Tile* t = TileAt(tx, tz);
+		return t && !t->blocked && !UnitAt(tx, tz);
+	}
+	return !Affected(ab, caster, tx, tz).empty();
+}
+
+std::string Battle::RelDir(int fromX, int fromZ, const Unit& t) const
+{
+	const int vx = fromX - t.x, vz = fromZ - t.z;
+	const int along = vx * t.fx + vz * t.fz;
+	const int perp = std::abs(vx * t.fz - vz * t.fx);
+	if (along > perp) return "front";
+	if (-along > perp) return "back";
+	return "side";
+}
+
+Calc Battle::CalcHit(const Resolved& ab, const Unit& a, const Unit& t, int fromX, int fromZ, int idx) const
+{
+	Calc r;
+	if (ab.kind == Kind::Buff) { r.buff = true; return r; }
+	if (ab.kind == Kind::Heal) { r.heal = true; r.amount = RoundI(a.ma * ab.power); return r; }
+	if (ab.kind == Kind::Mag)
+	{
+		float amt = a.ma * ab.power - t.mdef * .5f;
+		if (ab.chain > 0) amt *= std::pow(.75f, static_cast<float>(idx));
+		r.amount = std::max(1, RoundI(amt));
+	}
+	else if (ab.kind == Kind::Thrown)
+	{
+		r.amount = std::max(1, RoundI(a.pa * ab.power - t.def * .4f));
+		r.hit = 90;
+	}
+	else
+	{
+		const int hd = tiles[fromZ][fromX].h - tiles[t.z][t.x].h;
+		r.dir = RelDir(fromX, fromZ, t);
+		const float dirMult = r.dir == "back" ? 1.35f : r.dir == "side" ? 1.15f : 1.f;
+		const int baseHit = r.dir == "back" ? 100 : r.dir == "side" ? 90 : 80;
+		const float amt = (a.pa * 1.25f - t.def * .6f) * ab.power * (1.f + std::max(-2, std::min(3, hd)) * .08f) * dirMult;
+		r.amount = std::max(1, RoundI(amt));
+		r.hit = std::max(ab.hitMin, baseHit);
+	}
+	if (t.st.protect > 0) r.amount = std::max(1, RoundI(r.amount * .6f));
+	return r;
+}
+
+std::vector<Hit> Battle::Resolve(const Resolved& ab, const Unit& caster, int tx, int tz)
+{
+	std::vector<Hit> hits;
+	const std::vector<int> aff = Affected(ab, caster, tx, tz);
+	for (size_t i = 0; i < aff.size(); ++i)
+	{
+		const Calc c = CalcHit(ab, caster, units[aff[i]], caster.x, caster.z, static_cast<int>(i));
+		Hit h;
+		h.unit = aff[i];
+		h.heal = c.heal;
+		h.buff = c.buff;
+		h.dir = c.dir;
+		h.miss = Rand(0.f, 100.f) >= static_cast<float>(c.hit);
+		h.amount = c.buff ? 0 : std::max(1, RoundI(c.amount * Rand(.92f, 1.08f)));
+		hits.push_back(h);
+	}
+	return hits;
+}
+
+ActionResult Battle::Perform(Unit& caster, const Resolved& ab, int tx, int tz)
+{
+	ActionResult res;
+	FaceToward(caster, tx, tz);
+	res.hits = Resolve(ab, caster, tx, tz);
+	if (res.hits.empty() && !ab.leap) return res;
+	caster.mp -= ab.mp;
+	if (ab.leap) { caster.x = tx; caster.z = tz; }
+	for (const Hit& h : res.hits)
+	{
+		Unit& u = units[h.unit];
+		if (h.miss) continue;
+		if (h.buff) { u.st.protect = ab.protect; continue; }
+		if (h.heal)
+		{
+			u.hp = std::min(u.hpMax, u.hp + h.amount);
+			if (ab.regen > 0) { u.st.regen = ab.regen; u.st.regenAmt = RoundI(caster.ma * .5f); }
+			continue;
+		}
+		u.hp = std::max(0, u.hp - h.amount);
+		if (u.hp <= 0 && u.alive)
+		{
+			u.alive = false;
+			res.deaths.push_back(u.id);
+			continue;
+		}
+		if (ab.burn > 0)
+		{
+			u.st.burn = ab.burn;
+			u.st.burnDmg = std::max(2, RoundI(std::max(caster.ma, caster.pa) * .3f));
+			res.burned.push_back(u.id);
+		}
+		if (ab.slow > 0 && u.st.slow <= 0)
+		{
+			u.st.slow = ab.slow;
+			res.slowed.push_back(u.id);
+		}
+	}
+	if (ab.leap) FaceNearestFoe(caster);
+	// experience: spells and skills level up with use
+	if (ab.id != "attack" && caster.alive && ab.base && ab.base->levels.size() > 1)
+	{
+		const int before = SpellLv(caster, ab.id);
+		caster.xp[ab.id] += 1;
+		const int after = SpellLv(caster, ab.id);
+		if (after > before) { res.leveledUp = true; res.newLevel = after; }
+	}
+	return res;
+}
+
+// ------------------------------------------------------------------ turns
+int Battle::NextTurn()
+{
+	for (int guard = 0; guard < 100000; ++guard)
+	{
+		int best = -1;
+		for (const Unit& u : units)
+		{
+			if (!u.alive || u.ct < 100.f) continue;
+			if (best < 0 || u.ct > units[best].ct || (u.ct == units[best].ct && u.id < units[best].id)) best = u.id;
+		}
+		if (best >= 0) return best;
+		for (Unit& u : units) if (u.alive) u.ct += static_cast<float>(EffSpd(u));
+	}
+	return -1;
+}
+
+std::vector<int> Battle::PredictOrder(int activeIdx, int n) const
+{
+	std::vector<float> ct(units.size());
+	for (size_t i = 0; i < units.size(); ++i) ct[i] = units[i].ct;
+	std::vector<int> out;
+	if (activeIdx >= 0 && units[activeIdx].alive) { out.push_back(activeIdx); ct[activeIdx] -= 100.f; }
+	for (int guard = 0; guard < 10000 && static_cast<int>(out.size()) < n; ++guard)
+	{
+		int best = -1;
+		for (size_t i = 0; i < units.size(); ++i)
+		{
+			if (!units[i].alive || ct[i] < 100.f) continue;
+			if (best < 0 || ct[i] > ct[best]) best = static_cast<int>(i);
+		}
+		if (best >= 0) { out.push_back(best); ct[best] -= 100.f; continue; }
+		for (size_t i = 0; i < units.size(); ++i) if (units[i].alive) ct[i] += static_cast<float>(EffSpd(units[i]));
+	}
+	return out;
+}
+
+void Battle::BeginTurn(Unit& u) { u.mp = std::min(u.mpMax, u.mp + 3); }
+
+TickResult Battle::TickStatus(Unit& u)
+{
+	TickResult r;
+	if (u.st.burn > 0)
+	{
+		r.burnDamage = u.st.burnDmg;
+		u.hp = std::max(0, u.hp - u.st.burnDmg);
+		if (--u.st.burn <= 0) u.st.burnDmg = 0;
+	}
+	if (u.st.regen > 0 && u.hp > 0)
+	{
+		r.regenHeal = std::min(u.st.regenAmt, u.hpMax - u.hp);
+		u.hp += r.regenHeal;
+		--u.st.regen;
+	}
+	if (u.st.slow > 0) --u.st.slow;
+	if (u.st.protect > 0) --u.st.protect;
+	if (u.hp <= 0 && u.alive) { u.alive = false; r.died = true; }
+	return r;
+}
+
+void Battle::EndTurn(Unit& u, bool moved, bool acted)
+{
+	if (u.alive) FaceNearestFoe(u);
+	u.ct -= (moved && acted) ? 100.f : (moved || acted) ? 80.f : 60.f;
+	u.ct = std::min(u.ct, 60.f);
+}
+
+void Battle::FaceToward(Unit& u, int x, int z)
+{
+	const int dx = x - u.x, dz = z - u.z;
+	if (!dx && !dz) return;
+	if (std::abs(dx) >= std::abs(dz)) { u.fx = Sign(dx); u.fz = 0; }
+	else { u.fx = 0; u.fz = Sign(dz); }
+}
+
+void Battle::FaceNearestFoe(Unit& u)
+{
+	const Unit* best = nullptr;
+	int bestD = 1 << 20;
+	for (const Unit& o : units)
+	{
+		if (!o.alive || o.team == u.team) continue;
+		const int d = Manh(o.x, o.z, u.x, u.z);
+		if (d < bestD) { bestD = d; best = &o; }
+	}
+	if (best) FaceToward(u, best->x, best->z);
+}
+
+bool Battle::Over(Team* winner) const
+{
+	bool p = false, e = false;
+	for (const Unit& u : units)
+	{
+		if (!u.alive) continue;
+		if (u.team == Team::Player) p = true; else e = true;
+	}
+	if (p && e) return false;
+	if (winner) *winner = p ? Team::Player : Team::Enemy;
+	return true;
+}
+
+// ------------------------------------------------------------------ AI
+AIPlan Battle::PlanAI(int unitIdx)
+{
+	Unit& u = units[unitIdx];
+	AIPlan plan;
+	struct Spot { int x, z, d; };
+	std::vector<Spot> spots{{u.x, u.z, 0}};
+	const std::map<int, ReachNode> seen = Seen(u);
+	for (const auto& kv : seen)
+		if (kv.second.d > 0 && !UnitAt(kv.second.x, kv.second.z)) spots.push_back({kv.second.x, kv.second.z, kv.second.d});
+
+	std::vector<Resolved> options{AbFor(u, "attack")};
+	for (const std::string& id : u.spells)
+	{
+		Resolved r = AbFor(u, id);
+		if (u.mp >= r.mp) options.push_back(r);
+	}
+
+	const int ox = u.x, oz = u.z;
+	bool found = false;
+	Spot bestSpot{};
+	float bestV = -std::numeric_limits<float>::max();
+	std::string bestAb;
+	int bestTx = 0, bestTz = 0;
+	for (const Spot& s : spots)
+	{
+		u.x = s.x; // evaluate from this spot
+		u.z = s.z;
+		float posPen = 0.f;
+		if (u.cls == "hexer")
+			for (const Unit& o : units)
+				if (o.alive && o.team != u.team && Manh(o.x, o.z, s.x, s.z) <= 1) posPen -= 5.f;
+		for (const Resolved& ab : options)
+		{
+			for (const Step& t : RangeTiles(ab, s.x, s.z))
+			{
+				const std::vector<int> aff = Affected(ab, u, t.x, t.z);
+				if (aff.empty()) continue;
+				float v = 0.f;
+				for (size_t i = 0; i < aff.size(); ++i)
+				{
+					const Unit& xu = units[aff[i]];
+					const Calc r = CalcHit(ab, u, xu, s.x, s.z, static_cast<int>(i));
+					const float same = xu.team == u.team ? 1.f : -1.f;
+					if (r.buff) v += same * (xu.st.protect > 0 ? 1.f : 9.f);
+					else if (r.heal) v += same * static_cast<float>(std::min(r.amount, xu.hpMax - xu.hp));
+					else if (xu.team != u.team)
+						v += r.amount * r.hit / 100.f + (r.amount >= xu.hp ? 25.f : 0.f) + (ab.burn > 0 && xu.st.burn <= 0 ? 5.f : 0.f) +
+							 (ab.slow > 0 && xu.st.slow <= 0 ? 8.f : 0.f);
+					else v -= r.amount * 1.6f;
+				}
+				v += posPen - s.d * .05f;
+				if (!found || v > bestV) { found = true; bestV = v; bestSpot = s; bestAb = ab.id; bestTx = t.x; bestTz = t.z; }
+			}
+		}
+	}
+	u.x = ox;
+	u.z = oz;
+
+	if (found && bestV > 1.f)
+	{
+		plan.value = bestV;
+		if (bestSpot.x != u.x || bestSpot.z != u.z) { plan.move = true; plan.path = PathTo(u, bestSpot.x, bestSpot.z); }
+		plan.act = true;
+		plan.abilityId = bestAb;
+		plan.tx = bestTx;
+		plan.tz = bestTz;
+		return plan;
+	}
+	// nothing worth doing: close in (the Hexer keeps about four tiles away)
+	float bestScore = std::numeric_limits<float>::max();
+	const Spot* go = nullptr;
+	for (const Spot& s : spots)
+	{
+		int dmin = 1 << 20;
+		for (const Unit& f : units) if (f.alive && f.team != u.team) dmin = std::min(dmin, Manh(f.x, f.z, s.x, s.z));
+		const float score = (u.cls == "hexer" ? std::abs(dmin - 4) : dmin) + s.d * .01f;
+		if (score < bestScore) { bestScore = score; go = &s; }
+	}
+	if (go && (go->x != u.x || go->z != u.z)) { plan.move = true; plan.path = PathTo(u, go->x, go->z); }
+	return plan;
+}
+} // namespace sf

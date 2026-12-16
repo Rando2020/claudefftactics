@@ -1,0 +1,1061 @@
+#include "SFBattleManager.h"
+
+#include "Components/DirectionalLightComponent.h"
+#include "Components/ExponentialHeightFogComponent.h"
+#include "Components/InstancedStaticMeshComponent.h"
+#include "Components/PointLightComponent.h"
+#include "Components/SkyAtmosphereComponent.h"
+#include "Components/SkyLightComponent.h"
+#include "Components/StaticMeshComponent.h"
+#include "Engine/DirectionalLight.h"
+#include "Engine/ExponentialHeightFog.h"
+#include "Engine/PostProcessVolume.h"
+#include "Engine/SkyLight.h"
+#include "Engine/StaticMesh.h"
+#include "EngineUtils.h"
+#include "Kismet/GameplayStatics.h"
+#include "Materials/MaterialInstanceDynamic.h"
+#include "Materials/MaterialInterface.h"
+#include "SFCameraPawn.h"
+#include "SFSplatComponent.h"
+#include "SFUnitActor.h"
+#include "Splatfall.h"
+#include "UObject/ConstructorHelpers.h"
+
+namespace
+{
+FString ToF(const std::string& In) { return FString(UTF8_TO_TCHAR(In.c_str())); }
+
+const FLinearColor DmgColor(1.f, .93f, .78f), HealColor(.55f, 1.f, .65f), BuffColor(1.f, .85f, .45f), MissColor(.7f, .7f, .78f);
+} // namespace
+
+ASFBattleManager::ASFBattleManager()
+{
+	PrimaryActorTick.bCanEverTick = true;
+	RootComponent = CreateDefaultSubobject<USceneComponent>(TEXT("Root"));
+	Splats = CreateDefaultSubobject<USFSplatComponent>(TEXT("Splats"));
+	Splats->SetupAttachment(RootComponent);
+	static ConstructorHelpers::FObjectFinder<UStaticMesh> CubeF(TEXT("/Engine/BasicShapes/Cube.Cube"));
+	static ConstructorHelpers::FObjectFinder<UStaticMesh> SphereF(TEXT("/Engine/BasicShapes/Sphere.Sphere"));
+	static ConstructorHelpers::FObjectFinder<UStaticMesh> CylF(TEXT("/Engine/BasicShapes/Cylinder.Cylinder"));
+	static ConstructorHelpers::FObjectFinder<UStaticMesh> ConeF(TEXT("/Engine/BasicShapes/Cone.Cone"));
+	static ConstructorHelpers::FObjectFinder<UMaterialInterface> MatF(TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial"));
+	CubeMesh = CubeF.Object;
+	SphereMesh = SphereF.Object;
+	CylinderMesh = CylF.Object;
+	ConeMesh = ConeF.Object;
+	BaseMaterial = MatF.Object;
+}
+
+// ------------------------------------------------------------------ setup
+void ASFBattleManager::BeginPlay()
+{
+	Super::BeginPlay();
+	Battle = sf::Battle::Demo(static_cast<uint32_t>(FMath::Rand()));
+	if (bSpawnLightingRig) SpawnLightingRig();
+	BuildBoard();
+	SpawnUnits();
+	SpellFX.Init(this, Splats, PostVolume, [this](float A) { if (ASFCameraPawn* Cam = CameraPawn()) Cam->Shake(A); });
+
+	// every unit materialises out of a cloud of splats, like the web build's opening
+	for (int32 i = 0; i < UnitActors.Num(); ++i)
+	{
+		UnitActors[i]->SetShown(false);
+		After(.35f + i * .14f, [this, i]() {
+			TArray<FVector3f> Pts;
+			TArray<FLinearColor> Cols;
+			UnitActors[i]->SplatSamples(Pts, Cols);
+			SpellFX.Materialize(Pts, Cols, .045f, FVector3f(UnitActors[i]->GetActorLocation() / 100.f), UnitActors[i]->IsPlayerSide());
+			After(.86f, [this, i]() { UnitActors[i]->SetShown(true); });
+		});
+	}
+	SetBanner(TEXT("SPLATFALL"), TEXT("Defeat all foes"));
+	State = ESFState::Intro;
+	WaitT = 2.4f + UnitActors.Num() * .14f;
+}
+
+FVector ASFBattleManager::TileTop(int32 X, int32 Z) const
+{
+	const sf::Tile& T = Battle.tiles[Z][X];
+	const float Top = T.water ? 22.f : 40.f + T.h * LevelHeight;
+	return FVector((X - (sf::W - 1) * .5f) * TileSize, (Z - (sf::D - 1) * .5f) * TileSize, Top);
+}
+
+bool ASFBattleManager::WorldToTile(const FVector& World, int32& OutX, int32& OutZ) const
+{
+	OutX = FMath::RoundToInt(World.X / TileSize + (sf::W - 1) * .5f);
+	OutZ = FMath::RoundToInt(World.Y / TileSize + (sf::D - 1) * .5f);
+	return sf::Battle::InBounds(OutX, OutZ);
+}
+
+ESFTerrain ASFBattleManager::TerrainAt(int32 X, int32 Z) const
+{
+	if (!sf::Battle::InBounds(X, Z) || Terrain.Num() != sf::W * sf::D) return ESFTerrain::Grass;
+	return Terrain[Z * sf::W + X];
+}
+
+const TCHAR* ASFBattleManager::TerrainName(ESFTerrain T)
+{
+	switch (T)
+	{
+	case ESFTerrain::Lush: return TEXT("Meadow");
+	case ESFTerrain::Grass: return TEXT("Grass");
+	case ESFTerrain::Earth: return TEXT("Earth");
+	case ESFTerrain::Rock: return TEXT("Rocky Ground");
+	case ESFTerrain::Stone: return TEXT("Stone");
+	case ESFTerrain::Sand: return TEXT("Sand");
+	case ESFTerrain::Water: return TEXT("Water");
+	default: return TEXT("");
+	}
+}
+
+void ASFBattleManager::BuildBoard()
+{
+	// terrain kinds: height decides the band, shores turn to sand
+	Terrain.SetNum(sf::W * sf::D);
+	for (int32 Z = 0; Z < sf::D; ++Z)
+		for (int32 X = 0; X < sf::W; ++X)
+		{
+			const sf::Tile& T = Battle.tiles[Z][X];
+			ESFTerrain K = T.water ? ESFTerrain::Water
+				: T.h <= 0         ? ESFTerrain::Lush
+				: T.h == 1         ? ESFTerrain::Grass
+				: T.h == 2         ? ESFTerrain::Earth
+				: T.h == 3         ? ESFTerrain::Rock
+								   : ESFTerrain::Stone;
+			if (!T.water && T.h <= 1)
+			{
+				const int32 Nx[4] = {1, -1, 0, 0}, Nz[4] = {0, 0, 1, -1};
+				for (int32 n = 0; n < 4; ++n)
+					if (sf::Battle::InBounds(X + Nx[n], Z + Nz[n]) && Battle.tiles[Z + Nz[n]][X + Nx[n]].water) K = ESFTerrain::Sand;
+			}
+			Terrain[Z * sf::W + X] = K;
+		}
+
+	// one painted-tile instance set per terrain kind; your own isometric art can replace the painting
+	if (!TileMaterial) TileMaterial = SFMaterials::PaintedTile();
+	struct FPal
+	{
+		const TCHAR *TopLight, *TopDark, *Side, *SideDark, *Accent;
+		float AccentAmt;
+	};
+	const FPal Pal[static_cast<int32>(ESFTerrain::Count)] = {
+		{TEXT("#7cbd45"), TEXT("#3f7a26"), TEXT("#8a6240"), TEXT("#4a3220"), TEXT("#f7ecb0"), .7f}, // Lush (flowers)
+		{TEXT("#93bf52"), TEXT("#5a8530"), TEXT("#8f6844"), TEXT("#523a25"), TEXT("#f6d7ea"), .35f},
+		{TEXT("#bdae64"), TEXT("#837d3e"), TEXT("#93704a"), TEXT("#5a4430"), TEXT("#e0cb92"), .25f},
+		{TEXT("#a4a48c"), TEXT("#6d6f60"), TEXT("#837a6b"), TEXT("#4f4a42"), TEXT("#d0cdb5"), .15f},
+		{TEXT("#c2beb0"), TEXT("#85827a"), TEXT("#918c7f"), TEXT("#55524b"), TEXT("#ece8dc"), .12f},
+		{TEXT("#e6d396"), TEXT("#bba266"), TEXT("#ad8e5e"), TEXT("#6e5a3c"), TEXT("#fff4cc"), .25f},
+		{TEXT("#6cc0ea"), TEXT("#1d5a9e"), TEXT("#3f7fb5"), TEXT("#163f6e"), TEXT("#ffffff"), .0f},
+	};
+	const TCHAR* KindKey[static_cast<int32>(ESFTerrain::Count)] = {TEXT("Lush"), TEXT("Grass"), TEXT("Earth"), TEXT("Rock"), TEXT("Stone"), TEXT("Sand"), TEXT("Water")};
+	auto Hex = [](const TCHAR* H) { return FLinearColor::FromSRGBColor(FColor::FromHex(H)); };
+
+	for (int32 k = 0; k < static_cast<int32>(ESFTerrain::Count); ++k)
+	{
+		UInstancedStaticMeshComponent* I = NewObject<UInstancedStaticMeshComponent>(this);
+		I->SetStaticMesh(CubeMesh);
+		I->SetupAttachment(RootComponent);
+		I->SetNumCustomDataFloats(1);
+		if (UMaterialInterface* Mat = TileMaterial ? TileMaterial.Get() : BaseMaterial.Get())
+		{
+			UMaterialInstanceDynamic* M = UMaterialInstanceDynamic::Create(Mat, this);
+			M->SetVectorParameterValue(TEXT("TopLight"), Hex(Pal[k].TopLight));
+			M->SetVectorParameterValue(TEXT("TopDark"), Hex(Pal[k].TopDark));
+			M->SetVectorParameterValue(TEXT("Side"), Hex(Pal[k].Side));
+			M->SetVectorParameterValue(TEXT("SideDark"), Hex(Pal[k].SideDark));
+			M->SetVectorParameterValue(TEXT("Accent"), Hex(Pal[k].Accent));
+			M->SetScalarParameterValue(TEXT("AccentAmt"), Pal[k].AccentAmt);
+			M->SetScalarParameterValue(TEXT("Water"), k == static_cast<int32>(ESFTerrain::Water) ? 1.f : 0.f);
+			M->SetVectorParameterValue(TEXT("Color"), Hex(Pal[k].TopLight)); // BasicShapeMaterial fallback
+			// drop T_<Kind>_Top / T_<Kind>_Side textures into /Game/Splatfall/Tiles to paint tiles with your own art
+			UTexture* TopTex = LoadObject<UTexture>(nullptr, *FString::Printf(TEXT("/Game/Splatfall/Tiles/T_%s_Top.T_%s_Top"), KindKey[k], KindKey[k]), nullptr, LOAD_NoWarn | LOAD_Quiet);
+			UTexture* SideTex = LoadObject<UTexture>(nullptr, *FString::Printf(TEXT("/Game/Splatfall/Tiles/T_%s_Side.T_%s_Side"), KindKey[k], KindKey[k]), nullptr, LOAD_NoWarn | LOAD_Quiet);
+			if (TopTex) M->SetTextureParameterValue(TEXT("TopTex"), TopTex);
+			if (SideTex) M->SetTextureParameterValue(TEXT("SideTex"), SideTex);
+			M->SetScalarParameterValue(TEXT("TopTexMix"), TopTex ? 1.f : 0.f);
+			M->SetScalarParameterValue(TEXT("SideTexMix"), SideTex ? 1.f : 0.f);
+			I->SetMaterial(0, M);
+		}
+		I->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
+		I->SetCollisionResponseToAllChannels(ECR_Block);
+		I->RegisterComponent();
+		AddInstanceComponent(I);
+		TileISMs.Add(I);
+	}
+
+	auto Prop = [this](UStaticMesh* Mesh, const FVector& At, const FRotator& Rot, const FVector& Scale, const FLinearColor& Color, bool bShadow = true) {
+		UStaticMeshComponent* C = NewObject<UStaticMeshComponent>(this);
+		C->SetStaticMesh(Mesh);
+		C->SetupAttachment(RootComponent);
+		C->SetRelativeLocation(At);
+		C->SetRelativeRotation(Rot);
+		C->SetRelativeScale3D(Scale);
+		C->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		C->SetCastShadow(bShadow);
+		if (BaseMaterial)
+		{
+			UMaterialInstanceDynamic* M = UMaterialInstanceDynamic::Create(BaseMaterial, this);
+			M->SetVectorParameterValue(TEXT("Color"), Color);
+			C->SetMaterial(0, M);
+		}
+		C->RegisterComponent();
+		AddInstanceComponent(C);
+	};
+
+	const float Base = 160.f;
+	for (int32 Z = 0; Z < sf::D; ++Z)
+	{
+		for (int32 X = 0; X < sf::W; ++X)
+		{
+			const sf::Tile& T = Battle.tiles[Z][X];
+			const ESFTerrain K = TerrainAt(X, Z);
+			const FVector Top = TileTop(X, Z) - FVector(0, 0, T.water ? 12.f : 0.f);
+			const float H = Top.Z + Base;
+			const FTransform Xf(FRotator::ZeroRotator, FVector(Top.X, Top.Y, (Top.Z - Base) * .5f), FVector(TileSize / 100.f, TileSize / 100.f, H / 100.f));
+			UInstancedStaticMeshComponent* I = TileISMs[static_cast<int32>(K)];
+			const int32 Idx = I->AddInstance(Xf, false);
+			I->SetCustomDataValue(Idx, 0, Top.Z / 100.f, false);
+
+			FRandomStream R(X * 7919 + Z * 104729 + 17);
+			const FVector Center = TileTop(X, Z);
+			if (T.tree)
+			{
+				const bool bPine = T.h >= 3;
+				const FLinearColor Trunk(.16f, .08f, .04f);
+				Prop(CylinderMesh, Center + FVector(0, 0, 35), FRotator::ZeroRotator, FVector(.13f, .13f, .7f), Trunk);
+				if (bPine)
+				{
+					for (int32 L = 0; L < 3; ++L)
+						Prop(ConeMesh, Center + FVector(0, 0, 75 + L * 38), FRotator(0, R.FRandRange(0, 90), 0), FVector(.95f - L * .25f, .95f - L * .25f, .75f),
+							FLinearColor(.05f + L * .02f, .22f + L * .05f, .1f));
+				}
+				else
+				{
+					const FLinearColor Leaf[3] = {FLinearColor(.06f, .26f, .05f), FLinearColor(.1f, .38f, .07f), FLinearColor(.2f, .5f, .1f)};
+					Prop(SphereMesh, Center + FVector(0, 0, 108), FRotator::ZeroRotator, FVector(1.f, 1.f, .72f) * R.FRandRange(.9f, 1.08f), Leaf[0]);
+					Prop(SphereMesh, Center + FVector(R.FRandRange(-18, -8), R.FRandRange(6, 16), 132), FRotator::ZeroRotator, FVector(.74f, .74f, .6f), Leaf[1]);
+					Prop(SphereMesh, Center + FVector(R.FRandRange(6, 16), R.FRandRange(-14, -4), 150), FRotator::ZeroRotator, FVector(.5f, .5f, .44f), Leaf[2]);
+				}
+			}
+			else if (T.crystal)
+			{
+				// faceted crystal cluster: stretched cubes turned on their edges, glowing past 1 so bloom catches them
+				const FLinearColor Glow(.35f, 1.4f, 3.2f);
+				Prop(CubeMesh, Center + FVector(0, 0, 42), FRotator(8, 45, 45), FVector(.16f, .16f, .85f), Glow);
+				Prop(CubeMesh, Center + FVector(20, 10, 26), FRotator(-24, 20, 45), FVector(.11f, .11f, .55f), Glow * .8f);
+				Prop(CubeMesh, Center + FVector(-16, -12, 22), FRotator(28, 70, 45), FVector(.09f, .09f, .45f), Glow * .7f);
+			}
+			else if (T.blocked)
+			{
+				const FLinearColor Rock(.36f, .35f, .31f);
+				Prop(CubeMesh, Center + FVector(0, 0, 28), FRotator(R.FRandRange(-12, 12), R.FRandRange(0, 90), R.FRandRange(-12, 12)), FVector(.62f, .55f, .55f), Rock);
+				Prop(CubeMesh, Center + FVector(22, -18, 16), FRotator(R.FRandRange(-20, 20), R.FRandRange(0, 90), 30), FVector(.32f, .3f, .3f), Rock * 1.15f);
+			}
+			else if (!T.water && R.FRand() < .45f)
+			{
+				// little set dressing, kept low so it never hides a unit
+				const int32 Kind = static_cast<int32>(K);
+				if (Kind <= static_cast<int32>(ESFTerrain::Earth))
+				{
+					for (int32 t = 0; t < 3; ++t)
+					{
+						const FVector P = Center + FVector(R.FRandRange(-38, 38), R.FRandRange(-38, 38), 6);
+						for (int32 b = 0; b < 3; ++b)
+							Prop(ConeMesh, P + FVector(b * 4 - 4, (b % 2) * 4, 0), FRotator(R.FRandRange(-18, 18), 0, R.FRandRange(-18, 18)), FVector(.05f, .05f, .16f),
+								FLinearColor(.12f, .4f + b * .06f, .08f), false);
+					}
+					if (K == ESFTerrain::Lush)
+						for (int32 f = 0; f < 3; ++f)
+							Prop(SphereMesh, Center + FVector(R.FRandRange(-40, 40), R.FRandRange(-40, 40), 4), FRotator::ZeroRotator, FVector(.06f),
+								f % 2 ? FLinearColor(1.f, .92f, .45f) : FLinearColor(1.f, .55f, .7f), false);
+				}
+				else
+				{
+					for (int32 pbl = 0; pbl < 3; ++pbl)
+						Prop(CubeMesh, Center + FVector(R.FRandRange(-38, 38), R.FRandRange(-38, 38), 3), FRotator(R.FRandRange(-20, 20), R.FRandRange(0, 90), R.FRandRange(-20, 20)),
+							FVector(R.FRandRange(.06f, .12f)), FLinearColor(.4f, .39f, .35f), false);
+				}
+			}
+		}
+	}
+
+	// highlight slabs: move (blue), range (red), area (orange), cursor (white)
+	auto MakeHighlight = [this](const FLinearColor& Color) {
+		UInstancedStaticMeshComponent* I = NewObject<UInstancedStaticMeshComponent>(this);
+		I->SetStaticMesh(CubeMesh);
+		I->SetupAttachment(RootComponent);
+		if (BaseMaterial)
+		{
+			UMaterialInstanceDynamic* M = UMaterialInstanceDynamic::Create(BaseMaterial, this);
+			M->SetVectorParameterValue(TEXT("Color"), Color);
+			I->SetMaterial(0, M);
+		}
+		I->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		I->SetCastShadow(false);
+		I->RegisterComponent();
+		AddInstanceComponent(I);
+		return I;
+	};
+	HighlightISMs.Add(MakeHighlight(FLinearColor(.15f, .5f, 1.5f)));
+	HighlightISMs.Add(MakeHighlight(FLinearColor(1.3f, .25f, .2f)));
+	HighlightISMs.Add(MakeHighlight(FLinearColor(2.f, 1.f, .25f)));
+	HighlightISMs.Add(MakeHighlight(FLinearColor(1.5f, 1.5f, 1.5f)));
+}
+
+void ASFBattleManager::SpawnUnits()
+{
+	UWorld* World = GetWorld();
+	for (const sf::Unit& U : Battle.units)
+	{
+		FActorSpawnParameters P;
+		P.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+		ASFUnitActor* A = World->SpawnActor<ASFUnitActor>(ASFUnitActor::StaticClass(), FTransform(TileTop(U.x, U.z)), P);
+		A->Setup(U, 125.f * U.scale);
+		A->SetFacing(U.fx, U.fz);
+		UnitActors.Add(A);
+	}
+}
+
+void ASFBattleManager::SpawnLightingRig()
+{
+	UWorld* World = GetWorld();
+	bool bHasSun = false;
+	for (TActorIterator<ADirectionalLight> It(World); It; ++It) bHasSun = true;
+	FActorSpawnParameters P;
+	P.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	if (!bHasSun)
+	{
+		// late-afternoon sun; warm key light with a cool sky so spells read against it
+		if (ADirectionalLight* Sun = World->SpawnActor<ADirectionalLight>(ADirectionalLight::StaticClass(), FTransform(FRotator(-32.f, -35.f, 0.f)), P))
+		{
+			Sun->SetMobility(EComponentMobility::Movable);
+			if (UDirectionalLightComponent* L = Cast<UDirectionalLightComponent>(Sun->GetLightComponent()))
+			{
+				L->SetIntensity(7.f);
+				L->SetLightColor(FLinearColor(1.f, .86f, .7f));
+				L->SetAtmosphereSunLight(true);
+				L->SetCastShadows(true);
+			}
+		}
+		if (ASkyLight* Sky = World->SpawnActor<ASkyLight>(ASkyLight::StaticClass(), FTransform::Identity, P))
+		{
+			if (USkyLightComponent* SL = Sky->GetLightComponent())
+			{
+				SL->SetMobility(EComponentMobility::Movable);
+				SL->bRealTimeCapture = true;
+				SL->SetIntensity(1.f);
+				SL->RecaptureSky();
+			}
+		}
+		World->SpawnActor<ASkyAtmosphere>(ASkyAtmosphere::StaticClass(), FTransform::Identity, P);
+		if (AExponentialHeightFog* Fog = World->SpawnActor<AExponentialHeightFog>(AExponentialHeightFog::StaticClass(), FTransform(FVector(0, 0, -200)), P))
+		{
+			if (UExponentialHeightFogComponent* F = Fog->GetComponent())
+			{
+				F->SetFogDensity(.015f);
+				F->SetVolumetricFog(true);
+			}
+		}
+	}
+	if (APostProcessVolume* PPV = World->SpawnActor<APostProcessVolume>(APostProcessVolume::StaticClass(), FTransform::Identity, P))
+	{
+		PostVolume = PPV;
+		PPV->bUnbound = true;
+		FPostProcessSettings& PS = PPV->Settings;
+		PS.bOverride_DynamicGlobalIlluminationMethod = true;
+		PS.DynamicGlobalIlluminationMethod = EDynamicGlobalIlluminationMethod::Lumen;
+		PS.bOverride_ReflectionMethod = true;
+		PS.ReflectionMethod = EReflectionMethod::Lumen;
+		PS.bOverride_LumenFinalGatherQuality = true;
+		PS.LumenFinalGatherQuality = 2.f;
+		PS.bOverride_BloomIntensity = true;
+		PS.BloomIntensity = .9f;
+		PS.bOverride_AutoExposureBias = true;
+		PS.AutoExposureBias = .3f;
+		PS.bOverride_ColorSaturation = true;
+		PS.ColorSaturation = FVector4(1.15f, 1.15f, 1.15f, 1.f);
+		PS.bOverride_VignetteIntensity = true;
+		PS.VignetteIntensity = .35f;
+		if (UMaterialInterface* Toon = LoadObject<UMaterialInterface>(nullptr, *ToonPostProcessMaterial, nullptr, LOAD_NoWarn | LOAD_Quiet))
+			PS.WeightedBlendables.Array.Add(FWeightedBlendable(1.f, Toon));
+	}
+}
+
+// ------------------------------------------------------------------ helpers
+FVector ASFBattleManager::UnitWorld(int32 Idx) const { return UnitActors.IsValidIndex(Idx) ? UnitActors[Idx]->GetActorLocation() : FVector::ZeroVector; }
+FVector ASFBattleManager::UnitHead(int32 Idx) const { return UnitActors.IsValidIndex(Idx) ? UnitActors[Idx]->HeadTop() : FVector::ZeroVector; }
+bool ASFBattleManager::UnitVisible(int32 Idx) const { return UnitActors.IsValidIndex(Idx) && !UnitActors[Idx]->IsHidden(); }
+
+ASFCameraPawn* ASFBattleManager::CameraPawn() const { return Cast<ASFCameraPawn>(UGameplayStatics::GetPlayerPawn(this, 0)); }
+
+TArray<FVector> ASFBattleManager::PathWorld(const std::vector<sf::Step>& Path) const
+{
+	TArray<FVector> Out;
+	for (const sf::Step& St : Path) Out.Add(TileTop(St.x, St.z));
+	return Out;
+}
+
+void ASFBattleManager::AddFloater(int32 UnitIdx, const FString& Text, const FLinearColor& Color, const FString& Sub)
+{
+	FSFFloater F;
+	F.World = UnitHead(UnitIdx);
+	F.Text = Text;
+	F.Sub = Sub;
+	F.Color = Color;
+	Floaters.Add(F);
+}
+
+void ASFBattleManager::AddLog(const FString& Line)
+{
+	LogLines.Add(Line);
+	while (LogLines.Num() > 7) LogLines.RemoveAt(0);
+	UE_LOG(LogSplatfall, Log, TEXT("%s"), *Line);
+}
+
+void ASFBattleManager::SetBanner(const FString& Big, const FString& Sub)
+{
+	Banner = Big;
+	BannerSub = Sub;
+	BannerAge = 0.f;
+}
+
+void ASFBattleManager::FlashLight(const FVector& Where, const FLinearColor& Color, float Peak, float Life, bool bShadows)
+{
+	UPointLightComponent* L = NewObject<UPointLightComponent>(this);
+	L->SetMobility(EComponentMobility::Movable);
+	L->SetupAttachment(RootComponent);
+	L->SetIntensityUnits(ELightUnits::Candelas);
+	L->SetIntensity(0.f);
+	L->SetAttenuationRadius(1100.f);
+	L->SetLightColor(Color);
+	L->SetCastShadows(bShadows);
+	L->RegisterComponent();
+	L->SetWorldLocation(Where);
+	FSFFlash F;
+	F.Light = L;
+	F.Life = Life;
+	F.Peak = Peak * SpellLightScale;
+	Flashes.Add(F);
+}
+
+// ------------------------------------------------------------------ turn flow
+void ASFBattleManager::StartNextTurn()
+{
+	sf::Team Winner = sf::Team::Player;
+	if (Battle.Over(&Winner))
+	{
+		State = ESFState::Over;
+		SetBanner(Winner == sf::Team::Player ? TEXT("VICTORY") : TEXT("DEFEAT"), Winner == sf::Team::Player ? TEXT("The field is yours") : TEXT("Your party has fallen"));
+		BannerAge = -1000.f; // keep it up
+		Hint = TEXT("Press Esc and restart Play to fight again.");
+		return;
+	}
+	Active = Battle.NextTurn();
+	sf::Unit& U = Battle.units[Active];
+	Battle.BeginTurn(U);
+	bMoved = bActed = false;
+	bFacingChosen = false;
+	bStatus = false;
+	Preview = FSFPreview();
+	if (ASFCameraPawn* Cam = CameraPawn()) Cam->FocusOn(UnitWorld(Active));
+
+	const sf::TickResult TickRes = Battle.TickStatus(U);
+	if (TickRes.burnDamage > 0) { AddFloater(Active, FString::FromInt(TickRes.burnDamage), DmgColor, TEXT("BURN")); UnitActors[Active]->Flash(); }
+	if (TickRes.regenHeal > 0) AddFloater(Active, FString::Printf(TEXT("+%d"), TickRes.regenHeal), HealColor, TEXT("REGEN"));
+	if (TickRes.died)
+	{
+		DissolveUnit(Active);
+		AddLog(FString::Printf(TEXT("%s burns away."), *ToF(U.name)));
+		State = ESFState::TurnStart;
+		WaitT = 1.f;
+		return;
+	}
+	if (U.team == sf::Team::Player) OpenMenu();
+	else
+	{
+		State = ESFState::EnemyThink;
+		Hint = FString::Printf(TEXT("%s is thinking..."), *ToF(U.name));
+		WaitT = (TickRes.burnDamage || TickRes.regenHeal) ? 1.f : .5f;
+	}
+}
+
+FString ASFBattleManager::SkillsetName(const std::string& Cls) const
+{
+	if (Cls == "knight") return TEXT("Arts of War");
+	if (Cls == "mage") return TEXT("Black Magic");
+	if (Cls == "cleric") return TEXT("White Magic");
+	if (Cls == "goblin") return TEXT("Goblin Tricks");
+	if (Cls == "brute") return TEXT("Brute Force");
+	if (Cls == "hexer") return TEXT("Dark Arts");
+	return TEXT("Skills");
+}
+
+// Final Fantasy Tactics order: Move, Act, Wait, Status. Act opens Attack and the job's skillset.
+void ASFBattleManager::OpenMenu()
+{
+	const sf::Unit& U = Battle.units[Active];
+	State = ESFState::Menu;
+	bSubMenu = false;
+	MenuDepth = 0;
+	bStatus = false;
+	MenuTitle = ToF(U.name);
+	Menu.Reset();
+	Menu.Add({TEXT("Move"), TEXT(""), TEXT("move"), !bMoved});
+	Menu.Add({TEXT("Act"), TEXT(""), TEXT("act"), !bActed});
+	Menu.Add({TEXT("Wait"), TEXT(""), TEXT("wait"), true});
+	Menu.Add({TEXT("Status"), TEXT(""), TEXT("status"), true});
+	MenuSel = 0;
+	while (MenuSel < Menu.Num() - 1 && !Menu[MenuSel].bEnabled) ++MenuSel;
+	MoveSet.Reset();
+	RangeSet.Reset();
+	AoeSet.Reset();
+	Preview = FSFPreview();
+	Hint = FString::Printf(TEXT("%s's turn"), *ToF(U.name));
+	RefreshHighlights();
+}
+
+void ASFBattleManager::OpenAct()
+{
+	const sf::Unit& U = Battle.units[Active];
+	State = ESFState::Menu;
+	bSubMenu = true;
+	MenuDepth = 1;
+	MenuTitle = TEXT("Act");
+	Menu.Reset();
+	Menu.Add({TEXT("Attack"), TEXT(""), TEXT("attack"), !bActed});
+	if (!U.spells.empty()) Menu.Add({SkillsetName(U.cls), TEXT(""), TEXT("skills"), !bActed});
+	MenuSel = 0;
+	RangeSet.Reset();
+	AoeSet.Reset();
+	Preview = FSFPreview();
+	Hint = TEXT("Choose an action");
+	RefreshHighlights();
+}
+
+void ASFBattleManager::OpenMagic()
+{
+	const sf::Unit& U = Battle.units[Active];
+	State = ESFState::Menu;
+	bSubMenu = true;
+	MenuDepth = 2;
+	MenuTitle = SkillsetName(U.cls);
+	Menu.Reset();
+	for (const std::string& Id : U.spells)
+	{
+		const sf::Resolved R = Battle.AbFor(U, Id);
+		FSFMenuEntry E{ToF(R.name), TEXT(""), FString(TEXT("ab:")) + ToF(Id), U.mp >= R.mp};
+		E.Lv = R.lv;
+		E.MaxLv = R.maxLv;
+		E.Mp = R.mp;
+		E.Desc = ToF(R.desc);
+		Menu.Add(E);
+	}
+	MenuSel = 0;
+	while (MenuSel < Menu.Num() - 1 && !Menu[MenuSel].bEnabled) ++MenuSel;
+	RangeSet.Reset();
+	AoeSet.Reset();
+	Preview = FSFPreview();
+	Hint = TEXT("Choose an ability");
+	RefreshHighlights();
+}
+
+FIntPoint ASFBattleManager::FacingDir(int32 Index)
+{
+	static const FIntPoint Dirs[4] = {FIntPoint(0, 1), FIntPoint(1, 0), FIntPoint(0, -1), FIntPoint(-1, 0)};
+	return Dirs[((Index % 4) + 4) % 4];
+}
+
+void ASFBattleManager::BeginFacing()
+{
+	const sf::Unit& U = Battle.units[Active];
+	State = ESFState::SelectFacing;
+	bSubMenu = false;
+	bStatus = false;
+	Menu.Reset();
+	MoveSet.Reset();
+	RangeSet.Reset();
+	AoeSet.Reset();
+	Preview = FSFPreview();
+	FacingIdx = 0;
+	for (int32 i = 0; i < 4; ++i)
+		if (FacingDir(i) == FIntPoint(U.fx, U.fz)) FacingIdx = i;
+	Hint = TEXT("Select direction to face");
+	RefreshHighlights();
+}
+
+void ASFBattleManager::FacingRotate(int32 Delta)
+{
+	if (State != ESFState::SelectFacing) return;
+	FacingIdx = ((FacingIdx + Delta) % 4 + 4) % 4;
+	const FIntPoint D = FacingDir(FacingIdx);
+	UnitActors[Active]->SetFacing(D.X, D.Y);
+}
+
+void ASFBattleManager::ConfirmFacing()
+{
+	if (State != ESFState::SelectFacing) return;
+	bFacingChosen = true;
+	FinishTurn();
+}
+
+void ASFBattleManager::BeginMove()
+{
+	State = ESFState::SelectMove;
+	MoveSet.Reset();
+	for (const sf::Step& St : Battle.Reachable(Battle.units[Active])) MoveSet.Add(sf::Battle::Key(St.x, St.z));
+	Hint = TEXT("Click a blue tile to move. Right-click or Esc to go back.");
+	RefreshHighlights();
+}
+
+void ASFBattleManager::BeginTarget(const std::string& AbilityId)
+{
+	const sf::Unit& U = Battle.units[Active];
+	Targeting = Battle.AbFor(U, AbilityId);
+	State = ESFState::SelectTarget;
+	RangeSet.Reset();
+	AoeSet.Reset();
+	for (const sf::Step& St : Battle.RangeTiles(Targeting, U.x, U.z)) RangeSet.Add(sf::Battle::Key(St.x, St.z));
+	Hint = FString::Printf(TEXT("%s: %s"), *ToF(Targeting.name), *ToF(Targeting.desc));
+	RefreshHighlights();
+}
+
+void ASFBattleManager::UpdateTargetHint()
+{
+	AoeSet.Reset();
+	Preview = FSFPreview();
+	if (State != ESFState::SelectTarget) return;
+	if (!sf::Battle::InBounds(HoverX, HoverZ) || !RangeSet.Contains(sf::Battle::Key(HoverX, HoverZ)))
+	{
+		Hint = FString::Printf(TEXT("%s: %s"), *ToF(Targeting.name), *ToF(Targeting.desc));
+		return;
+	}
+	const sf::Unit& U = Battle.units[Active];
+	const std::vector<int> Aff = Battle.Affected(Targeting, U, HoverX, HoverZ);
+	if (Targeting.chain || Targeting.pierce || Targeting.line)
+	{
+		for (int Id : Aff) AoeSet.Add(sf::Battle::Key(Battle.units[Id].x, Battle.units[Id].z));
+		AoeSet.Add(sf::Battle::Key(HoverX, HoverZ));
+	}
+	else
+		for (const sf::Step& St : Battle.AoeTiles(Targeting, HoverX, HoverZ)) AoeSet.Add(sf::Battle::Key(St.x, St.z));
+	if (!Aff.empty())
+	{
+		// preview the unit under the cursor if it's caught, else the first one hit
+		size_t Pick = 0;
+		for (size_t i = 0; i < Aff.size(); ++i)
+			if (Battle.units[Aff[i]].x == HoverX && Battle.units[Aff[i]].z == HoverZ) Pick = i;
+		const sf::Unit& T = Battle.units[Aff[Pick]];
+		const sf::Calc Cl = Battle.CalcHit(Targeting, U, T, U.x, U.z, static_cast<int>(Pick));
+		Preview.bValid = true;
+		Preview.Target = Aff[Pick];
+		Preview.Hit = Cl.hit;
+		Preview.Amount = Cl.amount;
+		Preview.bHeal = Cl.heal;
+		Preview.bBuff = Cl.buff;
+		Preview.Dir = ToF(Cl.dir);
+		Preview.Ability = ToF(Targeting.name);
+		Preview.Others = static_cast<int32>(Aff.size()) - 1;
+	}
+	FString Line = ToF(Targeting.name) + TEXT(" ->");
+	for (size_t i = 0; i < Aff.size(); ++i)
+	{
+		const sf::Unit& T = Battle.units[Aff[i]];
+		const sf::Calc C = Battle.CalcHit(Targeting, U, T, U.x, U.z, static_cast<int>(i));
+		if (C.buff) Line += FString::Printf(TEXT("  %s Protect"), *ToF(T.name));
+		else Line += FString::Printf(TEXT("  %s %s%d%s"), *ToF(T.name), C.heal ? TEXT("+") : TEXT(""), C.amount,
+			C.hit < 100 ? *FString::Printf(TEXT(" (%d%% %s)"), C.hit, *ToF(C.dir)) : TEXT(""));
+	}
+	if (Aff.empty()) Line += Targeting.leap ? TEXT("  leap here") : TEXT("  no one there");
+	Hint = Line + TEXT("   [click to confirm]");
+}
+
+FSFFxHit ASFBattleManager::FxHit(int32 Idx) const
+{
+	FSFFxHit H;
+	H.Unit = Idx;
+	if (UnitActors.IsValidIndex(Idx))
+	{
+		H.Feet = FVector3f(UnitActors[Idx]->GetActorLocation() / 100.f);
+		H.H = UnitActors[Idx]->GetHeight() / 100.f;
+	}
+	if (Idx >= 0 && Idx < static_cast<int32>(Battle.units.size()))
+	{
+		H.Tx = Battle.units[Idx].x;
+		H.Tz = Battle.units[Idx].z;
+	}
+	return H;
+}
+
+void ASFBattleManager::DissolveUnit(int32 Idx)
+{
+	if (!UnitActors.IsValidIndex(Idx) || Dissolved.Contains(Idx)) return;
+	Dissolved.Add(Idx);
+	TArray<FVector3f> Pts;
+	TArray<FLinearColor> Cols;
+	UnitActors[Idx]->SplatSamples(Pts, Cols);
+	SpellFX.Dissolve(Pts, Cols, .045f, FVector3f(UnitActors[Idx]->GetActorLocation() / 100.f));
+	UnitActors[Idx]->Die();
+}
+
+void ASFBattleManager::Execute(int32 CasterIdx, const sf::Resolved& Ab, int32 Tx, int32 Tz)
+{
+	sf::Unit& C = Battle.units[CasterIdx];
+	ASFUnitActor* CA = UnitActors[CasterIdx];
+	const FVector Target = TileTop(Tx, Tz);
+
+	// the spell's view of the board, taken before the rules move anyone (Skybreaker relocates the caster)
+	FSFFxCast Fx;
+	Fx.Id = ToF(Ab.id);
+	Fx.Lv = Ab.lv;
+	Fx.Aoe = Ab.aoe;
+	Fx.CasterClass = ToF(C.cls);
+	Fx.CasterFeet = FVector3f(CA->GetActorLocation() / 100.f);
+	Fx.CasterH = CA->GetHeight() / 100.f;
+	Fx.Cx = C.x;
+	Fx.Cz = C.z;
+	Fx.Target = FVector3f(Target / 100.f);
+	Fx.Tx = Tx;
+	Fx.Tz = Tz;
+	{
+		const int32 AoeR = Ab.id == "slam" || Ab.leap ? 1 : Ab.aoe;
+		Fx.AoeTiles.Add(Fx.Target);
+		for (int32 Z = 0; Z < sf::D; ++Z)
+			for (int32 X = 0; X < sf::W; ++X)
+			{
+				const int32 M = FMath::Abs(X - Tx) + FMath::Abs(Z - Tz);
+				if (M > 0 && M <= AoeR) Fx.AoeTiles.Add(FVector3f(TileTop(X, Z) / 100.f));
+			}
+	}
+	if (Ab.line)
+	{
+		const int32 Dx = FMath::Sign(Tx - C.x), Dz = FMath::Sign(Tz - C.z);
+		const int32 N = FMath::Max(FMath::Abs(Tx - C.x) + FMath::Abs(Tz - C.z), 1);
+		for (int32 K = 1; K <= N; ++K)
+		{
+			const int32 X = C.x + Dx * K, Z = C.z + Dz * K;
+			if (!sf::Battle::InBounds(X, Z)) break;
+			Fx.LineTiles.Add(FVector3f(TileTop(X, Z) / 100.f));
+			Fx.LineCoords.Add(FIntPoint(X, Z));
+		}
+	}
+	if (Ab.id == "sunlance" && Ab.lv >= 3)
+	{
+		for (int32 Z = 0; Z < sf::D; ++Z)
+			for (int32 X = 0; X < sf::W; ++X)
+			{
+				const int32 M = FMath::Abs(X - Tx) + FMath::Abs(Z - Tz);
+				if (M > 0 && M <= 2 && !Battle.tiles[Z][X].water && !Battle.UnitAt(X, Z)) Fx.PillarTiles.Add(FVector3f(TileTop(X, Z) / 100.f));
+			}
+	}
+
+	const sf::ActionResult R = Battle.Perform(C, Ab, Tx, Tz);
+	CA->SetFacing(C.fx, C.fz);
+	bActed = true;
+	for (const sf::Hit& H : R.hits)
+	{
+		FSFFxHit Fh = FxHit(H.unit);
+		Fh.bMiss = H.miss;
+		Fx.Hits.Add(Fh);
+	}
+
+	// caster body language, timed to the splat timelines
+	if (Ab.leap) CA->Leap(Target);
+	else if (Ab.id == "slam") CA->Leap(CA->GetActorLocation(), .35f, 55.f);
+	else if (Ab.kind == sf::Kind::Phys || Ab.kind == sf::Kind::Thrown) CA->Lunge(Target);
+	else CA->Cast(.8f);
+
+	// each hit's number pops the moment its splats connect
+	const TArray<sf::Hit> Hits(R.hits.data(), static_cast<int32>(R.hits.size()));
+	TSet<int32> Deaths;
+	for (int Id : R.deaths) Deaths.Add(Id);
+	TSharedPtr<TSet<int32>> LandedHits = MakeShared<TSet<int32>>();
+	auto Land = [this, Hits, Deaths, LandedHits](int32 I) {
+		if (!Hits.IsValidIndex(I) || LandedHits->Contains(I)) return;
+		LandedHits->Add(I);
+		const sf::Hit& H = Hits[I];
+		if (H.miss) AddFloater(H.unit, TEXT("MISS"), MissColor);
+		else if (H.buff) AddFloater(H.unit, TEXT("PROTECT"), BuffColor);
+		else if (H.heal) AddFloater(H.unit, FString::Printf(TEXT("+%d"), H.amount), HealColor);
+		else
+		{
+			AddFloater(H.unit, FString::FromInt(H.amount), DmgColor, H.dir == "front" || H.dir.empty() ? FString() : ToF(H.dir).ToUpper());
+			UnitActors[H.unit]->Flash();
+		}
+		if (Deaths.Contains(H.unit)) After(.12f, [this, U = H.unit]() { DissolveUnit(U); });
+	};
+	const float Duration = SpellFX.Play(Fx, Land);
+	// safety net: anything a timeline didn't land, lands at the end
+	After(Duration, [Land, N = Hits.Num()]() { for (int32 i = 0; i < N; ++i) Land(i); });
+	for (int Id : R.deaths) if (!Hits.ContainsByPredicate([Id](const sf::Hit& H) { return H.unit == Id; })) After(Duration * .6f, [this, Id]() { DissolveUnit(Id); });
+
+	FString Line = FString::Printf(TEXT("%s: %s%s."), *ToF(C.name), *ToF(Ab.name), Ab.maxLv > 1 ? *FString::Printf(TEXT(" Lv%d"), Ab.lv) : TEXT(""));
+	for (const sf::Hit& H : R.hits)
+		Line += H.miss ? FString::Printf(TEXT(" %s dodges"), *ToF(Battle.units[H.unit].name))
+			: H.buff   ? FString::Printf(TEXT(" %s protected"), *ToF(Battle.units[H.unit].name))
+					   : FString::Printf(TEXT(" %s %s%d"), *ToF(Battle.units[H.unit].name), H.heal ? TEXT("+") : TEXT("-"), H.amount);
+	AddLog(Line);
+	for (int Id : R.deaths) AddLog(FString::Printf(TEXT("%s is defeated."), *ToF(Battle.units[Id].name)));
+	if (R.leveledUp)
+	{
+		After(Duration, [this, CasterIdx, Name = ToF(Ab.name), Lv = R.newLevel, Who = ToF(C.name)]() {
+			SetBanner(FString::Printf(TEXT("%s  Lv %d"), *Name, Lv), FString::Printf(TEXT("%s levels up"), *Who));
+			AddLog(FString::Printf(TEXT("%s's %s reached Lv %d."), *Who, *Name, Lv));
+			SpellFX.LevelUp(FVector3f(UnitActors[CasterIdx]->GetActorLocation() / 100.f));
+		});
+	}
+	State = ESFState::Animating;
+	WaitT = Duration + (R.leveledUp ? 1.2f : 0.f);
+}
+
+void ASFBattleManager::AfterPlayerAction()
+{
+	if (Battle.Over(nullptr)) { FinishTurn(); return; }
+	if (bMoved && bActed) BeginFacing();
+	else OpenMenu();
+}
+
+void ASFBattleManager::EnemyAct()
+{
+	if (Plan.act)
+	{
+		const sf::Resolved Ab = Battle.AbFor(Battle.units[Active], Plan.abilityId);
+		Execute(Active, Ab, Plan.tx, Plan.tz);
+		AfterAnim = [this]() { FinishTurn(); };
+	}
+	else FinishTurn();
+}
+
+void ASFBattleManager::FinishTurn()
+{
+	sf::Unit& U = Battle.units[Active];
+	Battle.EndTurn(U, bMoved, bActed);
+	if (bFacingChosen && U.alive)
+	{
+		// the player picked a facing: keep it instead of the AI's "face the nearest foe"
+		const FIntPoint D = FacingDir(FacingIdx);
+		U.fx = D.X;
+		U.fz = D.Y;
+	}
+	bFacingChosen = false;
+	if (U.alive) UnitActors[Active]->SetFacing(U.fx, U.fz);
+	Preview = FSFPreview();
+	bStatus = false;
+	MoveSet.Reset();
+	RangeSet.Reset();
+	AoeSet.Reset();
+	Menu.Reset();
+	Hint.Reset();
+	RefreshHighlights();
+	State = ESFState::TurnStart;
+	WaitT = .3f;
+}
+
+// ------------------------------------------------------------------ input
+void ASFBattleManager::HoverTile(int32 X, int32 Z)
+{
+	if (X == HoverX && Z == HoverZ) return;
+	HoverX = X;
+	HoverZ = Z;
+	if (State == ESFState::SelectFacing && sf::Battle::InBounds(X, Z))
+	{
+		// point at a tile to face it
+		const sf::Unit& U = Battle.units[Active];
+		const int32 Dx = X - U.x, Dz = Z - U.z;
+		if (Dx || Dz)
+		{
+			const FIntPoint Want = FMath::Abs(Dx) >= FMath::Abs(Dz) ? FIntPoint(FMath::Sign(Dx), 0) : FIntPoint(0, FMath::Sign(Dz));
+			for (int32 i = 0; i < 4; ++i)
+				if (FacingDir(i) == Want && i != FacingIdx) { FacingIdx = i; UnitActors[Active]->SetFacing(Want.X, Want.Y); }
+		}
+	}
+	UpdateTargetHint();
+	RefreshHighlights();
+}
+
+void ASFBattleManager::ClickTile(int32 X, int32 Z)
+{
+	if (Active < 0) return;
+	sf::Unit& U = Battle.units[Active];
+	if (State == ESFState::SelectFacing) { ConfirmFacing(); return; }
+	if (State == ESFState::SelectMove && MoveSet.Contains(sf::Battle::Key(X, Z)))
+	{
+		const std::vector<sf::Step> Path = Battle.PathTo(U, X, Z);
+		if (Path.empty()) return;
+		UnitActors[Active]->PlayPath(PathWorld(Path));
+		Battle.MoveUnit(U, Path);
+		bMoved = true;
+		MoveSet.Reset();
+		RefreshHighlights();
+		State = ESFState::Animating;
+		WaitT = .1f;
+		AfterAnim = [this]() { AfterPlayerAction(); };
+		if (ASFCameraPawn* Cam = CameraPawn()) Cam->FocusOn(TileTop(X, Z));
+	}
+	else if (State == ESFState::SelectTarget && RangeSet.Contains(sf::Battle::Key(X, Z)) && Battle.ValidTarget(Targeting, U, X, Z))
+	{
+		RangeSet.Reset();
+		AoeSet.Reset();
+		RefreshHighlights();
+		Hint.Reset();
+		Execute(Active, Targeting, X, Z);
+		AfterAnim = [this]() { AfterPlayerAction(); };
+		if (ASFCameraPawn* Cam = CameraPawn()) Cam->FocusOn(TileTop(X, Z));
+	}
+}
+
+void ASFBattleManager::MenuSelect(int32 Index)
+{
+	if (State != ESFState::Menu || !Menu.IsValidIndex(Index) || !Menu[Index].bEnabled) return;
+	MenuSel = Index;
+	MenuConfirm();
+}
+
+void ASFBattleManager::MenuMove(int32 Delta)
+{
+	if (State == ESFState::SelectFacing) { FacingRotate(Delta); return; }
+	if (State != ESFState::Menu || Menu.Num() == 0 || bStatus) return;
+	for (int32 n = 0; n < Menu.Num(); ++n)
+	{
+		MenuSel = (MenuSel + Delta + Menu.Num()) % Menu.Num();
+		if (Menu[MenuSel].bEnabled) break;
+	}
+}
+
+void ASFBattleManager::MenuHover(int32 Index)
+{
+	if (State == ESFState::Menu && !bStatus && Menu.IsValidIndex(Index) && Menu[Index].bEnabled) MenuSel = Index;
+}
+
+void ASFBattleManager::MenuConfirm()
+{
+	if (State == ESFState::SelectFacing) { ConfirmFacing(); return; }
+	if (State == ESFState::Menu && bStatus) { bStatus = false; return; }
+	if (State != ESFState::Menu || !Menu.IsValidIndex(MenuSel) || !Menu[MenuSel].bEnabled) return;
+	const FString A = Menu[MenuSel].Action;
+	if (A == TEXT("move")) BeginMove();
+	else if (A == TEXT("act")) OpenAct();
+	else if (A == TEXT("wait")) BeginFacing();
+	else if (A == TEXT("status")) bStatus = true;
+	else if (A == TEXT("attack")) BeginTarget("attack");
+	else if (A == TEXT("skills")) OpenMagic();
+	else if (A.StartsWith(TEXT("ab:"))) BeginTarget(std::string(TCHAR_TO_UTF8(*A.Mid(3))));
+}
+
+void ASFBattleManager::MenuWait()
+{
+	if (State == ESFState::Menu) BeginFacing();
+	else if (State == ESFState::SelectFacing) ConfirmFacing();
+}
+
+void ASFBattleManager::Cancel()
+{
+	if (State == ESFState::Menu && bStatus) { bStatus = false; return; }
+	if (State == ESFState::SelectMove) OpenMenu();
+	else if (State == ESFState::SelectTarget)
+	{
+		if (Targeting.id == "attack") OpenAct();
+		else OpenMagic();
+	}
+	else if (State == ESFState::Menu && MenuDepth == 2) OpenAct();
+	else if (State == ESFState::Menu && MenuDepth == 1) OpenMenu();
+	else if (State == ESFState::SelectFacing && !(bMoved && bActed)) OpenMenu();
+}
+
+// ------------------------------------------------------------------ highlights
+void ASFBattleManager::RefreshHighlights()
+{
+	for (UInstancedStaticMeshComponent* I : HighlightISMs) I->ClearInstances();
+	if (HighlightISMs.Num() < 4) return;
+	auto Slab = [this](int32 Layer, int32 K, float Lift) {
+		const int32 X = K % sf::W, Z = K / sf::W;
+		const FVector Top = TileTop(X, Z);
+		HighlightISMs[Layer]->AddInstance(FTransform(FRotator::ZeroRotator, Top + FVector(0, 0, Lift), FVector(TileSize / 100.f * .8f, TileSize / 100.f * .8f, .03f)), false);
+	};
+	for (int32 K : MoveSet) Slab(0, K, 2.f);
+	for (int32 K : RangeSet) if (!AoeSet.Contains(K)) Slab(1, K, 2.f);
+	for (int32 K : AoeSet) Slab(2, K, 2.5f);
+	if (sf::Battle::InBounds(HoverX, HoverZ) && State != ESFState::Animating) Slab(3, sf::Battle::Key(HoverX, HoverZ), 3.f);
+}
+
+// ------------------------------------------------------------------ tick
+void ASFBattleManager::Tick(float DeltaSeconds)
+{
+	Super::Tick(DeltaSeconds);
+	BannerAge += DeltaSeconds;
+	SpellFX.Tick(DeltaSeconds);
+
+	for (int32 i = Timers.Num() - 1; i >= 0; --i)
+	{
+		if (!Timers.IsValidIndex(i)) continue;
+		Timers[i].T -= DeltaSeconds;
+		if (Timers[i].T <= 0.f)
+		{
+			TFunction<void()> Fn = MoveTemp(Timers[i].Fn);
+			Timers.RemoveAt(i);
+			if (Fn) Fn();
+		}
+	}
+	for (int32 i = Floaters.Num() - 1; i >= 0; --i)
+	{
+		Floaters[i].Age += DeltaSeconds;
+		if (Floaters[i].Age > 1.3f) Floaters.RemoveAt(i);
+	}
+	for (int32 i = Flashes.Num() - 1; i >= 0; --i)
+	{
+		FSFFlash& F = Flashes[i];
+		F.Age += DeltaSeconds;
+		const float U = F.Age / F.Life;
+		if (U >= 1.f || !F.Light)
+		{
+			if (F.Light) F.Light->DestroyComponent();
+			Flashes.RemoveAt(i);
+			continue;
+		}
+		const float Env = FMath::Min(1.f, F.Age / F.Attack) * FMath::Square(1.f - U);
+		F.Light->SetIntensity(F.Peak * Env);
+	}
+
+	WaitT -= DeltaSeconds;
+	switch (State)
+	{
+	case ESFState::Intro:
+		if (WaitT <= 0.f) StartNextTurn();
+		break;
+	case ESFState::TurnStart:
+		if (WaitT <= 0.f) StartNextTurn();
+		break;
+	case ESFState::EnemyThink:
+		if (WaitT <= 0.f)
+		{
+			Hint.Reset();
+			Plan = Battle.PlanAI(Active);
+			if (Plan.move && !Plan.path.empty())
+			{
+				sf::Unit& U = Battle.units[Active];
+				UnitActors[Active]->PlayPath(PathWorld(Plan.path));
+				Battle.MoveUnit(U, Plan.path);
+				bMoved = true;
+				State = ESFState::Animating;
+				WaitT = .1f;
+				AfterAnim = [this]() { EnemyAct(); };
+			}
+			else EnemyAct();
+		}
+		break;
+	case ESFState::Animating:
+	{
+		bool bBusy = WaitT > 0.f || Timers.Num() > 0;
+		for (ASFUnitActor* A : UnitActors) if (A && A->IsBusy()) bBusy = true;
+		if (!bBusy && AfterAnim)
+		{
+			TFunction<void()> Fn = MoveTemp(AfterAnim);
+			AfterAnim = nullptr;
+			Fn();
+		}
+		break;
+	}
+	default:
+		break;
+	}
+}

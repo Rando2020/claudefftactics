@@ -1,0 +1,275 @@
+#include "SFUnitActor.h"
+
+#include "Components/StaticMeshComponent.h"
+#include "Engine/StaticMesh.h"
+#include "Materials/MaterialInstanceDynamic.h"
+#include "Materials/MaterialInterface.h"
+#include "UObject/ConstructorHelpers.h"
+
+ASFUnitActor::ASFUnitActor()
+{
+	PrimaryActorTick.bCanEverTick = true;
+	Root = CreateDefaultSubobject<USceneComponent>(TEXT("Root"));
+	RootComponent = Root;
+	Visual = CreateDefaultSubobject<USceneComponent>(TEXT("Visual"));
+	Visual->SetupAttachment(Root);
+
+	static ConstructorHelpers::FObjectFinder<UStaticMesh> CubeF(TEXT("/Engine/BasicShapes/Cube.Cube"));
+	static ConstructorHelpers::FObjectFinder<UStaticMesh> SphereF(TEXT("/Engine/BasicShapes/Sphere.Sphere"));
+	static ConstructorHelpers::FObjectFinder<UStaticMesh> CylF(TEXT("/Engine/BasicShapes/Cylinder.Cylinder"));
+	static ConstructorHelpers::FObjectFinder<UStaticMesh> ConeF(TEXT("/Engine/BasicShapes/Cone.Cone"));
+	static ConstructorHelpers::FObjectFinder<UMaterialInterface> MatF(TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial"));
+	Cube = CubeF.Object;
+	Sphere = SphereF.Object;
+	Cylinder = CylF.Object;
+	Cone = ConeF.Object;
+	BaseMaterial = MatF.Object;
+}
+
+UStaticMeshComponent* ASFUnitActor::AddPart(UStaticMesh* Mesh, const FVector& Loc, const FVector& Scale, const FLinearColor& Color, const FRotator& Rot)
+{
+	UStaticMeshComponent* C = NewObject<UStaticMeshComponent>(this);
+	C->SetStaticMesh(Mesh);
+	C->SetupAttachment(Visual);
+	C->SetRelativeLocation(Loc);
+	C->SetRelativeRotation(Rot);
+	C->SetRelativeScale3D(Scale);
+	C->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	C->SetCastShadow(true);
+	if (BaseMaterial)
+	{
+		UMaterialInstanceDynamic* M = UMaterialInstanceDynamic::Create(BaseMaterial, this);
+		M->SetVectorParameterValue(TEXT("Color"), Color);
+		C->SetMaterial(0, M);
+		Mids.Add(M);
+		BaseColors.Add(Color);
+	}
+	PartComps.Add(C);
+	C->RegisterComponent();
+	AddInstanceComponent(C);
+	return C;
+}
+
+void ASFUnitActor::Setup(const sf::Unit& U, float InHeight)
+{
+	Height = InHeight;
+	bFloat = U.cls == "hexer";
+	bPlayerSide = U.team == sf::Team::Player;
+	const FString Cls(U.cls.c_str());
+
+	// 1) imported character mesh, if the project has one
+	const FString MeshPath = FString::Printf(TEXT("/Game/Splatfall/Characters/SM_%s.SM_%s"), *Cls, *Cls);
+	if (UStaticMesh* Imported = LoadObject<UStaticMesh>(nullptr, *MeshPath, nullptr, LOAD_NoWarn | LOAD_Quiet))
+	{
+		UStaticMeshComponent* C = NewObject<UStaticMeshComponent>(this);
+		C->SetStaticMesh(Imported);
+		C->SetupAttachment(Visual);
+		C->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		C->SetRelativeRotation(FRotator(0.f, MeshYawOffset, 0.f));
+		C->RegisterComponent();
+		AddInstanceComponent(C);
+		PartComps.Add(C);
+		BaseColors.Add(bPlayerSide ? FLinearColor(.75f, .8f, 1.f) : FLinearColor(1.f, .7f, .65f));
+		return;
+	}
+
+	// 2) primitive stand-in with the same silhouette ideas as the web demo
+	const float S = Height / 125.f;
+	const bool bPlayer = U.team == sf::Team::Player;
+	const FLinearColor Skin(.95f, .72f, .55f);
+	auto P = [&](UStaticMesh* M, FVector L, FVector Sc, FLinearColor Col, FRotator R = FRotator::ZeroRotator) { return AddPart(M, L * S, Sc * S, Col, R); };
+	if (Cls == "knight")
+	{
+		P(Cylinder, {0, 0, 40}, {.42f, .42f, .8f}, FLinearColor(.55f, .6f, .7f));
+		P(Cube, {14, 0, 50}, {.04f, .26f, .4f}, FLinearColor(.15f, .3f, .75f));
+		P(Sphere, {0, 0, 95}, {.36f, .36f, .36f}, Skin);
+		P(Sphere, {0, 0, 101}, {.4f, .4f, .3f}, FLinearColor(.6f, .65f, .75f));
+		P(Cone, {-6, 0, 122}, {.16f, .16f, .3f}, FLinearColor(.8f, .15f, .15f));
+		P(Cube, {6, -30, 55}, {.06f, .32f, .4f}, FLinearColor(.2f, .35f, .8f));      // shield
+		P(Cube, {8, 26, 75}, {.04f, .03f, .62f}, FLinearColor(.92f, .95f, 1.f));     // sword
+	}
+	else if (Cls == "mage")
+	{
+		P(Cone, {0, 0, 40}, {.55f, .55f, .9f}, FLinearColor(.4f, .18f, .62f));
+		P(Sphere, {0, 0, 93}, {.34f, .34f, .34f}, Skin);
+		P(Cylinder, {0, 0, 107}, {.62f, .62f, .03f}, FLinearColor(.28f, .12f, .45f));
+		P(Cone, {0, 0, 130}, {.3f, .3f, .55f}, FLinearColor(.28f, .12f, .45f));
+		P(Cylinder, {6, 28, 70}, {.04f, .04f, 1.3f}, FLinearColor(.45f, .28f, .15f)); // staff
+		P(Sphere, {6, 28, 138}, {.14f, .14f, .18f}, FLinearColor(.4f, .95f, 1.f));
+	}
+	else if (Cls == "cleric")
+	{
+		P(Cone, {0, 0, 40}, {.55f, .55f, .9f}, FLinearColor(.95f, .93f, .88f));
+		P(Sphere, {0, 0, 93}, {.34f, .34f, .34f}, Skin);
+		P(Sphere, {-3, 0, 99}, {.42f, .42f, .4f}, FLinearColor(.95f, .93f, .88f));
+		P(Cylinder, {6, 28, 70}, {.04f, .04f, 1.25f}, FLinearColor(.85f, .65f, .25f));
+		P(Sphere, {6, 28, 134}, {.18f, .04f, .18f}, FLinearColor(1.f, .85f, .35f));
+	}
+	else if (Cls == "goblin")
+	{
+		P(Cylinder, {0, 0, 32}, {.4f, .4f, .64f}, FLinearColor(.5f, .36f, .2f));
+		P(Sphere, {4, 0, 82}, {.46f, .46f, .44f}, FLinearColor(.45f, .7f, .28f));
+		P(Cone, {0, -30, 88}, {.1f, .1f, .34f}, FLinearColor(.45f, .7f, .28f), FRotator(0, 0, -70));
+		P(Cone, {0, 30, 88}, {.1f, .1f, .34f}, FLinearColor(.45f, .7f, .28f), FRotator(0, 0, 70));
+		P(Cube, {10, 24, 50}, {.03f, .02f, .3f}, FLinearColor(.85f, .88f, .92f));
+	}
+	else if (Cls == "brute")
+	{
+		P(Cylinder, {0, 0, 44}, {.7f, .7f, .86f}, FLinearColor(.62f, .5f, .38f));
+		P(Sphere, {0, 0, 100}, {.36f, .36f, .34f}, FLinearColor(.62f, .5f, .38f));
+		P(Sphere, {0, 0, 106}, {.38f, .38f, .26f}, FLinearColor(.3f, .3f, .34f));
+		P(Cone, {0, -20, 122}, {.08f, .08f, .25f}, FLinearColor(.95f, .9f, .8f), FRotator(0, 0, -40));
+		P(Cone, {0, 20, 122}, {.08f, .08f, .25f}, FLinearColor(.95f, .9f, .8f), FRotator(0, 0, 40));
+		P(Cylinder, {10, 44, 70}, {.14f, .14f, .8f}, FLinearColor(.4f, .27f, .15f));
+	}
+	else // hexer
+	{
+		P(Cone, {0, 0, 44}, {.6f, .6f, 1.f}, FLinearColor(.18f, .12f, .28f));
+		P(Sphere, {0, 0, 98}, {.38f, .38f, .38f}, FLinearColor(.05f, .03f, .08f));
+		P(Cone, {-6, 0, 128}, {.36f, .36f, .62f}, FLinearColor(.2f, .13f, .3f));
+		P(Sphere, {14, -6, 99}, {.05f, .05f, .05f}, FLinearColor(1.f, .3f, .85f) * 4.f);
+		P(Sphere, {14, 6, 99}, {.05f, .05f, .05f}, FLinearColor(1.f, .3f, .85f) * 4.f);
+		P(Cylinder, {6, 28, 70}, {.04f, .04f, 1.3f}, FLinearColor(.15f, .1f, .1f));
+		P(Sphere, {6, 28, 140}, {.14f, .14f, .14f}, FLinearColor(.7f, .3f, 1.f) * 3.f);
+	}
+	// a thin team ring at the feet so sides read at a glance
+	P(Cylinder, {0, 0, 1}, {.75f, .75f, .02f}, bPlayer ? FLinearColor(.25f, .9f, .55f) : FLinearColor(.95f, .3f, .25f));
+}
+
+void ASFUnitActor::PlayPath(const TArray<FVector>& Points)
+{
+	Path = Points;
+	SegFrom = GetActorLocation();
+	SegT = 0.f;
+}
+
+void ASFUnitActor::SetFacing(int32 Fx, int32 Fz)
+{
+	if (Fx == 0 && Fz == 0) return;
+	FacingYaw = FMath::RadiansToDegrees(FMath::Atan2(static_cast<float>(Fz), static_cast<float>(Fx)));
+}
+
+void ASFUnitActor::Lunge(const FVector& Toward)
+{
+	LungeDir = (Toward - GetActorLocation()).GetSafeNormal2D();
+	LungeT = 0.f;
+}
+
+void ASFUnitActor::Leap(const FVector& To, float Seconds, float InHeight)
+{
+	LeapFrom = GetActorLocation();
+	LeapTo = To;
+	LeapT = 0.f;
+	LeapDur = FMath::Max(Seconds, .05f);
+	LeapHeight = InHeight;
+}
+
+void ASFUnitActor::Die()
+{
+	DeathT = 0.f;
+	SetShown(false);
+}
+
+void ASFUnitActor::SetShown(bool bShow) { Visual->SetVisibility(bShow, true); }
+
+void ASFUnitActor::SplatSamples(TArray<FVector3f>& OutPts, TArray<FLinearColor>& OutCols, int32 Budget) const
+{
+	OutPts.Reset();
+	OutCols.Reset();
+	// share the budget by volume, then fill the ellipsoid inscribed in each part's bounds
+	float TotalVol = 0.f;
+	TArray<FBox> Boxes;
+	for (const UStaticMeshComponent* C : PartComps)
+	{
+		const FBox B = C ? C->Bounds.GetBox() : FBox(ForceInit);
+		Boxes.Add(B);
+		if (B.IsValid) TotalVol += FMath::Max(static_cast<float>(B.GetVolume()), 1.f);
+	}
+	if (TotalVol <= 0.f) return;
+	for (int32 i = 0; i < Boxes.Num(); ++i)
+	{
+		const FBox& B = Boxes[i];
+		if (!B.IsValid) continue;
+		const int32 N = FMath::Clamp(FMath::RoundToInt(Budget * FMath::Max(static_cast<float>(B.GetVolume()), 1.f) / TotalVol), 4, Budget);
+		const FVector Ctr = B.GetCenter(), Ext = B.GetExtent();
+		const FLinearColor Col = BaseColors.IsValidIndex(i) ? BaseColors[i] * 1.3f : FLinearColor(.8f, .8f, .85f);
+		for (int32 k = 0; k < N; ++k)
+		{
+			FVector P;
+			do { P = FVector(FMath::FRandRange(-1.f, 1.f), FMath::FRandRange(-1.f, 1.f), FMath::FRandRange(-1.f, 1.f)); } while (P.SizeSquared() > 1.f);
+			OutPts.Add(FVector3f((Ctr + P * Ext) / 100.f));
+			OutCols.Add(FLinearColor(Col.R, Col.G, Col.B, 1.f));
+		}
+	}
+}
+
+void ASFUnitActor::Tick(float DeltaSeconds)
+{
+	Super::Tick(DeltaSeconds);
+	Age += DeltaSeconds;
+
+	// walk the path, hopping on height changes
+	if (Path.Num() > 0)
+	{
+		const FVector To = Path[0];
+		const float Dh = FMath::Abs(To.Z - SegFrom.Z);
+		const float Dur = Dh > 1.f ? .26f : .17f;
+		SegT += DeltaSeconds / Dur;
+		const float K = FMath::Min(SegT, 1.f);
+		FVector P = FMath::Lerp(SegFrom, To, K);
+		P.Z += (Dh > 1.f ? 35.f + Dh * .5f : 6.f) * 4.f * K * (1.f - K);
+		SetActorLocation(P);
+		const FVector D = (To - SegFrom).GetSafeNormal2D();
+		if (!D.IsNearlyZero()) FacingYaw = static_cast<float>(D.Rotation().Yaw);
+		if (SegT >= 1.f)
+		{
+			SegFrom = To;
+			SegT = 0.f;
+			Path.RemoveAt(0);
+		}
+	}
+
+	FVector Offset = FVector::ZeroVector;
+	if (LungeT >= 0.f)
+	{
+		LungeT += DeltaSeconds / .35f;
+		const float K = FMath::Min(LungeT, 1.f);
+		Offset = LungeDir * 38.f * FMath::Sin(K * UE_PI) + FVector(0, 0, 10.f * FMath::Sin(K * UE_PI));
+		if (LungeT >= 1.f) LungeT = -1.f;
+	}
+	if (LeapT >= 0.f)
+	{
+		LeapT += DeltaSeconds / LeapDur;
+		const float K = FMath::Min(LeapT, 1.f);
+		FVector P = FMath::Lerp(LeapFrom, LeapTo, K);
+		P.Z += LeapHeight * 4.f * K * (1.f - K);
+		SetActorLocation(P);
+		if (LeapT >= 1.f) LeapT = -1.f;
+	}
+
+	// idle breathing, hexer hover, casting lift, hit recoil (motion stepped at 12 fps for the "on twos" feel)
+	const float T = FMath::FloorToFloat(Age * 12.f) / 12.f;
+	const float Breath = 1.f + .02f * FMath::Sin(T * 2.3f);
+	if (bFloat) Offset.Z += 8.f + 4.f * FMath::Sin(T * 2.1f);
+	if (CastT > 0.f) { CastT -= DeltaSeconds; Offset.Z += 6.f; }
+	float Pitch = 0.f;
+	if (FlashT > 0.f) { Pitch = -12.f * FlashT; }
+	Visual->SetRelativeLocation(Offset);
+	Visual->SetRelativeRotation(FRotator(Pitch, FacingYaw, 0.f));
+	FVector Sc(1.f, 1.f, Breath);
+
+	// hit flash: push the base colour into HDR so bloom catches it
+	if (FlashT > 0.f)
+	{
+		FlashT = FMath::Max(0.f, FlashT - DeltaSeconds * 5.f);
+		for (int32 i = 0; i < Mids.Num(); ++i) Mids[i]->SetVectorParameterValue(TEXT("Color"), BaseColors[i] * (1.f + FlashT * 4.f));
+	}
+
+	if (DeathT >= 0.f)
+	{
+		// the body itself is gone at once; the splat dissolve carries it away
+		DeathT += DeltaSeconds;
+		if (DeathT > .05f) SetActorHiddenInGame(true);
+	}
+	Visual->SetRelativeScale3D(Sc);
+}
