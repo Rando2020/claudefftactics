@@ -79,6 +79,7 @@ void ASFPlayerController::PlayerTick(float DeltaTime)
 		if (WasInputKeyJustPressed(EKeys::MouseScrollUp)) Cam->Zoom(.9f);
 		if (WasInputKeyJustPressed(EKeys::MouseScrollDown)) Cam->Zoom(1.1f);
 	}
+	if (WasInputKeyJustPressed(EKeys::M)) M->ToggleMusic();
 	if (WasInputKeyJustPressed(EKeys::T))
 	{
 		bSlowMo = !bSlowMo;

@@ -66,6 +66,10 @@ To add the splat visuals:
    - **Level scaling:** multiply sizes and counts by `1 + 0.3 * (Level - 1)`.
 4. Want full control instead? Make a Blueprint subclass of `SFBattleManager`, override **Play Ability FX**, and place it in the level. The struct carries the caster position, target, every hit location, the level, colour and the exact impact time.
 
+## Audio
+
+All sound is synthesised in C++ when the battle starts (`SFAudio.cpp`), so there are no audio assets to import: an original looping battle theme in D minor plus effects for menu moves, confirms and cancels, turn starts, cast charges, hits, misses, heals, buffs, one impact sound per element, deaths, level-ups, and victory and defeat jingles. **Music Volume**, **Sfx Volume** and **Music** are on the BattleManager's Audio component. To swap in recorded sounds later, replace the calls in `USFAudioComponent::Play` with `USoundBase` assets.
+
 ## Gaussian splat stages (Unreal 5.9)
 
 Unreal 5.9 imports PLY and SPZ splat files as an experimental feature, driven through Niagara. Enable it in **Edit > Plugins** (search "Gaussian"), then drop a splat file into the Content Browser and place it in the Battle level under the board.
@@ -90,6 +94,7 @@ Keep the tile board for gameplay and set its tile materials to fully transparent
 | Q / E | Rotate the camera 90 degrees |
 | Mouse wheel | Zoom |
 | T | Toggle slow motion |
+| M | Toggle music |
 
 ## Code map
 

@@ -16,6 +16,8 @@
 #include "Kismet/GameplayStatics.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInterface.h"
+#include "Misc/ScopeExit.h"
+#include "SFAudio.h"
 #include "SFCameraPawn.h"
 #include "SFSplatComponent.h"
 #include "SFUnitActor.h"
@@ -35,6 +37,7 @@ ASFBattleManager::ASFBattleManager()
 	RootComponent = CreateDefaultSubobject<USceneComponent>(TEXT("Root"));
 	Splats = CreateDefaultSubobject<USFSplatComponent>(TEXT("Splats"));
 	Splats->SetupAttachment(RootComponent);
+	Audio = CreateDefaultSubobject<USFAudioComponent>(TEXT("Audio"));
 	static ConstructorHelpers::FObjectFinder<UStaticMesh> CubeF(TEXT("/Engine/BasicShapes/Cube.Cube"));
 	static ConstructorHelpers::FObjectFinder<UStaticMesh> SphereF(TEXT("/Engine/BasicShapes/Sphere.Sphere"));
 	static ConstructorHelpers::FObjectFinder<UStaticMesh> CylF(TEXT("/Engine/BasicShapes/Cylinder.Cylinder"));
@@ -449,6 +452,8 @@ void ASFBattleManager::StartNextTurn()
 		SetBanner(Winner == sf::Team::Player ? TEXT("VICTORY") : TEXT("DEFEAT"), Winner == sf::Team::Player ? TEXT("The field is yours") : TEXT("Your party has fallen"));
 		BannerAge = -1000.f; // keep it up
 		Hint = TEXT("Press Esc and restart Play to fight again.");
+		Sfx(Winner == sf::Team::Player ? FName(TEXT("victory")) : FName(TEXT("defeat")));
+		if (Audio) Audio->DuckMusic(.2f, 6.f);
 		return;
 	}
 	Active = Battle.NextTurn();
@@ -460,9 +465,10 @@ void ASFBattleManager::StartNextTurn()
 	Preview = FSFPreview();
 	if (ASFCameraPawn* Cam = CameraPawn()) Cam->FocusOn(UnitWorld(Active));
 
+	Sfx(U.team == sf::Team::Player ? FName(TEXT("turn_ally")) : FName(TEXT("turn_enemy")), .8f);
 	const sf::TickResult TickRes = Battle.TickStatus(U);
-	if (TickRes.burnDamage > 0) { AddFloater(Active, FString::FromInt(TickRes.burnDamage), DmgColor, TEXT("BURN")); UnitActors[Active]->Flash(); }
-	if (TickRes.regenHeal > 0) AddFloater(Active, FString::Printf(TEXT("+%d"), TickRes.regenHeal), HealColor, TEXT("REGEN"));
+	if (TickRes.burnDamage > 0) { AddFloater(Active, FString::FromInt(TickRes.burnDamage), DmgColor, TEXT("BURN")); UnitActors[Active]->Flash(); Sfx(TEXT("hit"), .7f); }
+	if (TickRes.regenHeal > 0) { AddFloater(Active, FString::Printf(TEXT("+%d"), TickRes.regenHeal), HealColor, TEXT("REGEN")); Sfx(TEXT("heal"), .7f); }
 	if (TickRes.died)
 	{
 		DissolveUnit(Active);
@@ -696,6 +702,17 @@ void ASFBattleManager::DissolveUnit(int32 Idx)
 	UnitActors[Idx]->SplatSamples(Pts, Cols);
 	SpellFX.Dissolve(Pts, Cols, .045f, FVector3f(UnitActors[Idx]->GetActorLocation() / 100.f));
 	UnitActors[Idx]->Die();
+	Sfx(TEXT("death"));
+}
+
+void ASFBattleManager::Sfx(FName Id, float Volume)
+{
+	if (Audio) Audio->Play(Id, Volume);
+}
+
+void ASFBattleManager::ToggleMusic()
+{
+	if (Audio) Audio->ToggleMusic();
 }
 
 void ASFBattleManager::Execute(int32 CasterIdx, const sf::Resolved& Ab, int32 Tx, int32 Tz)
@@ -765,22 +782,38 @@ void ASFBattleManager::Execute(int32 CasterIdx, const sf::Resolved& Ab, int32 Tx
 	else if (Ab.kind == sf::Kind::Phys || Ab.kind == sf::Kind::Thrown) CA->Lunge(Target);
 	else CA->Cast(.8f);
 
+	// cast sound: a whoosh for weapons and throws, a rising charge for magic
+	if (Ab.leap || Ab.kind == sf::Kind::Phys || Ab.kind == sf::Kind::Thrown) Sfx(TEXT("whoosh"), .8f);
+	else Sfx(Ab.kind == sf::Kind::Heal || Ab.kind == sf::Kind::Buff ? FName(TEXT("charge_holy")) : FName(TEXT("charge")), .8f);
+
+	// the element's impact sound, played once when the first hit connects
+	FName Impact = NAME_None;
+	if (Ab.id == "fireball" || Ab.id == "bomb") Impact = TEXT("boom");
+	else if (Ab.id == "frost") Impact = TEXT("ice");
+	else if (Ab.id == "chain") Impact = TEXT("zap");
+	else if (Ab.id == "sunlance" || Ab.id == "sanctuary") Impact = TEXT("holy");
+	else if (Ab.id == "voidbolt" || Ab.id == "hex") Impact = TEXT("void");
+	else if (Ab.id == "shockwave" || Ab.id == "slam" || Ab.leap) Impact = TEXT("quake");
+	TSharedPtr<bool> bImpactPlayed = MakeShared<bool>(false);
+
 	// each hit's number pops the moment its splats connect
 	const TArray<sf::Hit> Hits(R.hits.data(), static_cast<int32>(R.hits.size()));
 	TSet<int32> Deaths;
 	for (int Id : R.deaths) Deaths.Add(Id);
 	TSharedPtr<TSet<int32>> LandedHits = MakeShared<TSet<int32>>();
-	auto Land = [this, Hits, Deaths, LandedHits](int32 I) {
+	auto Land = [this, Hits, Deaths, LandedHits, Impact, bImpactPlayed](int32 I) {
 		if (!Hits.IsValidIndex(I) || LandedHits->Contains(I)) return;
 		LandedHits->Add(I);
+		if (!*bImpactPlayed && !Impact.IsNone()) { *bImpactPlayed = true; Sfx(Impact); }
 		const sf::Hit& H = Hits[I];
-		if (H.miss) AddFloater(H.unit, TEXT("MISS"), MissColor);
-		else if (H.buff) AddFloater(H.unit, TEXT("PROTECT"), BuffColor);
-		else if (H.heal) AddFloater(H.unit, FString::Printf(TEXT("+%d"), H.amount), HealColor);
+		if (H.miss) { AddFloater(H.unit, TEXT("MISS"), MissColor); Sfx(TEXT("miss"), .8f); }
+		else if (H.buff) { AddFloater(H.unit, TEXT("PROTECT"), BuffColor); Sfx(TEXT("buff")); }
+		else if (H.heal) { AddFloater(H.unit, FString::Printf(TEXT("+%d"), H.amount), HealColor); Sfx(TEXT("heal")); }
 		else
 		{
 			AddFloater(H.unit, FString::FromInt(H.amount), DmgColor, H.dir == "front" || H.dir.empty() ? FString() : ToF(H.dir).ToUpper());
 			UnitActors[H.unit]->Flash();
+			Sfx(H.amount >= 14 || Deaths.Contains(H.unit) ? FName(TEXT("hit_heavy")) : FName(TEXT("hit")));
 		}
 		if (Deaths.Contains(H.unit)) After(.12f, [this, U = H.unit]() { DissolveUnit(U); });
 	};
@@ -802,6 +835,7 @@ void ASFBattleManager::Execute(int32 CasterIdx, const sf::Resolved& Ab, int32 Tx
 			SetBanner(FString::Printf(TEXT("%s  Lv %d"), *Name, Lv), FString::Printf(TEXT("%s levels up"), *Who));
 			AddLog(FString::Printf(TEXT("%s's %s reached Lv %d."), *Who, *Name, Lv));
 			SpellFX.LevelUp(FVector3f(UnitActors[CasterIdx]->GetActorLocation() / 100.f));
+			Sfx(TEXT("levelup"));
 		});
 	}
 	State = ESFState::Animating;
@@ -915,23 +949,30 @@ void ASFBattleManager::MenuMove(int32 Delta)
 {
 	if (State == ESFState::SelectFacing) { FacingRotate(Delta); return; }
 	if (State != ESFState::Menu || Menu.Num() == 0 || bStatus) return;
+	const int32 Was = MenuSel;
 	for (int32 n = 0; n < Menu.Num(); ++n)
 	{
 		MenuSel = (MenuSel + Delta + Menu.Num()) % Menu.Num();
 		if (Menu[MenuSel].bEnabled) break;
 	}
+	if (MenuSel != Was) Sfx(TEXT("menu_move"));
 }
 
 void ASFBattleManager::MenuHover(int32 Index)
 {
-	if (State == ESFState::Menu && !bStatus && Menu.IsValidIndex(Index) && Menu[Index].bEnabled) MenuSel = Index;
+	if (State == ESFState::Menu && !bStatus && Menu.IsValidIndex(Index) && Menu[Index].bEnabled && Index != MenuSel)
+	{
+		MenuSel = Index;
+		Sfx(TEXT("menu_move"));
+	}
 }
 
 void ASFBattleManager::MenuConfirm()
 {
-	if (State == ESFState::SelectFacing) { ConfirmFacing(); return; }
-	if (State == ESFState::Menu && bStatus) { bStatus = false; return; }
+	if (State == ESFState::SelectFacing) { Sfx(TEXT("menu_confirm")); ConfirmFacing(); return; }
+	if (State == ESFState::Menu && bStatus) { Sfx(TEXT("menu_cancel")); bStatus = false; return; }
 	if (State != ESFState::Menu || !Menu.IsValidIndex(MenuSel) || !Menu[MenuSel].bEnabled) return;
+	Sfx(TEXT("menu_confirm"));
 	const FString A = Menu[MenuSel].Action;
 	if (A == TEXT("move")) BeginMove();
 	else if (A == TEXT("act")) OpenAct();
@@ -950,7 +991,14 @@ void ASFBattleManager::MenuWait()
 
 void ASFBattleManager::Cancel()
 {
-	if (State == ESFState::Menu && bStatus) { bStatus = false; return; }
+	// one cancel blip whenever backing out actually changed something
+	const ESFState WasState = State;
+	const int32 WasDepth = MenuDepth;
+	ON_SCOPE_EXIT
+	{
+		if (State != WasState || MenuDepth != WasDepth) Sfx(TEXT("menu_cancel"));
+	};
+	if (State == ESFState::Menu && bStatus) { bStatus = false; Sfx(TEXT("menu_cancel")); return; }
 	if (State == ESFState::SelectMove) OpenMenu();
 	else if (State == ESFState::SelectTarget)
 	{

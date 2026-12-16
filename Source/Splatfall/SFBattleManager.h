@@ -13,6 +13,7 @@ class UMaterialInterface;
 class UStaticMesh;
 class UPointLightComponent;
 class USFSplatComponent;
+class USFAudioComponent;
 class APostProcessVolume;
 
 UENUM(BlueprintType)
@@ -113,6 +114,12 @@ public:
 	UPROPERTY(VisibleAnywhere, Category = "Splatfall|FX")
 	TObjectPtr<USFSplatComponent> Splats;
 
+	// Synthesised music and sound effects (no audio assets needed).
+	UPROPERTY(VisibleAnywhere, Category = "Splatfall|Audio")
+	TObjectPtr<USFAudioComponent> Audio;
+
+	void ToggleMusic();
+
 	// ---- input (from ASFPlayerController)
 	void HoverTile(int32 X, int32 Z);
 	void ClickTile(int32 X, int32 Z);
@@ -166,6 +173,7 @@ private:
 	void OpenMagic();
 	void BeginFacing();
 	void ConfirmFacing();
+	void Sfx(FName Id, float Volume = 1.f);
 	void BeginMove();
 	void BeginTarget(const std::string& AbilityId);
 	void UpdateTargetHint();
