@@ -19,6 +19,18 @@ constexpr int D = 12;
 enum class Team { Player, Enemy };
 enum class Kind { Phys, Mag, Heal, Buff, Thrown };
 
+// Splat terrain: what a spell leaves painted on a tile, and what it does to whoever is there.
+//  Fire: damage when walked through and at the start of a turn spent on it. Melts ice.
+//  Ice:  stepping on it slides you until something stops you (free distance). Puts out fire.
+//  Holy: the consecrating team heals and loses Burn at turn start. Fire and ice can't overwrite it.
+enum class Field { None, Fire, Ice, Holy };
+
+// How long each field lasts, in unit turns (7 units on the board = about one round).
+constexpr int FIRE_TURNS = 8;
+constexpr int BOMB_FIRE_TURNS = 5;
+constexpr int ICE_TURNS = 12;
+constexpr int HOLY_TURNS = 12;
+
 struct Tile
 {
 	int x = 0, z = 0, h = 0;
@@ -26,6 +38,17 @@ struct Tile
 	bool blocked = false;
 	bool tree = false;
 	bool crystal = false;
+	Field field = Field::None;
+	int fieldTurns = 0;            // unit turns left
+	int fieldPower = 0;            // fire damage or holy heal
+	Team fieldTeam = Team::Player; // holy: whose side it blesses
+};
+
+// One tile whose field changed during an action (the Unreal layer draws these as splats).
+struct FieldChange
+{
+	int x = 0, z = 0;
+	Field before = Field::None, after = Field::None;
 };
 
 struct Status
@@ -113,6 +136,7 @@ struct ActionResult
 	std::vector<Hit> hits;
 	std::vector<int> deaths;
 	std::vector<int> burned, slowed; // units that picked up a status
+	std::vector<FieldChange> fields;  // splat terrain painted, melted or put out
 	bool leveledUp = false;
 	int newLevel = 1;
 };
@@ -120,12 +144,23 @@ struct ActionResult
 struct TickResult
 {
 	int burnDamage = 0, regenHeal = 0;
+	int fireDamage = 0, holyHeal = 0; // from the field under the unit
+	bool cleansed = false;            // holy ground removed Burn
 	bool died = false;
 };
 
 struct Step { int x, z; };
 
-struct ReachNode { int x, z, d, prev; }; // prev = index key of previous tile, -1 for start
+struct MoveResult
+{
+	int fireDamage = 0; // walking through fire burns once per move
+	bool slid = false;  // crossed ice
+	bool died = false;
+};
+
+// prev = key of the tile this was reached from (-1 for start). fire = fire tiles crossed on the way.
+// entry >= 0: reached by sliding; entry is the key of the ice tile the slide started on.
+struct ReachNode { int x, z, d, prev, fire = 0, entry = -1; };
 
 struct AIPlan
 {
@@ -161,7 +196,16 @@ public:
 	std::map<int, ReachNode> Seen(const Unit& u) const;           // BFS tree incl. pass-through tiles
 	std::vector<Step> Reachable(const Unit& u) const;            // empty tiles the unit can stop on
 	std::vector<Step> PathTo(const Unit& u, int x, int z) const; // steps excluding start; empty if unreachable
-	void MoveUnit(Unit& u, const std::vector<Step>& path);
+	MoveResult MoveUnit(Unit& u, const std::vector<Step>& path);
+
+	// splat terrain
+	Field FieldAt(int x, int z) const { const Tile* t = TileAt(x, z); return t ? t->field : Field::None; }
+	bool CanHoldField(int x, int z) const { const Tile* t = TileAt(x, z); return t && !t->water && !t->blocked; }
+	bool PaintsField(const Resolved& ab) const; // can target empty ground because it leaves terrain
+	// Paints one tile, applying the interactions (fire melts ice, ice puts out fire, holy resists both).
+	// Returns true and fills Out if the tile changed.
+	bool Paint(int x, int z, Field f, int turns, int power, Team team, FieldChange* out = nullptr);
+	std::vector<FieldChange> AgeFields(); // one unit turn passes; returns fields that wore off
 
 	// abilities
 	int SpellLv(const Unit& u, const std::string& id) const;

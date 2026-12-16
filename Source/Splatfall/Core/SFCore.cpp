@@ -234,8 +234,10 @@ std::map<int, ReachNode> Battle::Seen(const Unit& u) const
 {
 	static const int DIRS[4][2] = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
 	std::map<int, ReachNode> seen;
-	seen[Key(u.x, u.z)] = {u.x, u.z, 0, -1};
+	seen[Key(u.x, u.z)] = {u.x, u.z, 0, -1, 0, -1};
 	std::vector<int> queue{Key(u.x, u.z)};
+	// someone other than the mover stands here (the mover's own start tile is free to cross)
+	auto occupied = [this, &u](int x, int z) { const Unit* o = UnitAt(x, z); return o && o->id != u.id; };
 	for (size_t qi = 0; qi < queue.size(); ++qi)
 	{
 		const ReachNode cur = seen[queue[qi]];
@@ -248,10 +250,34 @@ std::map<int, ReachNode> Battle::Seen(const Unit& u) const
 			if (std::abs(t->h - tiles[cur.z][cur.x].h) > u.jump) continue;
 			const Unit* o = UnitAt(nx, nz);
 			if (o && o->team != u.team) continue;
-			const int k = Key(nx, nz);
-			if (seen.count(k)) continue;
-			seen[k] = {nx, nz, cur.d + 1, Key(cur.x, cur.z)};
-			queue.push_back(k);
+
+			// stepping onto empty ice: slide on in the same direction, free of Move, until the ice ends
+			// or the next tile is blocked, occupied, higher, or a drop deeper than the unit's Jump
+			int ex = nx, ez = nz, entry = -1;
+			int fire = cur.fire + (t->field == Field::Fire ? 1 : 0);
+			if (t->field == Field::Ice && !o)
+			{
+				int px = nx, pz = nz;
+				while (tiles[pz][px].field == Field::Ice)
+				{
+					const int qx = px + dir[0], qz = pz + dir[1];
+					const Tile* q = TileAt(qx, qz);
+					if (!q || q->blocked || occupied(qx, qz)) break;
+					const int drop = tiles[pz][px].h - q->h;
+					if (drop < 0 || drop > u.jump) break;
+					px = qx;
+					pz = qz;
+					if (q->field == Field::Fire) ++fire;
+				}
+				if (px != nx || pz != nz) { entry = Key(nx, nz); ex = px; ez = pz; }
+			}
+
+			const int k = Key(ex, ez);
+			const ReachNode next{ex, ez, cur.d + 1, Key(cur.x, cur.z), fire, entry};
+			auto it = seen.find(k);
+			if (it == seen.end()) { seen[k] = next; queue.push_back(k); }
+			// same distance but through less fire: take the safer route (BFS layers keep this consistent)
+			else if (it->second.prev >= 0 && it->second.d == next.d && next.fire < it->second.fire) it->second = next;
 		}
 	}
 	return seen;
@@ -276,20 +302,82 @@ std::vector<Step> Battle::PathTo(const Unit& u, int x, int z) const
 	{
 		const ReachNode& n = seen.at(k);
 		if (n.prev < 0) break;
-		path.insert(path.begin(), Step{n.x, n.z});
+		std::vector<Step> seg;
+		if (n.entry >= 0)
+		{
+			// a slide: every tile from the first ice tile to where it stopped
+			const int ex = n.entry % W, ez = n.entry / W;
+			const int dx = Sign(n.x - ex), dz = Sign(n.z - ez);
+			for (int sx = ex, sz = ez;; sx += dx, sz += dz)
+			{
+				seg.push_back({sx, sz});
+				if (sx == n.x && sz == n.z) break;
+			}
+		}
+		else seg.push_back({n.x, n.z});
+		path.insert(path.begin(), seg.begin(), seg.end());
 		k = n.prev;
 	}
 	return path;
 }
 
-void Battle::MoveUnit(Unit& u, const std::vector<Step>& path)
+MoveResult Battle::MoveUnit(Unit& u, const std::vector<Step>& path)
 {
+	MoveResult r;
+	int firePower = 0;
 	for (const Step& s : path)
 	{
 		FaceToward(u, s.x, s.z);
 		u.x = s.x;
 		u.z = s.z;
+		const Tile& t = tiles[s.z][s.x];
+		if (t.field == Field::Fire && firePower == 0) firePower = t.fieldPower; // burns once per move
+		if (t.field == Field::Ice) r.slid = true;
 	}
+	if (firePower > 0 && u.alive)
+	{
+		r.fireDamage = u.st.protect > 0 ? std::max(1, RoundI(firePower * .6f)) : firePower;
+		u.hp = std::max(0, u.hp - r.fireDamage);
+		if (u.hp <= 0) { u.alive = false; r.died = true; }
+	}
+	return r;
+}
+
+// ------------------------------------------------------------------ splat terrain
+bool Battle::PaintsField(const Resolved& ab) const
+{
+	return ab.id == "fireball" || ab.id == "bomb" || ab.id == "frost" || ab.id == "sanctuary";
+}
+
+bool Battle::Paint(int x, int z, Field f, int turns, int power, Team team, FieldChange* out)
+{
+	if (!CanHoldField(x, z)) return false;
+	Tile& t = tiles[z][x];
+	const Field before = t.field;
+	if (before == Field::Holy && f != Field::Holy) return false; // consecrated ground can't burn or freeze
+	Field after = f;
+	if ((f == Field::Fire && before == Field::Ice) || (f == Field::Ice && before == Field::Fire)) after = Field::None; // melt / put out
+	t.field = after;
+	t.fieldTurns = after == Field::None ? 0 : turns;
+	t.fieldPower = after == Field::None ? 0 : power;
+	t.fieldTeam = team;
+	if (out) *out = FieldChange{x, z, before, after};
+	return true;
+}
+
+std::vector<FieldChange> Battle::AgeFields()
+{
+	std::vector<FieldChange> gone;
+	for (int z = 0; z < D; ++z)
+		for (int x = 0; x < W; ++x)
+		{
+			Tile& t = tiles[z][x];
+			if (t.field == Field::None || --t.fieldTurns > 0) continue;
+			gone.push_back(FieldChange{x, z, t.field, Field::None});
+			t.field = Field::None;
+			t.fieldTurns = t.fieldPower = 0;
+		}
+	return gone;
 }
 
 // ------------------------------------------------------------------ abilities
@@ -423,6 +511,7 @@ bool Battle::ValidTarget(const Resolved& ab, const Unit& caster, int tx, int tz)
 		const Tile* t = TileAt(tx, tz);
 		return t && !t->blocked && !UnitAt(tx, tz);
 	}
+	if (PaintsField(ab) && CanHoldField(tx, tz)) return true; // paint bare ground
 	return !Affected(ab, caster, tx, tz).empty();
 }
 
@@ -490,7 +579,8 @@ ActionResult Battle::Perform(Unit& caster, const Resolved& ab, int tx, int tz)
 	ActionResult res;
 	FaceToward(caster, tx, tz);
 	res.hits = Resolve(ab, caster, tx, tz);
-	if (res.hits.empty() && !ab.leap) return res;
+	const bool paints = PaintsField(ab) && CanHoldField(tx, tz);
+	if (res.hits.empty() && !ab.leap && !paints) return res;
 	caster.mp -= ab.mp;
 	if (ab.leap) { caster.x = tx; caster.z = tz; }
 	for (const Hit& h : res.hits)
@@ -521,6 +611,27 @@ ActionResult Battle::Perform(Unit& caster, const Resolved& ab, int tx, int tz)
 		{
 			u.st.slow = ab.slow;
 			res.slowed.push_back(u.id);
+		}
+	}
+	if (paints)
+	{
+		auto paint = [&](int x, int z, Field f, int turns, int power) {
+			FieldChange c;
+			if (Paint(x, z, f, turns, power, caster.team, &c)) res.fields.push_back(c);
+		};
+		if (ab.id == "fireball")
+			for (const Step& s : AoeTiles(ab, tx, tz)) paint(s.x, s.z, Field::Fire, FIRE_TURNS, std::max(2, RoundI(caster.ma * .25f)));
+		else if (ab.id == "bomb")
+			paint(tx, tz, Field::Fire, BOMB_FIRE_TURNS, std::max(2, RoundI(caster.pa * .25f)));
+		else if (ab.id == "sanctuary")
+			for (const Step& s : AoeTiles(ab, tx, tz)) paint(s.x, s.z, Field::Holy, HOLY_TURNS, std::max(3, RoundI(caster.ma * .35f)));
+		else if (ab.id == "frost")
+		{
+			// the lance freezes its target tile and every tile it pierces through
+			const int vx = tx - caster.x, vz = tz - caster.z;
+			const int dx = std::abs(vx) >= std::abs(vz) ? Sign(vx) : 0;
+			const int dz = dx ? 0 : Sign(vz);
+			for (int k = 0; k <= ab.pierce; ++k) paint(tx + dx * k, tz + dz * k, Field::Ice, ICE_TURNS, 0);
 		}
 	}
 	if (ab.leap) FaceNearestFoe(caster);
@@ -577,6 +688,13 @@ void Battle::BeginTurn(Unit& u) { u.mp = std::min(u.mpMax, u.mp + 3); }
 TickResult Battle::TickStatus(Unit& u)
 {
 	TickResult r;
+	const Tile& ground = tiles[u.z][u.x];
+	if (ground.field == Field::Holy && ground.fieldTeam == u.team && u.alive)
+	{
+		if (u.st.burn > 0) { u.st.burn = 0; u.st.burnDmg = 0; r.cleansed = true; } // before it can tick
+		r.holyHeal = std::min(ground.fieldPower, u.hpMax - u.hp);
+		u.hp += r.holyHeal;
+	}
 	if (u.st.burn > 0)
 	{
 		r.burnDamage = u.st.burnDmg;
@@ -589,6 +707,11 @@ TickResult Battle::TickStatus(Unit& u)
 		u.hp += r.regenHeal;
 		--u.st.regen;
 	}
+	if (ground.field == Field::Fire && u.hp > 0)
+	{
+		r.fireDamage = u.st.protect > 0 ? std::max(1, RoundI(ground.fieldPower * .6f)) : ground.fieldPower;
+		u.hp = std::max(0, u.hp - r.fireDamage);
+	}
 	if (u.st.slow > 0) --u.st.slow;
 	if (u.st.protect > 0) --u.st.protect;
 	if (u.hp <= 0 && u.alive) { u.alive = false; r.died = true; }
@@ -600,6 +723,7 @@ void Battle::EndTurn(Unit& u, bool moved, bool acted)
 	if (u.alive) FaceNearestFoe(u);
 	u.ct -= (moved && acted) ? 100.f : (moved || acted) ? 80.f : 60.f;
 	u.ct = std::min(u.ct, 60.f);
+	AgeFields();
 }
 
 void Battle::FaceToward(Unit& u, int x, int z)
@@ -641,11 +765,20 @@ AIPlan Battle::PlanAI(int unitIdx)
 {
 	Unit& u = units[unitIdx];
 	AIPlan plan;
-	struct Spot { int x, z, d; };
-	std::vector<Spot> spots{{u.x, u.z, 0}};
+	struct Spot { int x, z, d, fire; };
+	std::vector<Spot> spots{{u.x, u.z, 0, 0}};
 	const std::map<int, ReachNode> seen = Seen(u);
 	for (const auto& kv : seen)
-		if (kv.second.d > 0 && !UnitAt(kv.second.x, kv.second.z)) spots.push_back({kv.second.x, kv.second.z, kv.second.d});
+		if (kv.second.d > 0 && !UnitAt(kv.second.x, kv.second.z)) spots.push_back({kv.second.x, kv.second.z, kv.second.d, kv.second.fire});
+	// splat terrain: standing in fire hurts every turn, walking through it hurts once, holy ground heals
+	auto groundValue = [this, &u](const Spot& s) {
+		const Tile& t = tiles[s.z][s.x];
+		float v = 0.f;
+		if (t.field == Field::Fire) v -= t.fieldPower * 1.5f + 2.f;
+		if (t.field == Field::Holy && t.fieldTeam == u.team) v += 2.f + std::min(t.fieldPower, u.hpMax - u.hp) * .5f;
+		if (s.fire > 0 && t.field != Field::Fire) v -= 3.f;
+		return v;
+	};
 
 	std::vector<Resolved> options{AbFor(u, "attack")};
 	for (const std::string& id : u.spells)
@@ -664,7 +797,7 @@ AIPlan Battle::PlanAI(int unitIdx)
 	{
 		u.x = s.x; // evaluate from this spot
 		u.z = s.z;
-		float posPen = 0.f;
+		float posPen = groundValue(s);
 		if (u.cls == "hexer")
 			for (const Unit& o : units)
 				if (o.alive && o.team != u.team && Manh(o.x, o.z, s.x, s.z) <= 1) posPen -= 5.f;
@@ -712,7 +845,7 @@ AIPlan Battle::PlanAI(int unitIdx)
 	{
 		int dmin = 1 << 20;
 		for (const Unit& f : units) if (f.alive && f.team != u.team) dmin = std::min(dmin, Manh(f.x, f.z, s.x, s.z));
-		const float score = (u.cls == "hexer" ? std::abs(dmin - 4) : dmin) + s.d * .01f;
+		const float score = (u.cls == "hexer" ? std::abs(dmin - 4) : dmin) + s.d * .01f - groundValue(s) * .5f;
 		if (score < bestScore) { bestScore = score; go = &s; }
 	}
 	if (go && (go->x != u.x || go->z != u.z)) { plan.move = true; plan.path = PathTo(u, go->x, go->z); }
