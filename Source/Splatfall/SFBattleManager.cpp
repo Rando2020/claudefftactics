@@ -108,12 +108,11 @@ void ASFBattleManager::BeginPlay()
 				Demo.Target = Demo.Hits[0].Feet;
 				Demo.AoeTiles.Add(Demo.Target);
 				CasterActor->Cast(.8f, true);
-				SetBanner(Id.ToUpper(), TEXT("Rank III"));
 				const float Length = SpellFX.Play(Demo, [this, Id, Count](int32 Hit)
 				{
 					++*Count;
 					if (Hit == 0 && FParse::Param(FCommandLine::Get(), TEXT("CaptureSkillPreview")))
-						After(.19f, [Id] { FScreenshotRequest::RequestScreenshot(TEXT("Skill_") + Id + TEXT(".png"), false, true); });
+						After(Id == TEXT("chain") ? .075f : .28f, [Id] { FScreenshotRequest::RequestScreenshot(TEXT("Skill_") + Id + TEXT(".png"), false, true); });
 					UE_LOG(LogTemp, Display, TEXT("SkillPreview %s impact %d"), *Id, Hit);
 				});
 				if (auto* Cam = CameraPawn())

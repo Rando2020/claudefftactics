@@ -81,6 +81,25 @@ FVector3f FSFFxCast::Hand(const FVector3f& Toward) const
 void FSFSpellFX::Init(AActor* InOwner, USFSplatComponent* InSplats, APostProcessVolume* InPPV, TFunction<void(float)> InShake)
 {
 	Owner = InOwner;
+	// Load before the first turn so editor shader and VM compilation do not start on contact.
+	if (Owner && !IsRunningDedicatedServer())
+	{
+		for (const TCHAR* Kind : {TEXT("Flame"), TEXT("Smoke"), TEXT("Arc"), TEXT("Rune")})
+		{
+			const FString Path = FString::Printf(TEXT("/Game/Splatfall/VFX/NS_SF_%s.NS_SF_%s"), Kind, Kind);
+			auto* Burst = LoadObject<UNiagaraSystem>(nullptr, *Path, nullptr, LOAD_NoWarn | LOAD_Quiet);
+			if (!Burst)
+			{
+				UE_LOG(LogTemp, Warning, TEXT("Missing %s. Open Splatfall in the editor to generate spell assets."), *Path);
+			}
+#if WITH_EDITOR
+			else if (!IsRunningCommandlet())
+			{
+				Burst->WaitForCompilationComplete(false, false);
+			}
+#endif
+		}
+	}
 	Splats = InSplats;
 	PPV = InPPV;
 	ShakeFn = MoveTemp(InShake);
@@ -801,10 +820,10 @@ float FSFSpellFX::Play(const FSFFxCast& C, TFunction<void(int32)> Land)
 					const FVector Root = Feet + Radial * 39.;
 					if (Ice)
 					{
-						const float Height = (I % 2 ? 66.f : 103.f) * Power;
-						Piece(TEXT("Cone"), L(I % 2 ? TEXT("#69dfff") : TEXT("#b6faff"), 1.7f),
+						const float Height = (I % 2 ? 78.f : 130.f) * Power;
+						Piece(TEXT("Cone"), L(I % 2 ? TEXT("#1473bf") : TEXT("#45cffa"), 1.15f),
 							Root, Root + Radial * 10. + FVector(0,0,Height * .48f), FRotator(-14,Yaw,0),
-							FVector(.21,.15,Height / 100.f), I * .029f, .86f);
+							FVector(.29,.19,Height / 100.f), I * .029f, .86f);
 					}
 					else
 					{
