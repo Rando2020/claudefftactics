@@ -255,8 +255,15 @@ void ASFUnitActor::Tick(float DeltaSeconds)
 	const float T = FMath::FloorToFloat(Age * 12.f) / 12.f;
 	const float Breath = 1.f + .02f * FMath::Sin(T * 2.3f);
 	if (bFloat) Offset.Z += 8.f + 4.f * FMath::Sin(T * 2.1f);
-	if (CastT > 0.f) { CastT -= DeltaSeconds; Offset.Z += 6.f; }
 	float Pitch = 0.f;
+	if (CastT > 0.f)
+	{
+		CastT = FMath::Max(0.f, CastT - DeltaSeconds);
+		const float U = 1.f - CastT / CastDuration;
+		const float Lift = FMath::Sin(UE_PI * U);
+		Offset.Z += Lift * (bGrandCast ? 25.f : 7.f);
+		Pitch = (bGrandCast ? 17.f : 6.f) * Lift * (1.f - 2.4f * FMath::SmoothStep(.52f, .76f, U));
+	}
 	if (FlashT > 0.f) { Pitch = -12.f * FlashT; }
 	Visual->SetRelativeLocation(Offset);
 	Visual->SetRelativeRotation(FRotator(Pitch, FacingYaw, 0.f));

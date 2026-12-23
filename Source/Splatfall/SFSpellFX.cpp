@@ -1,4 +1,9 @@
 #include "SFSpellFX.h"
+#include "Components/StaticMeshComponent.h"
+#include "Engine/StaticMesh.h"
+#include "Materials/MaterialInstanceDynamic.h"
+#include "NiagaraSystem.h"
+#include "NiagaraFunctionLibrary.h"
 
 #include "Camera/PlayerCameraManager.h"
 #include "Components/LightComponent.h"
@@ -592,6 +597,40 @@ void FSFSpellFX::SunDescend(float T0, const FVector3f& T, float S, bool bDeco)
 // ------------------------------------------------------------------ spells
 namespace
 {
+// Short-lived, collision-free world meshes. All dimensions below are centimetres.
+static void SFEmitBurst(AActor* Actor, const FString& Kind, FVector Point, float Size)
+{
+	if (!Actor || !Actor->GetWorld()) return;
+	const FString Name = TEXT("NS_SF_") + Kind;
+	const FString Path = TEXT("/Game/Splatfall/VFX/") + Name + TEXT(".") + Name;
+	auto* System = LoadObject<UNiagaraSystem>(nullptr, *Path, nullptr, LOAD_NoWarn | LOAD_Quiet);
+	if (!System) return;
+	UNiagaraFunctionLibrary::SpawnSystemAtLocation(Actor, System, Point, FRotator::ZeroRotator,
+		FVector(Size), true, true, ENCPoolMethod::AutoRelease);
+}
+
+static UStaticMeshComponent* SFCreatePiece(AActor* Actor, const TCHAR* Shape, FLinearColor Tint)
+{
+	if (!Actor || !Actor->GetWorld()) return nullptr;
+	const FString Path = FString::Printf(TEXT("/Engine/BasicShapes/%s.%s"), Shape, Shape);
+	auto* Mesh = LoadObject<UStaticMesh>(nullptr, *Path);
+	auto* Surface = LoadObject<UMaterialInterface>(nullptr, TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial"));
+	if (!Mesh || !Surface) return nullptr;
+	auto* Part = NewObject<UStaticMeshComponent>(Actor, NAME_None, RF_Transient);
+	Part->SetMobility(EComponentMobility::Movable);
+	Part->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	Part->SetGenerateOverlapEvents(false);
+	Part->SetCanEverAffectNavigation(false);
+	Part->SetCastShadow(false);
+	Part->SetStaticMesh(Mesh);
+	auto* MID = UMaterialInstanceDynamic::Create(Surface, Part);
+	MID->SetVectorParameterValue(TEXT("Color"), Tint);
+	Part->SetMaterial(0, MID);
+	Part->SetWorldScale3D(FVector(.001));
+	Part->RegisterComponent();
+	return Part;
+}
+
 // Camera-facing ink strokes in metre space. Keep the centre open for the unit.
 // Delay lives on the splat so no extra gameplay timers or hit events are needed.
 void PaintImpact(USFSplatComponent& Pool, const FString& Skill, int32 Rank,
@@ -706,6 +745,14 @@ void PaintImpact(USFSplatComponent& Pool, const FString& Skill, int32 Rank,
 
 float FSFSpellFX::Play(const FSFFxCast& C, TFunction<void(int32)> Land)
 {
+	if (C.Lv >= 3)
+	{
+		const FVector3f Palm = C.Hand(C.Target);
+		const FLinearColor Aura = L(C.Id == TEXT("fireball") ? TEXT("#ff8334") :
+			C.Id == TEXT("chain") ? TEXT("#ad8aff") : C.Id == TEXT("frost") ? TEXT("#91efff") : TEXT("#ffdc8e"), 2.5f);
+		for (int32 I = 0; I < 3; ++I)
+			At(I * .105f, [this, Palm, Aura, I] { Glyph(Palm, .58f - I * .16f, Aura, .38f, I % 2 ? -4.f : 4.f); });
+	}
 	// Decorate the existing landing callback so pierces and bounces keep their timing.
 	Land = [this, OnHit = MoveTemp(Land), Targets = C.Hits, Skill = C.Id, Rank = C.Lv](int32 Index)
 	{
@@ -714,6 +761,85 @@ float FSFSpellFX::Play(const FSFFxCast& C, TFunction<void(int32)> Land)
 			FVector3f Right, Vertical;
 			CamBasis(Right, Vertical);
 			PaintImpact(*Splats, Skill, Rank, Targets[Index], Right, Vertical);
+			const auto& H = Targets[Index];
+			const FVector Feet = FVector(H.Feet) * 100.;
+			const FVector Chest = FVector(H.Chest()) * 100.;
+			const float Power = .8f + .13f * Rank;
+			const bool Fire = Skill == TEXT("fireball") || Skill == TEXT("bomb");
+			const bool Ice = Skill == TEXT("frost");
+			const bool Arc = Skill == TEXT("chain");
+			const bool Ward = Skill == TEXT("sanctuary");
+			const bool Sun = Skill == TEXT("sunlance");
+			if (Fire || Arc || Ward || Sun || Skill == TEXT("renewal"))
+				SFEmitBurst(Owner, Fire ? TEXT("Flame") : Arc ? TEXT("Arc") : TEXT("Rune"), Feet + FVector(0,0,18), Power * .55f);
+			if (Fire && Index == 0)
+				At(.16f, [this, Feet] { SFEmitBurst(Owner, TEXT("Smoke"), Feet + FVector(0,0,26), .65f); });
+
+			auto Piece = [this](const TCHAR* Shape, FLinearColor Tint, FVector Start, FVector End, FRotator Rotation,
+				FVector Scale, float Delay, float Life)
+			{
+				TWeakObjectPtr<UStaticMeshComponent> Part = SFCreatePiece(Owner, Shape, Tint);
+				if (!Part.IsValid()) return;
+				Part->SetWorldLocation(Start);
+				During(Delay, Life, [Part, Start, End, Rotation, Scale](float U, float)
+				{
+					if (!Part.IsValid()) return;
+					if (U >= 1.f) { Part->DestroyComponent(); return; }
+					const float Rise = FMath::SmoothStep(0.f, .23f, U);
+					const float Fall = FMath::SmoothStep(.58f, 1.f, U);
+					Part->SetWorldLocationAndRotation(FMath::Lerp(Start, End, Rise), Rotation);
+					Part->SetWorldScale3D(Scale * FMath::Max(.001f, Rise * (1.f - Fall)));
+				});
+			};
+			if (Ice || Ward)
+			{
+				const int32 Count = Ward ? 6 : 3 + Rank;
+				for (int32 I = 0; I < Count; ++I)
+				{
+					const float Yaw = 360.f * I / Count;
+					const FVector Radial = FRotator(0,Yaw,0).Vector();
+					const FVector Root = Feet + Radial * 39.;
+					if (Ice)
+					{
+						const float Height = (I % 2 ? 66.f : 103.f) * Power;
+						Piece(TEXT("Cone"), L(I % 2 ? TEXT("#69dfff") : TEXT("#b6faff"), 1.7f),
+							Root, Root + Radial * 10. + FVector(0,0,Height * .48f), FRotator(-14,Yaw,0),
+							FVector(.21,.15,Height / 100.f), I * .029f, .86f);
+					}
+					else
+					{
+						const FVector Top = Root + FVector(0,0,65);
+						Piece(TEXT("Cube"), L(TEXT("#ffdd87"), 2.f), Root, Top, FRotator(0,Yaw,45),
+							FVector(.035,.20,.20), I * .036f, 1.06f);
+					}
+				}
+			}
+			if (Sun)
+			{
+				const FVector High = Chest + FVector(0,0,155);
+				const auto Gold = L(TEXT("#ffcd51"), 2.4f);
+				Piece(TEXT("Cone"), Gold, High, Chest, FRotator(180,0,0), FVector(.17,.17,1.42), 0.f, .66f);
+				Piece(TEXT("Cube"), Gold, High + FVector(0,0,62), Chest + FVector(0,0,62),
+					FRotator(0,45,0), FVector(.08,.75,.065), 0.f, .66f);
+			}
+			// Residue is relative to the actual tile top, including elevated targets.
+			if (Arc || Ice || Fire)
+			{
+				for (int32 I = 0; I < 7; ++I)
+				{
+					const float Angle = UE_TWO_PI * I / 7.f;
+					const FVector3f D(FMath::Cos(Angle), FMath::Sin(Angle), 0);
+					for (int32 J = 0; J < 3; ++J)
+					{
+						const FVector3f P = Up(H.Feet, .026f) + D * (.12f + .13f * J);
+						const FVector3f Axis = (D + FVector3f(-D.Y,D.X,0) * (J % 2 ? .48f : -.48f)).GetSafeNormal();
+						const auto Tint = L(Arc ? TEXT("#ac98ff") : Ice ? TEXT("#92eaff") : TEXT("#ff5418"), 2.f);
+						Emit(FSplat(P).Delay(.14f + J * .075f + I * .014f).Lifetime(Arc ? 1.35f : 2.6f)
+							.Rad(Ice ? .032f : .018f).Stretch(Ice ? 2.5f : 4.6f, 2, Axis)
+							.Color(Tint).Alpha(.72f).Flicker(Arc ? .95f : .24f).Fade(.06f,.50f));
+					}
+				}
+			}
 		}
 		OnHit(Index);
 	};

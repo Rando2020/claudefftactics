@@ -50,21 +50,21 @@ Because it re-bands the lit image, every light in the scene goes through the pai
 
 Every ability already flashes a real point light at impact (a charge glow on the caster, then a burst on each target). Lumen bounces that colour onto the board, and the two strongest lights cast ray-traced shadows. **Spell Light Scale** on the BattleManager actor turns them all up or down.
 
-To add the splat visuals:
+### Preparing effects
 
-1. Make the splat sprite material from `Shaders/GaussianSplatSprite.ush`: Translucent, Unlit, *Used with Niagara Sprites*, using the two Custom nodes described in that file.
-2. Create Niagara systems in `Content/Splatfall/VFX` named after the ability ids:
-   - **Spells:** `NS_fireball`, `NS_frost`, `NS_chain`, `NS_renewal`, `NS_sunlance`, `NS_sanctuary`.
-   - **Skills:** `NS_shockwave`, `NS_leap`.
-   - **Enemy abilities:** `NS_voidbolt`, `NS_hex`, `NS_slam`, `NS_bomb`, `NS_attack`.
-   
-   The manager spawns them at the caster and passes three User parameters: `Level` (1 to 3), `Target` (a world position) and `Color`.
-3. Recipe for Fireball, matching the web version:
-   - **Charge:** 0.7 s of particles spiralling into the caster.
-   - **Flight:** a ribbon or particle trail from `Target`-relative spawn, arcing 130 cm.
-   - **Impact:** at about 1.05 s, three emitters. 650 fire sprites using the fire colour ramp (white, gold, orange, red, smoke). 240 smoke sprites that grow and rise. 150 velocity-aligned sparks with gravity.
-   - **Level scaling:** multiply sizes and counts by `1 + 0.3 * (Level - 1)`.
-4. Want full control instead? Make a Blueprint subclass of `SFBattleManager`, override **Play Ability FX**, and place it in the level. The struct carries the caster position, target, every hit location, the level, colour and the exact impact time.
+Build SplatfallEditor and open the project in Unreal Editor 5.9 once before packaging or starting a standalone game. On editor startup the Splatfall module creates missing Niagara systems and animated sprite materials under `/Game/Splatfall/VFX`. The generator preserves existing systems. It derives Flame and Rune from DirectionalBurst, and Smoke and Arc from RadialBurst. The folder is included in the cook. A clean build machine needs the editor generation step before cooking.
+
+`SFSpellFX.cpp` adds these bursts to the existing hit callbacks. The world-space meshes and tile marks are temporary and have no gameplay collision. Rank III camera movement can be disabled with **Skill Camera** on the camera pawn. The caster motion uses the visual component of the current character model.
+
+### Watching the showcase
+
+From the project folder in PowerShell, with UnrealEditor.exe on PATH, run
+
+```powershell
+UnrealEditor.exe "$PWD\Splatfall.uproject" /Engine/Maps/Entry -game -SkillPreview
+```
+
+The non-shipping preview plays Fireball, Frost Lance, Chain Lightning, Renewal, Sanctuary and Sunlance, then normal turn order begins. It uses synthetic targets and does not apply damage. Add `-CaptureSkillPreview` for screenshots in Saved/Screenshots or `-ExitAfterPreview` to close automatically. The demo board should log eight impacts and `idle=1`. Inspect the marks on elevated tiles, verify the camera returns after each spell and check the HUD against the brightest frames.
 
 ## Audio
 
@@ -120,6 +120,6 @@ On Windows, from a Developer Command Prompt: `cl /std:c++17 /EHsc /O2 Tests\SFCo
 
 1. Get the first build compiling and playable with the stand-ins.
 2. Import the characters and make `PP_Toon`. This gives the biggest visual jump for the least work.
-3. Build `NS_fireball` from the recipe, then use it as the template for the other spells.
+3. Review the six rank III skills with `-SkillPreview` and tune the generated systems.
 4. Try one splat stage under the board.
 5. Replace the stand-in characters with rigged, hand-painted skeletal meshes, and move the HUD to UMG.

@@ -37,16 +37,36 @@ void ASFCameraPawn::Zoom(float Factor) { TargetArmLength = FMath::Clamp(TargetAr
 
 void ASFCameraPawn::FocusOn(const FVector& Point) { TargetLocation = FVector(Point.X * .85f, Point.Y * .85f, FMath::Max(80.f, Point.Z)); }
 
+void ASFCameraPawn::FrameSkill(FVector From, FVector To, float Duration)
+{
+	ShotFrom = From;
+	ShotTo = To;
+	ShotTime = 0.f;
+	ShotLength = FMath::Max(Duration, .1f);
+}
+
 void ASFCameraPawn::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
 	// camera motion runs on real time so slow-mo and hit-stop never make it sluggish
 	const float Dt = DeltaSeconds / FMath::Max(GetActorTimeDilation(), .01f);
 	Yaw = FMath::FInterpTo(Yaw, TargetYaw, Dt, 8.f);
-	ArmLength = FMath::FInterpTo(ArmLength, TargetArmLength, Dt, 10.f);
-	SetActorLocation(FMath::VInterpTo(GetActorLocation(), TargetLocation, Dt, 3.5f));
+	float Weight = 0.f;
+	FVector Aim = TargetLocation;
+	float Sweep = 0.f;
+	if (ShotTime < ShotLength && bSkillCamera)
+	{
+		ShotTime += DeltaSeconds;
+		const float U = FMath::Min(ShotTime / ShotLength, 1.f);
+		Weight = FMath::SmoothStep(0.f, .21f, U) * (1.f - FMath::SmoothStep(.68f, 1.f, U));
+		const float Pan = FMath::SmoothStep(.14f, .54f, U);
+		Aim = FMath::Lerp(TargetLocation, FMath::Lerp(ShotFrom, ShotTo, Pan), Weight);
+		Sweep = (Pan * 2.f - 1.f) * Weight;
+	}
+	ArmLength = FMath::FInterpTo(ArmLength, TargetArmLength * (1.f - .24f * Weight), Dt, 10.f);
+	SetActorLocation(FMath::VInterpTo(GetActorLocation(), Aim, Dt, 3.5f + 6.f * Weight));
 	Arm->TargetArmLength = ArmLength;
-	FRotator R(Pitch, Yaw, 0.f);
+	FRotator R(Pitch + Weight * 7.f, Yaw + Sweep * 6.f, 0.f);
 	if (ShakeAmount > .01f)
 	{
 		R.Pitch += FMath::FRandRange(-1.f, 1.f) * ShakeAmount;

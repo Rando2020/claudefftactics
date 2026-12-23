@@ -1,4 +1,5 @@
 #include "SFBattleManager.h"
+#include "UnrealClient.h"
 
 #include "Components/DirectionalLightComponent.h"
 #include "Components/ExponentialHeightFogComponent.h"
@@ -76,6 +77,57 @@ void ASFBattleManager::BeginPlay()
 	SetBanner(TEXT("SPLATFALL"), TEXT("Defeat all foes"));
 	State = ESFState::Intro;
 	WaitT = 2.4f + UnitActors.Num() * .14f;
+#if !UE_BUILD_SHIPPING
+	// Opt-in showcase. Uses the live timeline without resolving damage or spending turns.
+	if (FParse::Param(FCommandLine::Get(), TEXT("SkillPreview")) && UnitActors.Num() >= 4)
+	{
+		const TArray<FString> Spells = {TEXT("fireball"), TEXT("frost"), TEXT("chain"),
+			TEXT("renewal"), TEXT("sanctuary"), TEXT("sunlance")};
+		auto Count = MakeShared<int32>(0);
+		for (int32 I = 0; I < Spells.Num(); ++I)
+		{
+			After(WaitT + I * 4.f, [this, I, Id = Spells[I], Count]()
+			{
+				const int32 Source = I < 3 ? 1 : 2;
+				auto* CasterActor = UnitActors[Source].Get();
+				FSFFxCast Demo;
+				Demo.Id = Id;
+				Demo.Lv = 3;
+				Demo.CasterFeet = FVector3f(CasterActor->GetActorLocation() / 100.);
+				Demo.CasterH = CasterActor->GetHeight() / 100.f;
+				Demo.CasterClass = ToF(Battle.units[Source].cls);
+				const int32 First = I == 3 || I == 4 ? 0 : 3;
+				const int32 N = I == 2 ? FMath::Min(3, UnitActors.Num() - First) : 1;
+				for (int32 J = First; J < First + N; ++J)
+				{
+					auto& H = Demo.Hits.AddDefaulted_GetRef();
+					H.Unit = J;
+					H.Feet = FVector3f(UnitActors[J]->GetActorLocation() / 100.);
+					H.H = UnitActors[J]->GetHeight() / 100.f;
+				}
+				Demo.Target = Demo.Hits[0].Feet;
+				Demo.AoeTiles.Add(Demo.Target);
+				CasterActor->Cast(.8f, true);
+				SetBanner(Id.ToUpper(), TEXT("Rank III"));
+				const float Length = SpellFX.Play(Demo, [this, Id, Count](int32 Hit)
+				{
+					++*Count;
+					if (Hit == 0 && FParse::Param(FCommandLine::Get(), TEXT("CaptureSkillPreview")))
+						After(.19f, [Id] { FScreenshotRequest::RequestScreenshot(TEXT("Skill_") + Id + TEXT(".png"), false, true); });
+					UE_LOG(LogTemp, Display, TEXT("SkillPreview %s impact %d"), *Id, Hit);
+				});
+				if (auto* Cam = CameraPawn())
+					Cam->FrameSkill(FVector(Demo.CasterChest()) * 100., FVector(Demo.Target) * 100. + FVector(0,0,55), Length);
+			});
+		}
+		WaitT += Spells.Num() * 4.f + 1.f;
+		After(WaitT - .2f, [this, Count]()
+		{
+			UE_LOG(LogTemp, Display, TEXT("SkillPreview finished: %d hits, idle=%d"), *Count, int32(SpellFX.IsIdle()));
+			if (FParse::Param(FCommandLine::Get(), TEXT("ExitAfterPreview"))) FPlatformMisc::RequestExit(false);
+		});
+	}
+#endif
 }
 
 FVector ASFBattleManager::TileTop(int32 X, int32 Z) const
@@ -868,7 +920,7 @@ void ASFBattleManager::Execute(int32 CasterIdx, const sf::Resolved& Ab, int32 Tx
 	if (Ab.leap) CA->Leap(Target);
 	else if (Ab.id == "slam") CA->Leap(CA->GetActorLocation(), .35f, 55.f);
 	else if (Ab.kind == sf::Kind::Phys || Ab.kind == sf::Kind::Thrown) CA->Lunge(Target);
-	else CA->Cast(.8f);
+	else CA->Cast(.8f, Ab.lv >= 3);
 
 	// cast sound: a whoosh for weapons and throws, a rising charge for magic
 	if (Ab.leap || Ab.kind == sf::Kind::Phys || Ab.kind == sf::Kind::Thrown) Sfx(TEXT("whoosh"), .8f);
@@ -906,6 +958,9 @@ void ASFBattleManager::Execute(int32 CasterIdx, const sf::Resolved& Ab, int32 Tx
 		if (Deaths.Contains(H.unit)) After(.12f, [this, U = H.unit]() { DissolveUnit(U); });
 	};
 	const float Duration = SpellFX.Play(Fx, Land);
+	if (Fx.Lv >= 3)
+		if (ASFCameraPawn* Cam = CameraPawn())
+			Cam->FrameSkill(FVector(Fx.CasterChest()) * 100., FVector(Fx.Target) * 100. + FVector(0,0,55), Duration);
 	// safety net: anything a timeline didn't land, lands at the end
 	After(Duration, [Land, N = Hits.Num()]() { for (int32 i = 0; i < N; ++i) Land(i); });
 	for (int Id : R.deaths) if (!Hits.ContainsByPredicate([Id](const sf::Hit& H) { return H.unit == Id; })) After(Duration * .6f, [this, Id]() { DissolveUnit(Id); });
