@@ -6,10 +6,12 @@
 
 class ASFBattleManager;
 class UFont;
+class USceneCaptureComponent2D;
+class UTextureRenderTarget2D;
 
-// Final Fantasy Tactics style battle HUD, drawn on the canvas so it needs no UI assets:
-// gradient command windows with a pointing-hand cursor, unit status panels with HP/MP/CT,
-// a hit-chance preview between attacker and target, tile height info, the AT list and facing arrows.
+// Battle HUD in the style of the Final Fantasy Tactics remaster, drawn on the canvas:
+// dark fading panels with serif type, a numbered turn timeline down the left with live 3D portraits,
+// unit panels either side of a damage chevron, the big Height readout, and key hints along the bottom.
 UCLASS()
 class SPLATFALL_API ASFHUD : public AHUD
 {
@@ -21,31 +23,52 @@ public:
 	int32 MenuRowAt(const FVector2D& ScreenPos) const;
 
 private:
-	// building blocks
-	void Window(float X, float Y, float W, float H, float Alpha = .94f);
-	void Txt(const FString& Str, float X, float Y, UFont* Font, float Scale, const FLinearColor& Color, bool bShadow = true);
-	void TxtRight(const FString& Str, float RightX, float Y, UFont* Font, float Scale, const FLinearColor& Color);
-	void TxtCenter(const FString& Str, float CenterX, float Y, UFont* Font, float Scale, const FLinearColor& Color);
-	void Outlined(const FString& Str, float X, float Y, UFont* Font, float Scale, const FLinearColor& Color);
-	void Bar(float X, float Y, float W, float H, float Pct, const FLinearColor& Fill);
+	// type
+	UFont* Serif() const;
+	UFont* Sans() const;
+	void Txt(const FString& Str, float X, float Y, UFont* Font, float Px, const FLinearColor& Color, bool bShadow = true);
+	void TxtRight(const FString& Str, float RightX, float Y, UFont* Font, float Px, const FLinearColor& Color, bool bShadow = true);
+	void TxtCenter(const FString& Str, float CenterX, float Y, UFont* Font, float Px, const FLinearColor& Color, bool bShadow = true);
+	void Outlined(const FString& Str, float X, float Y, UFont* Font, float Px, const FLinearColor& Color);
+	FVector2D Measure(const FString& Str, UFont* Font, float Px);
+
+	// shapes
+	void FadeH(float X, float Y, float W, float H, const FLinearColor& C, float AlphaL, float AlphaR);
+	void FadeV(float X, float Y, float W, float H, const FLinearColor& Top, const FLinearColor& Bottom);
+	void Hair(float X, float Y, float W, float AlphaL, float AlphaR, const FLinearColor& C);
+	void Bar(float X, float Y, float W, float H, float Pct, const FLinearColor& A, const FLinearColor& B);
 	void Tri(const FVector2D& A, const FVector2D& B, const FVector2D& C, const FLinearColor& Color);
-	void Hand(float X, float Y);
 	void Diamond(float X, float Y, float R, const FLinearColor& Color);
+	void KeyCap(const FString& Key, float X, float Y, float& OutW);
+	void Portrait(int32 UnitIdx, float X, float Y, float W, float H);
 
 	// panels
+	void DrawTimeline(ASFBattleManager* M, int32 Highlight);
+	void DrawUnitPanel(ASFBattleManager* M, int32 UnitIdx, float X, float Y, bool bMirror);
+	void DrawChevron(ASFBattleManager* M, float X0, float X1, float Y, float H);
+	void DrawHeight(ASFBattleManager* M);
 	void DrawCommandMenu(ASFBattleManager* M);
-	void DrawUnitPanel(ASFBattleManager* M, int32 UnitIdx, float X, float Y, bool bRightAligned);
-	void DrawPreview(ASFBattleManager* M);
-	void DrawTileInfo(ASFBattleManager* M);
-	void DrawTurnOrder(ASFBattleManager* M);
 	void DrawStatus(ASFBattleManager* M);
 	void DrawFacing(ASFBattleManager* M);
 	void DrawWorldOverlays(ASFBattleManager* M);
+	void DrawBubble(ASFBattleManager* M);
+	void DrawKeys(ASFBattleManager* M);
 	void DrawBanner(ASFBattleManager* M);
+
+	// live portraits: one small scene capture, refreshed round-robin
+	void UpdatePortraits(ASFBattleManager* M);
+	UPROPERTY()
+	TObjectPtr<USceneCaptureComponent2D> PortraitCam;
+	UPROPERTY()
+	TArray<TObjectPtr<UTextureRenderTarget2D>> Portraits;
+	TArray<bool> PortraitReady;
+	int32 NextPortrait = 0;
+	float PortraitClock = 0.f;
 
 	ASFBattleManager* Manager();
 	TWeakObjectPtr<ASFBattleManager> CachedManager;
 	TArray<FBox2D> MenuRows;
-	float UIScale = 1.f; // 1 at 1080p
+	TMap<int32, int32> OrderNumber; // unit -> its place in the turn timeline (1 = acting now)
+	float UIScale = 1.f;            // 1 at 1080p
 	float HudTime = 0.f;
 };

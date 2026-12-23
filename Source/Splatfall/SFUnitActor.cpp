@@ -45,6 +45,8 @@ UStaticMeshComponent* ASFUnitActor::AddPart(UStaticMesh* Mesh, const FVector& Lo
 		BaseColors.Add(Color);
 	}
 	PartComps.Add(C);
+	C->SetRenderCustomDepth(true); // marks the unit for the pixel-sprite pass
+	C->SetCustomDepthStencilValue(1);
 	C->RegisterComponent();
 	AddInstanceComponent(C);
 	return C;
@@ -66,6 +68,8 @@ void ASFUnitActor::Setup(const sf::Unit& U, float InHeight)
 		C->SetupAttachment(Visual);
 		C->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 		C->SetRelativeRotation(FRotator(0.f, MeshYawOffset, 0.f));
+		C->SetRenderCustomDepth(true); // marks the unit for the pixel-sprite pass
+		C->SetCustomDepthStencilValue(1);
 		C->RegisterComponent();
 		AddInstanceComponent(C);
 		PartComps.Add(C);

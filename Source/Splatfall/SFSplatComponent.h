@@ -5,6 +5,7 @@
 #include "SFSplatComponent.generated.h"
 
 class UMaterialInterface;
+class UFont;
 
 // A colour ramp sampled over a splat's life (fire cools from white-hot to smoke, ice from white to deep blue...).
 struct FSplatRamp
@@ -119,6 +120,12 @@ UMaterialInterface* Splat();
 // The stylized board material: brush-painted tops, strata sides with a grass lip, bright tile rims and animated water.
 // Colours come in as parameters per terrain kind; TopTex/SideTex let your own tile art take over.
 UMaterialInterface* PaintedTile();
+// Translucent glowing outline for move / range / area tiles (parameter Color).
+UMaterialInterface* TileHighlight();
+// The UI serif (Marcellus), or null if it hasn't been built yet.
+UFont* SerifFont();
+// Post-process that turns the units (custom stencil 1) into outlined pixel-art sprites.
+UMaterialInterface* PixelUnits();
 // Called once the editor is up: creates and saves the material assets the game needs if they're missing.
 void EnsureAssets();
 }

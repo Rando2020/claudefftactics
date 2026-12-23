@@ -16,6 +16,18 @@ ASFCameraPawn::ASFCameraPawn()
 	Camera = CreateDefaultSubobject<UCameraComponent>(TEXT("Camera"));
 	Camera->SetupAttachment(Arm);
 	Camera->SetFieldOfView(FieldOfView);
+	// tilt-shift: a shallow cinematic depth of field focused on the board centre, so the near and far edges melt
+	// into soft blur and the battlefield reads like a miniature diorama (Octopath / Triangle Strategy)
+	FPostProcessSettings& PS = Camera->PostProcessSettings;
+	Camera->PostProcessBlendWeight = 1.f;
+	PS.bOverride_DepthOfFieldFstop = true;
+	PS.DepthOfFieldFstop = .7f;
+	PS.bOverride_DepthOfFieldMinFstop = true;
+	PS.DepthOfFieldMinFstop = .5f;
+	PS.bOverride_DepthOfFieldSensorWidth = true;
+	PS.DepthOfFieldSensorWidth = 96.f;
+	PS.bOverride_DepthOfFieldFocalDistance = true;
+	PS.DepthOfFieldFocalDistance = ArmLength;
 	TargetLocation = FVector(0.f, 0.f, 80.f);
 }
 
@@ -43,4 +55,5 @@ void ASFCameraPawn::Tick(float DeltaSeconds)
 	}
 	Arm->SetRelativeRotation(R);
 	Camera->SetFieldOfView(FieldOfView);
+	Camera->PostProcessSettings.DepthOfFieldFocalDistance = ArmLength; // keep the focus on the point we orbit
 }

@@ -11,6 +11,7 @@
 #include "Engine/ExponentialHeightFog.h"
 #include "Engine/PostProcessVolume.h"
 #include "Engine/SkyLight.h"
+#include "Engine/StaticMeshActor.h"
 #include "Engine/StaticMesh.h"
 #include "EngineUtils.h"
 #include "Kismet/GameplayStatics.h"
@@ -142,14 +143,15 @@ void ASFBattleManager::BuildBoard()
 		const TCHAR *TopLight, *TopDark, *Side, *SideDark, *Accent;
 		float AccentAmt;
 	};
+	// muted olive and warm stone, after the Final Fantasy Tactics remaster
 	const FPal Pal[static_cast<int32>(ESFTerrain::Count)] = {
-		{TEXT("#7cbd45"), TEXT("#3f7a26"), TEXT("#8a6240"), TEXT("#4a3220"), TEXT("#f7ecb0"), .7f}, // Lush (flowers)
-		{TEXT("#93bf52"), TEXT("#5a8530"), TEXT("#8f6844"), TEXT("#523a25"), TEXT("#f6d7ea"), .35f},
-		{TEXT("#bdae64"), TEXT("#837d3e"), TEXT("#93704a"), TEXT("#5a4430"), TEXT("#e0cb92"), .25f},
-		{TEXT("#a4a48c"), TEXT("#6d6f60"), TEXT("#837a6b"), TEXT("#4f4a42"), TEXT("#d0cdb5"), .15f},
-		{TEXT("#c2beb0"), TEXT("#85827a"), TEXT("#918c7f"), TEXT("#55524b"), TEXT("#ece8dc"), .12f},
-		{TEXT("#e6d396"), TEXT("#bba266"), TEXT("#ad8e5e"), TEXT("#6e5a3c"), TEXT("#fff4cc"), .25f},
-		{TEXT("#6cc0ea"), TEXT("#1d5a9e"), TEXT("#3f7fb5"), TEXT("#163f6e"), TEXT("#ffffff"), .0f},
+		{TEXT("#7f9a3a"), TEXT("#46591f"), TEXT("#958264"), TEXT("#4a3f30"), TEXT("#c9bf98"), .15f}, // Lush
+		{TEXT("#8a9a40"), TEXT("#506024"), TEXT("#928062"), TEXT("#4a3f30"), TEXT("#c6bb94"), .25f}, // Grass
+		{TEXT("#9d9a4e"), TEXT("#63612e"), TEXT("#8f7c5e"), TEXT("#483d2f"), TEXT("#c2b58e"), .45f}, // Earth
+		{TEXT("#8f9150"), TEXT("#5b5d33"), TEXT("#8a7d66"), TEXT("#463f34"), TEXT("#bdb394"), .7f},  // Rock
+		{TEXT("#9a9873"), TEXT("#666449"), TEXT("#8e8572"), TEXT("#4a453b"), TEXT("#c4bca0"), .9f},  // Stone
+		{TEXT("#cdb985"), TEXT("#a08a5c"), TEXT("#9a8462"), TEXT("#5a4a36"), TEXT("#e2d4aa"), .3f},  // Sand
+		{TEXT("#6d9aa4"), TEXT("#2a5060"), TEXT("#5e6e68"), TEXT("#2c3430"), TEXT("#ffffff"), .0f},  // Water
 	};
 	const TCHAR* KindKey[static_cast<int32>(ESFTerrain::Count)] = {TEXT("Lush"), TEXT("Grass"), TEXT("Earth"), TEXT("Rock"), TEXT("Stone"), TEXT("Sand"), TEXT("Water")};
 	auto Hex = [](const TCHAR* H) { return FLinearColor::FromSRGBColor(FColor::FromHex(H)); };
@@ -170,6 +172,7 @@ void ASFBattleManager::BuildBoard()
 			M->SetVectorParameterValue(TEXT("Accent"), Hex(Pal[k].Accent));
 			M->SetScalarParameterValue(TEXT("AccentAmt"), Pal[k].AccentAmt);
 			M->SetScalarParameterValue(TEXT("Water"), k == static_cast<int32>(ESFTerrain::Water) ? 1.f : 0.f);
+			M->SetScalarParameterValue(TEXT("Rims"), 1.f);
 			M->SetVectorParameterValue(TEXT("Color"), Hex(Pal[k].TopLight)); // BasicShapeMaterial fallback
 			// drop T_<Kind>_Top / T_<Kind>_Side textures into /Game/Splatfall/Tiles to paint tiles with your own art
 			UTexture* TopTex = LoadObject<UTexture>(nullptr, *FString::Printf(TEXT("/Game/Splatfall/Tiles/T_%s_Top.T_%s_Top"), KindKey[k], KindKey[k]), nullptr, LOAD_NoWarn | LOAD_Quiet);
@@ -186,6 +189,28 @@ void ASFBattleManager::BuildBoard()
 		AddInstanceComponent(I);
 		TileISMs.Add(I);
 	}
+
+	// rocks share the painted stone material (no tile grid on them)
+	RockISM = NewObject<UInstancedStaticMeshComponent>(this);
+	RockISM->SetStaticMesh(CubeMesh);
+	RockISM->SetupAttachment(RootComponent);
+	RockISM->SetNumCustomDataFloats(1);
+	RockISM->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	if (TileMaterial)
+	{
+		const int32 k = static_cast<int32>(ESFTerrain::Stone);
+		UMaterialInstanceDynamic* M = UMaterialInstanceDynamic::Create(TileMaterial, this);
+		M->SetVectorParameterValue(TEXT("TopLight"), Hex(Pal[k].Accent));
+		M->SetVectorParameterValue(TEXT("TopDark"), Hex(Pal[k].Side));
+		M->SetVectorParameterValue(TEXT("Side"), Hex(Pal[k].Side));
+		M->SetVectorParameterValue(TEXT("SideDark"), Hex(Pal[k].SideDark));
+		M->SetVectorParameterValue(TEXT("Accent"), Hex(Pal[k].Accent));
+		M->SetScalarParameterValue(TEXT("AccentAmt"), 1.f);
+		M->SetScalarParameterValue(TEXT("Rims"), 0.f);
+		RockISM->SetMaterial(0, M);
+	}
+	RockISM->RegisterComponent();
+	AddInstanceComponent(RockISM);
 
 	auto Prop = [this](UStaticMesh* Mesh, const FVector& At, const FRotator& Rot, const FVector& Scale, const FLinearColor& Color, bool bShadow = true) {
 		UStaticMeshComponent* C = NewObject<UStaticMeshComponent>(this);
@@ -206,7 +231,7 @@ void ASFBattleManager::BuildBoard()
 		AddInstanceComponent(C);
 	};
 
-	const float Base = 160.f;
+	const float Base = 700.f; // tall cliff walls, so the board reads as a diorama floating in the haze
 	for (int32 Z = 0; Z < sf::D; ++Z)
 	{
 		for (int32 X = 0; X < sf::W; ++X)
@@ -251,9 +276,15 @@ void ASFBattleManager::BuildBoard()
 			}
 			else if (T.blocked)
 			{
-				const FLinearColor Rock(.36f, .35f, .31f);
-				Prop(CubeMesh, Center + FVector(0, 0, 28), FRotator(R.FRandRange(-12, 12), R.FRandRange(0, 90), R.FRandRange(-12, 12)), FVector(.62f, .55f, .55f), Rock);
-				Prop(CubeMesh, Center + FVector(22, -18, 16), FRotator(R.FRandRange(-20, 20), R.FRandRange(0, 90), 30), FVector(.32f, .3f, .3f), Rock * 1.15f);
+				// a couple of weathered stones in the same painted material as the cliffs, kept low
+				auto Stone = [&](const FVector& At, const FVector& Size, float Yaw) {
+					const FTransform Sx(FRotator(R.FRandRange(-8, 8), Yaw, R.FRandRange(-8, 8)), At + FVector(0, 0, Size.Z * 50.f), Size);
+					const int32 Si = RockISM->AddInstance(Sx, false);
+					RockISM->SetCustomDataValue(Si, 0, (At.Z + Size.Z * 100.f) / 100.f, false);
+				};
+				Stone(Center + FVector(R.FRandRange(-10, 10), R.FRandRange(-10, 10), -4), FVector(.5f, .42f, .34f), R.FRandRange(0, 90));
+				Stone(Center + FVector(26, -22, -4), FVector(.24f, .22f, .18f), R.FRandRange(0, 90));
+				if (R.FRand() < .5f) Stone(Center + FVector(-28, 20, -4), FVector(.18f, .2f, .13f), R.FRandRange(0, 90));
 			}
 			else if (!T.water && R.FRand() < .45f)
 			{
@@ -284,14 +315,16 @@ void ASFBattleManager::BuildBoard()
 	}
 
 	// highlight slabs: move (blue), range (red), area (orange), cursor (white)
-	auto MakeHighlight = [this](const FLinearColor& Color) {
+	UMaterialInterface* Glow = SFMaterials::TileHighlight();
+	auto MakeHighlight = [this, Glow](const FLinearColor& Color) {
 		UInstancedStaticMeshComponent* I = NewObject<UInstancedStaticMeshComponent>(this);
 		I->SetStaticMesh(CubeMesh);
 		I->SetupAttachment(RootComponent);
-		if (BaseMaterial)
+		if (UMaterialInterface* Mat = Glow ? Glow : BaseMaterial.Get())
 		{
-			UMaterialInstanceDynamic* M = UMaterialInstanceDynamic::Create(BaseMaterial, this);
+			UMaterialInstanceDynamic* M = UMaterialInstanceDynamic::Create(Mat, this);
 			M->SetVectorParameterValue(TEXT("Color"), Color);
+			M->SetScalarParameterValue(TEXT("Gain"), .7f); // a clean outline, not a wash over the ground
 			I->SetMaterial(0, M);
 		}
 		I->SetCollisionEnabled(ECollisionEnabled::NoCollision);
@@ -300,10 +333,11 @@ void ASFBattleManager::BuildBoard()
 		AddInstanceComponent(I);
 		return I;
 	};
-	HighlightISMs.Add(MakeHighlight(FLinearColor(.15f, .5f, 1.5f)));
-	HighlightISMs.Add(MakeHighlight(FLinearColor(1.3f, .25f, .2f)));
-	HighlightISMs.Add(MakeHighlight(FLinearColor(2.f, 1.f, .25f)));
-	HighlightISMs.Add(MakeHighlight(FLinearColor(1.5f, 1.5f, 1.5f)));
+	// move (cool blue), range (yellow-green, like the remaster), area (orange), cursor (warm white)
+	HighlightISMs.Add(MakeHighlight(FLinearColor(.25f, .62f, 1.f)));
+	HighlightISMs.Add(MakeHighlight(FLinearColor(.62f, .9f, .1f)));
+	HighlightISMs.Add(MakeHighlight(FLinearColor(1.f, .55f, .12f)));
+	HighlightISMs.Add(MakeHighlight(FLinearColor(1.f, .9f, .62f)));
 }
 
 void ASFBattleManager::SpawnUnits()
@@ -352,13 +386,40 @@ void ASFBattleManager::SpawnLightingRig()
 			}
 		}
 		World->SpawnActor<ASkyAtmosphere>(ASkyAtmosphere::StaticClass(), FTransform::Identity, P);
-		if (AExponentialHeightFog* Fog = World->SpawnActor<AExponentialHeightFog>(AExponentialHeightFog::StaticClass(), FTransform(FVector(0, 0, -200)), P))
+	}
+	{
+		bool bHasFog = false;
+		for (TActorIterator<AExponentialHeightFog> It(World); It; ++It) bHasFog = true;
+		if (!bHasFog) World->SpawnActor<AExponentialHeightFog>(AExponentialHeightFog::StaticClass(), FTransform(FVector(0, 0, -200)), P);
+	}
+	// warm grey haze that swallows the sky and anything below the board, like the remaster's backdrop
+	for (TActorIterator<AExponentialHeightFog> It(World); It; ++It)
+	{
+		if (UExponentialHeightFogComponent* F = It->GetComponent())
 		{
-			if (UExponentialHeightFogComponent* F = Fog->GetComponent())
-			{
-				F->SetFogDensity(.015f);
-				F->SetVolumetricFog(true);
-			}
+			F->SetFogDensity(.14f);
+			F->SetFogHeightFalloff(.0004f);
+			F->SetFogInscatteringColor(FLinearColor(.34f, .31f, .26f));
+			F->SetDirectionalInscatteringColor(FLinearColor(.25f, .2f, .14f));
+			F->SetStartDistance(2900.f);
+			F->SetFogMaxOpacity(1.f);
+			F->SetVolumetricFog(false);
+		}
+	}
+	// any big ground plane in the level would show through the haze under the cliffs
+	for (TActorIterator<AStaticMeshActor> It(World); It; ++It)
+	{
+		FVector Origin, Extent;
+		It->GetActorBounds(false, Origin, Extent);
+		if (Extent.X > 3000.f || Extent.Y > 3000.f) It->SetActorHiddenInGame(true);
+	}
+	// the level's landscape too (the checkered ground): hide it and keep it out of the mouse traces
+	for (TActorIterator<AActor> It(World); It; ++It)
+	{
+		if (It->GetClass()->GetName().Contains(TEXT("Landscape")))
+		{
+			It->SetActorHiddenInGame(true);
+			It->SetActorEnableCollision(false);
 		}
 	}
 	if (APostProcessVolume* PPV = World->SpawnActor<APostProcessVolume>(APostProcessVolume::StaticClass(), FTransform::Identity, P))
@@ -375,13 +436,23 @@ void ASFBattleManager::SpawnLightingRig()
 		PS.bOverride_BloomIntensity = true;
 		PS.BloomIntensity = .9f;
 		PS.bOverride_AutoExposureBias = true;
-		PS.AutoExposureBias = .3f;
+		PS.AutoExposureBias = -.35f;
+		// muted and warm, with a little grain, like a painted print
 		PS.bOverride_ColorSaturation = true;
-		PS.ColorSaturation = FVector4(1.15f, 1.15f, 1.15f, 1.f);
+		PS.ColorSaturation = FVector4(.92f, .92f, .92f, 1.f);
+		PS.bOverride_ColorContrast = true;
+		PS.ColorContrast = FVector4(1.06f, 1.06f, 1.06f, 1.f);
+		PS.bOverride_WhiteTemp = true;
+		PS.WhiteTemp = 7000.f;
 		PS.bOverride_VignetteIntensity = true;
-		PS.VignetteIntensity = .35f;
+		PS.VignetteIntensity = .55f;
+		PS.bOverride_FilmGrainIntensity = true;
+		PS.FilmGrainIntensity = .22f;
 		if (UMaterialInterface* Toon = LoadObject<UMaterialInterface>(nullptr, *ToonPostProcessMaterial, nullptr, LOAD_NoWarn | LOAD_Quiet))
 			PS.WeightedBlendables.Array.Add(FWeightedBlendable(1.f, Toon));
+		// HD-2D: the units become outlined pixel-art sprites
+		if (UMaterialInterface* Pixel = SFMaterials::PixelUnits())
+			PS.WeightedBlendables.Array.Add(FWeightedBlendable(1.f, Pixel));
 	}
 }
 
@@ -588,6 +659,23 @@ void ASFBattleManager::BeginFacing()
 		if (FacingDir(i) == FIntPoint(U.fx, U.fz)) FacingIdx = i;
 	Hint = TEXT("Select direction to face");
 	RefreshHighlights();
+}
+
+void ASFBattleManager::FaceToward(const FVector2D& WorldDir)
+{
+	if (State != ESFState::SelectFacing) return;
+	// grid x runs along world X and grid z along world Y (see TileTop)
+	int32 Best = FacingIdx;
+	float BestDot = -2.f;
+	for (int32 i = 0; i < 4; ++i)
+	{
+		const FIntPoint D = FacingDir(i);
+		const float Dot = FVector2D(D.X, D.Y) | WorldDir.GetSafeNormal();
+		if (Dot > BestDot) { BestDot = Dot; Best = i; }
+	}
+	FacingIdx = Best;
+	const FIntPoint D = FacingDir(FacingIdx);
+	UnitActors[Active]->SetFacing(D.X, D.Y);
 }
 
 void ASFBattleManager::FacingRotate(int32 Delta)
@@ -1018,7 +1106,7 @@ void ASFBattleManager::RefreshHighlights()
 	auto Slab = [this](int32 Layer, int32 K, float Lift) {
 		const int32 X = K % sf::W, Z = K / sf::W;
 		const FVector Top = TileTop(X, Z);
-		HighlightISMs[Layer]->AddInstance(FTransform(FRotator::ZeroRotator, Top + FVector(0, 0, Lift), FVector(TileSize / 100.f * .8f, TileSize / 100.f * .8f, .03f)), false);
+		HighlightISMs[Layer]->AddInstance(FTransform(FRotator::ZeroRotator, Top + FVector(0, 0, Lift), FVector(TileSize / 100.f * .97f, TileSize / 100.f * .97f, .01f)), false);
 	};
 	for (int32 K : MoveSet) Slab(0, K, 2.f);
 	for (int32 K : RangeSet) if (!AoeSet.Contains(K)) Slab(1, K, 2.f);

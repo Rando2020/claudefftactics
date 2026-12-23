@@ -39,7 +39,7 @@ public:
 	void SplatSamples(TArray<FVector3f>& OutPts, TArray<FLinearColor>& OutCols, int32 Budget = 520) const;
 
 	UPROPERTY(EditAnywhere, Category = "Splatfall")
-	float MeshYawOffset = 0.f; // adjust if imported character meshes face the wrong way
+	float MeshYawOffset = -90.f; // the imported glTF characters face +Y; the game's forward is +X
 
 	UPROPERTY(VisibleAnywhere, Category = "Splatfall")
 	TObjectPtr<USceneComponent> Root;

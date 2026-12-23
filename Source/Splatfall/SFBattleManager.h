@@ -130,6 +130,7 @@ public:
 	void MenuWait();
 	void Cancel();
 	void FacingRotate(int32 Delta);
+	void FaceToward(const FVector2D& WorldDir); // pick the grid facing closest to a world direction
 	bool IsFacing() const { return State == ESFState::SelectFacing; }
 	bool WorldToTile(const FVector& World, int32& OutX, int32& OutZ) const;
 	FVector TileTop(int32 X, int32 Z) const;
@@ -149,6 +150,7 @@ public:
 	int32 GetHoverZ() const { return HoverZ; }
 	int32 GetFacingIndex() const { return FacingIdx; }
 	static FIntPoint FacingDir(int32 Index);
+	class ASFUnitActor* GetUnitActor(int32 Idx) const { return UnitActors.IsValidIndex(Idx) ? UnitActors[Idx].Get() : nullptr; }
 	ESFTerrain TerrainAt(int32 X, int32 Z) const;
 	static const TCHAR* TerrainName(ESFTerrain T);
 	FString SkillsetName(const std::string& Cls) const;
@@ -237,6 +239,8 @@ private:
 	TObjectPtr<UStaticMesh> ConeMesh;
 	UPROPERTY()
 	TObjectPtr<UMaterialInterface> TileMaterial;
+	UPROPERTY()
+	TObjectPtr<UInstancedStaticMeshComponent> RockISM;
 	UPROPERTY()
 	TObjectPtr<UMaterialInterface> BaseMaterial;
 

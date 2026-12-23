@@ -53,17 +53,21 @@ void ASFPlayerController::PlayerTick(float DeltaTime)
 		else if (X >= 0) M->ClickTile(X, Z);
 	}
 	if (WasInputKeyJustPressed(EKeys::RightMouseButton) || WasInputKeyJustPressed(EKeys::Escape) || WasInputKeyJustPressed(EKeys::BackSpace)) M->Cancel();
-	if (WasInputKeyJustPressed(EKeys::Up)) M->MenuMove(-1);
-	if (WasInputKeyJustPressed(EKeys::Down)) M->MenuMove(1);
 	if (M->IsFacing())
 	{
-		// choosing which way to face: left/right turn the unit, Enter confirms
-		if (WasInputKeyJustPressed(EKeys::Left)) M->FacingRotate(-1);
-		if (WasInputKeyJustPressed(EKeys::Right)) M->FacingRotate(1);
+		// choosing which way to face: the arrow keys point the way they point on screen, whatever the camera angle
+		const float CamYaw = PlayerCameraManager ? FMath::DegreesToRadians(PlayerCameraManager->GetCameraRotation().Yaw) : 0.f;
+		const FVector2D Fwd(FMath::Cos(CamYaw), FMath::Sin(CamYaw)), Rt(-FMath::Sin(CamYaw), FMath::Cos(CamYaw));
+		if (WasInputKeyJustPressed(EKeys::Up)) M->FaceToward(Fwd);
+		if (WasInputKeyJustPressed(EKeys::Down)) M->FaceToward(-Fwd);
+		if (WasInputKeyJustPressed(EKeys::Right)) M->FaceToward(Rt);
+		if (WasInputKeyJustPressed(EKeys::Left)) M->FaceToward(-Rt);
 		if (WasInputKeyJustPressed(EKeys::Enter) || WasInputKeyJustPressed(EKeys::SpaceBar)) M->MenuConfirm();
 	}
 	else
 	{
+		if (WasInputKeyJustPressed(EKeys::Up)) M->MenuMove(-1);
+		if (WasInputKeyJustPressed(EKeys::Down)) M->MenuMove(1);
 		if (WasInputKeyJustPressed(EKeys::Enter) || WasInputKeyJustPressed(EKeys::SpaceBar) || WasInputKeyJustPressed(EKeys::Right)) M->MenuConfirm();
 		if (WasInputKeyJustPressed(EKeys::Left)) M->Cancel();
 	}

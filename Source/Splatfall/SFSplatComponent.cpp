@@ -2,6 +2,7 @@
 
 #include "DynamicMeshBuilder.h"
 #include "Engine/Engine.h"
+#include "Engine/Font.h"
 #include "Materials/Material.h"
 #include "Materials/MaterialInterface.h"
 #include "Materials/MaterialRelevance.h"
@@ -21,6 +22,8 @@
 #include "Materials/MaterialExpressionDivide.h"
 #include "Materials/MaterialExpressionMultiply.h"
 #include "Materials/MaterialExpressionScalarParameter.h"
+#include "Materials/MaterialExpressionSceneTexture.h"
+#include "Materials/MaterialExpressionScreenPosition.h"
 #include "Materials/MaterialExpressionConstant.h"
 #include "Materials/MaterialExpressionTextureCoordinate.h"
 #include "Materials/MaterialExpressionTextureObjectParameter.h"
@@ -29,6 +32,9 @@
 #include "Materials/MaterialExpressionVertexNormalWS.h"
 #include "Materials/MaterialExpressionWorldPosition.h"
 #include "Engine/Texture.h"
+#include "Engine/FontFace.h"
+#include "Misc/FileHelper.h"
+#include "Misc/Paths.h"
 #include "UObject/UnrealType.h"
 #include "Misc/PackageName.h"
 #include "UObject/Package.h"
@@ -331,9 +337,20 @@ namespace SFMaterials
 static const TCHAR* SplatPackage = TEXT("/Game/Splatfall/Materials/M_GaussianSplat");
 static const TCHAR* SplatObject = TEXT("/Game/Splatfall/Materials/M_GaussianSplat.M_GaussianSplat");
 static TWeakObjectPtr<UMaterialInterface> Cached;
-static const TCHAR* TilePackage = TEXT("/Game/Splatfall/Materials/M_PaintedTile");
-static const TCHAR* TileObject = TEXT("/Game/Splatfall/Materials/M_PaintedTile.M_PaintedTile");
+static const TCHAR* TilePackage = TEXT("/Game/Splatfall/Materials/M_PaintedTile3");
+static const TCHAR* TileObject = TEXT("/Game/Splatfall/Materials/M_PaintedTile3.M_PaintedTile3");
 static TWeakObjectPtr<UMaterialInterface> CachedTile;
+static const TCHAR* GlowPackage = TEXT("/Game/Splatfall/Materials/M_TileHighlight");
+static const TCHAR* GlowObject = TEXT("/Game/Splatfall/Materials/M_TileHighlight.M_TileHighlight");
+static TWeakObjectPtr<UMaterialInterface> CachedGlow;
+static const TCHAR* PixelPackage = TEXT("/Game/Splatfall/Materials/PP_PixelUnits");
+static const TCHAR* PixelObject = TEXT("/Game/Splatfall/Materials/PP_PixelUnits.PP_PixelUnits");
+static TWeakObjectPtr<UMaterialInterface> CachedPixel;
+static const TCHAR* FacePackage = TEXT("/Game/Splatfall/UI/FF_Marcellus");
+static const TCHAR* FontPackage = TEXT("/Game/Splatfall/UI/F_Marcellus");
+static const TCHAR* FontObject = TEXT("/Game/Splatfall/UI/F_Marcellus.F_Marcellus");
+static TWeakObjectPtr<UFont> CachedFont;
+static bool bFontLooked = false;
 
 #if WITH_EDITOR
 // Toon Gaussian: the smooth falloff is cut into flat cel bands, a hot core and an ink rim (same as the web shader).
@@ -450,11 +467,13 @@ static UMaterial* BuildSplat(UObject* Outer, FName Name, EObjectFlags Flags)
 }
 
 
-// Painted tiles, Final Fantasy Tactics style: everything procedural so the board looks hand-painted with no texture work.
+// Painted tiles in the style of the Final Fantasy Tactics remaster: olive moss tops with worn flagstone patches,
+// cobblestone cliff walls with dark mortar and moss creeping over the lip. Everything is procedural.
 static const TCHAR* TileHLSL = TEXT(R"HLSL(
 struct FP
 {
 	float h21(float2 p) { p = frac(p * float2(123.34, 456.21)); p += dot(p, p + 45.32); return frac(p.x * p.y); }
+	float2 h22(float2 p) { float3 a = frac(p.xyx * float3(123.34, 234.34, 345.65)); a += dot(a, a + 34.45); return frac(float2(a.x * a.y, a.y * a.z)); }
 	float vn(float2 p)
 	{
 		float2 i = floor(p);
@@ -464,50 +483,79 @@ struct FP
 		return lerp(lerp(a, b, f.x), lerp(c, d, f.x), f.y);
 	}
 	float fbm(float2 p) { return vn(p) * 0.55 + vn(p * 2.07 + 17.1) * 0.3 + vn(p * 4.13 + 3.7) * 0.15; }
+	// x: distance to the nearest stone centre, y: gap to the next one (small at the mortar), z: the stone's random id
+	float3 vor(float2 p)
+	{
+		float2 i = floor(p);
+		float2 f = frac(p);
+		float d1 = 8.0, d2 = 8.0, id = 0.0;
+		[unroll] for (int y = -1; y <= 1; y++)
+		[unroll] for (int x = -1; x <= 1; x++)
+		{
+			float2 g = float2(x, y);
+			float2 o = h22(i + g) * 0.7 + 0.15;
+			float2 r = g + o - f;
+			float d = dot(r, r);
+			if (d < d1) { d2 = d1; d1 = d; id = h21(i + g + 7.3); }
+			else if (d < d2) d2 = d;
+		}
+		return float3(sqrt(d1), sqrt(d2) - sqrt(d1), id);
+	}
 };
 FP P;
 float3 w = WP / 100.0;
 float up = N.z;
 float depth = TopZ - w.z;
 float3 col;
-if (Water > 0.5)
-{
-	float2 uv = w.xy;
-	float ripple = P.vn(float2(uv.x * 2.5 + Time * 0.25, uv.y * 7.0 - Time * 0.6)) * 0.6 + P.vn(uv * 5.0 - Time * 0.3) * 0.4;
-	col = lerp(TopDark.rgb, TopLight.rgb, smoothstep(0.35, 0.8, ripple));
-	col += smoothstep(0.82, 0.9, P.vn(float2(uv.x * 6.0 - Time * 0.4, uv.y * 14.0 + Time * 0.9))) * 0.35;
-	if (up < 0.5) col = lerp(SideDark.rgb, Side.rgb, 0.5) * lerp(1.0, 0.5, saturate(depth / 1.5));
-	return col;
-}
 if (up > 0.5)
 {
-	// top: patches of light and shade, crossed by diagonal brush strokes, a few flowers, and a bright rim at each tile edge
 	float2 uv = w.xy;
-	float2 s = float2(uv.x * 0.8 + uv.y * 0.6, -uv.x * 0.6 + uv.y * 0.8);
-	float strokes = P.vn(float2(s.x * 3.0, s.y * 16.0));
-	float patch = P.fbm(uv * 1.6);
-	col = lerp(TopDark.rgb, TopLight.rgb, smoothstep(0.32, 0.72, patch * 0.65 + strokes * 0.35));
-	float speck = step(0.975, P.h21(floor(uv * 16.0))) * step(0.4, patch);
-	col = lerp(col, Accent.rgb, speck * AccentAmt);
-	float2 c = frac(uv + 0.5);
-	float e = min(min(c.x, 1.0 - c.x), min(c.y, 1.0 - c.y));
-	col *= lerp(1.22, 1.0, smoothstep(0.0, 0.07, e));
-	col *= lerp(0.55, 1.0, smoothstep(0.0, 0.012, e));
-	if (TopTexMix > 0.0) col = lerp(col, Texture2DSample(TopTex, TopTexSampler, c).rgb, TopTexMix);
+	if (Water > 0.5)
+	{
+		float ripple = P.vn(float2(uv.x * 2.5 + Time * 0.25, uv.y * 7.0 - Time * 0.6)) * 0.6 + P.vn(uv * 5.0 - Time * 0.3) * 0.4;
+		col = lerp(TopDark.rgb, TopLight.rgb, smoothstep(0.35, 0.8, ripple));
+		col += smoothstep(0.82, 0.9, P.vn(float2(uv.x * 6.0 - Time * 0.4, uv.y * 14.0 + Time * 0.9))) * 0.25;
+	}
+	else
+	{
+		// moss: big soft light and shade patches, then fine brush strokes
+		float2 s = float2(uv.x * 0.8 + uv.y * 0.6, -uv.x * 0.6 + uv.y * 0.8);
+		float strokes = P.vn(float2(s.x * 3.0, s.y * 14.0));
+		float patch = P.fbm(uv * 1.3);
+		col = lerp(TopDark.rgb, TopLight.rgb, smoothstep(0.3, 0.75, patch * 0.7 + strokes * 0.3));
+		// worn flagstones showing through the moss (more of them on rocky ground)
+		float3 v = P.vor(uv * 2.2);
+		float bare = smoothstep(0.68 - AccentAmt * 0.3, 0.74 - AccentAmt * 0.3, P.fbm(uv * 0.9 + 31.0));
+		float stone = bare * smoothstep(0.03, 0.08, v.y);
+		float3 slab = Accent.rgb * lerp(0.78, 1.05, v.z) * lerp(1.06, 0.88, saturate(v.x * 1.4));
+		col = lerp(col, slab, stone);
+		col = lerp(col, col * 0.62, bare * (1.0 - smoothstep(0.0, 0.05, v.y)));
+		// a faint grid so tiles still read one by one
+		float2 c = frac(uv + 0.5);
+		float e = min(min(c.x, 1.0 - c.x), min(c.y, 1.0 - c.y));
+		col *= lerp(1.0 - 0.14 * Rims, 1.0, smoothstep(0.0, 0.015, e));
+		col *= lerp(1.0 + 0.08 * Rims, 1.0, smoothstep(0.0, 0.06, e));
+		if (TopTexMix > 0.0) col = lerp(col, Texture2DSample(TopTex, TopTexSampler, c).rgb, TopTexMix);
+	}
 }
 else
 {
-	// sides: soil strata with a dark seam at every height step, darkening with depth, under a ragged grass lip
+	// cliff wall: courses of rounded cobbles with dark mortar, darker toward the bottom
 	float along = dot(w.xy, float2(-N.y, N.x));
-	float strata = P.vn(float2(along * 1.6, depth * 5.0)) * 0.6 + P.vn(float2(along * 7.0, depth * 2.0)) * 0.4;
-	col = lerp(SideDark.rgb, Side.rgb, smoothstep(0.3, 0.75, strata));
-	col *= lerp(0.72, 1.0, smoothstep(0.0, 0.06, frac(depth / 0.5)));
-	col *= lerp(1.0, 0.4, saturate((depth - 0.15) / 2.2));
+	float3 v = P.vor(float2(along * 2.4, depth * 3.3));
+	float mortar = 1.0 - smoothstep(0.03, 0.11, v.y);
+	float3 stoneCol = lerp(SideDark.rgb, Side.rgb, 0.4 + 0.6 * v.z);
+	stoneCol *= lerp(1.08, 0.8, saturate(v.x * 1.5));
+	stoneCol *= 0.9 + 0.2 * P.vn(float2(along * 9.0, depth * 9.0));
+	col = lerp(stoneCol, SideDark.rgb * 0.45, mortar);
+	col *= lerp(1.0, 0.42, saturate((depth - 0.2) / 3.0));
+	if (Water > 0.5) col = lerp(col, TopDark.rgb * 0.6, 0.5);
 	if (SideTexMix > 0.0) col = lerp(col, Texture2DSample(SideTex, SideTexSampler, float2(frac(along + 0.5), frac(depth / 0.5))).rgb, SideTexMix);
-	float lip = 0.07 + 0.08 * P.vn(float2(along * 9.0, 3.0));
-	float lipMask = 1.0 - smoothstep(lip - 0.01, lip + 0.01, depth);
-	float3 lipCol = lerp(TopDark.rgb, TopLight.rgb, 0.55) * lerp(1.1, 0.8, saturate(depth / max(lip, 0.01)));
-	col = lerp(col, lipCol, lipMask);
+	// moss spilling over the lip in uneven tongues
+	float lip = 0.05 + 0.22 * P.fbm(float2(along * 3.0, 3.0)) * (1.0 - Water);
+	float lipMask = 1.0 - smoothstep(lip - 0.02, lip + 0.02, depth);
+	float3 lipCol = lerp(TopDark.rgb, TopLight.rgb, 0.35 + 0.3 * P.vn(float2(along * 12.0, depth * 12.0)));
+	col = lerp(col, lipCol * lerp(1.0, 0.7, saturate(depth / max(lip, 0.01))), lipMask);
 }
 return col;
 )HLSL");
@@ -580,6 +628,7 @@ static UMaterial* BuildPaintedTile(UObject* Outer, FName Name, EObjectFlags Flag
 	AddIn(TEXT("Accent"), Vec(TEXT("Accent"), FLinearColor(.95f, .85f, .5f)));
 	AddIn(TEXT("AccentAmt"), Scalar(TEXT("AccentAmt"), .3f));
 	AddIn(TEXT("Water"), Scalar(TEXT("Water"), 0.f));
+	AddIn(TEXT("Rims"), Scalar(TEXT("Rims"), 1.f));
 	AddIn(TEXT("TopTexMix"), Scalar(TEXT("TopTexMix"), 0.f));
 	AddIn(TEXT("SideTexMix"), Scalar(TEXT("SideTexMix"), 0.f));
 	AddIn(TEXT("TopTex"), TexObj(TEXT("TopTex")));
@@ -594,6 +643,153 @@ static UMaterial* BuildPaintedTile(UObject* Outer, FName Name, EObjectFlags Flag
 	ED->BaseColor.Expression = Cu;
 	ED->Roughness.Expression = Rough;
 	ED->Specular.Expression = Spec;
+	M->PreEditChange(nullptr);
+	M->PostEditChange();
+	return M;
+}
+
+// Tile highlight: a bright outline with a soft inner glow and a faint fill, gently pulsing, like the remaster's range tiles.
+static const TCHAR* GlowHLSL = TEXT(R"HLSL(
+float2 c = abs(UV - 0.5) * 2.0;
+float e = max(c.x, c.y);
+float aa = max(fwidth(e) * 1.5, 0.004);
+float inside = 1.0 - smoothstep(0.82 - aa, 0.82 + aa, e);
+float border = smoothstep(0.82 - aa, 0.86, e) * (1.0 - smoothstep(0.95, 0.99 + aa, e));
+float glow = smoothstep(0.45, 0.82, e) * inside;
+float pulse = 0.82 + 0.18 * sin(Time * 3.2);
+float a = (border * 0.95 + glow * glow * 0.45 + inside * 0.14) * pulse;
+return float4(Color.rgb * (1.0 + border * 0.8), saturate(a));
+)HLSL");
+
+static UMaterial* BuildHighlight(UObject* Outer, FName Name, EObjectFlags Flags)
+{
+	UMaterial* M = NewObject<UMaterial>(Outer, Name, Flags);
+	M->MaterialDomain = MD_Surface;
+	M->BlendMode = BLEND_Translucent;
+	M->SetShadingModel(MSM_Unlit);
+	bool bRecompile = false;
+	M->SetMaterialUsage(bRecompile, MATUSAGE_InstancedStaticMeshes);
+
+	auto* Cu = AddExpr<UMaterialExpressionCustom>(M);
+	Cu->Description = TEXT("TileHighlight");
+	Cu->OutputType = CMOT_Float4;
+	Cu->Code = GlowHLSL;
+	Cu->Inputs.Reset();
+	auto AddIn = [Cu](const TCHAR* InName, UMaterialExpression* E) {
+		FCustomInput In;
+		In.InputName = InName;
+		In.Input.Expression = E;
+		Cu->Inputs.Add(In);
+	};
+	auto* UV0 = AddExpr<UMaterialExpressionTextureCoordinate>(M);
+	UV0->CoordinateIndex = 0;
+	auto* Color = AddExpr<UMaterialExpressionVectorParameter>(M);
+	Color->ParameterName = TEXT("Color");
+	Color->DefaultValue = FLinearColor(.8f, 1.f, .2f);
+	AddIn(TEXT("UV"), UV0);
+	AddIn(TEXT("Color"), Color);
+	AddIn(TEXT("Time"), AddExpr<UMaterialExpressionTime>(M));
+
+	auto* Rgb = AddExpr<UMaterialExpressionComponentMask>(M);
+	Rgb->Input.Expression = Cu;
+	Rgb->R = 1;
+	Rgb->G = 1;
+	Rgb->B = 1;
+	Rgb->A = 0;
+	auto* Alp = AddExpr<UMaterialExpressionComponentMask>(M);
+	Alp->Input.Expression = Cu;
+	Alp->R = 0;
+	Alp->G = 0;
+	Alp->B = 0;
+	Alp->A = 1;
+	auto* Gain = AddExpr<UMaterialExpressionScalarParameter>(M);
+	Gain->ParameterName = TEXT("Gain");
+	Gain->DefaultValue = 1.6f;
+	auto* Mul = AddExpr<UMaterialExpressionMultiply>(M);
+	Mul->A.Expression = Rgb;
+	Mul->B.Expression = Gain;
+	UMaterialExpression* Emissive = Mul;
+	if (UClass* EyeClass = FindObject<UClass>(nullptr, TEXT("/Script/Engine.MaterialExpressionEyeAdaptation")))
+	{
+		UMaterialExpression* Eye = NewObject<UMaterialExpression>(M, EyeClass);
+		Eye->Material = M;
+		M->GetExpressionCollection().AddExpression(Eye);
+		auto* Div = AddExpr<UMaterialExpressionDivide>(M);
+		Div->A.Expression = Mul;
+		Div->B.Expression = Eye;
+		Emissive = Div;
+	}
+	UMaterialEditorOnlyData* ED = M->GetEditorOnlyData();
+	ED->EmissiveColor.Expression = Emissive;
+	ED->Opacity.Expression = Alp;
+	M->PreEditChange(nullptr);
+	M->PostEditChange();
+	return M;
+}
+
+// HD-2D characters: anything in custom stencil 1 (the units) is redrawn as chunky sprite pixels with a one-pixel ink outline,
+// the way Final Fantasy Resonance turns its 3D models into pixel art. Runs after tonemapping so the pixels stay crisp.
+static const TCHAR* PixelHLSL = TEXT(R"HLSL(
+float2 vs = View.ViewSizeAndInvSize.xy;
+float B = max(2.0, round(Block * vs.y / 1080.0));
+float2 p = UV * vs;
+float2 cell = (floor(p / B) + 0.5) * B;
+float3 here = SceneTextureLookup(ViewportUVToSceneTextureUV(UV, 14), 14, false).rgb;
+
+// is there a visible unit at this sprite pixel? (stencil set, and not hidden behind scenery)
+#define SF_UNIT(c) (SceneTextureLookup(ViewportUVToSceneTextureUV((c) / vs, 25), 25, false).r > 0.5 && SceneTextureLookup(ViewportUVToSceneTextureUV((c) / vs, 13), 13, false).r <= SceneTextureLookup(ViewportUVToSceneTextureUV((c) / vs, 1), 1, false).r + 4.0)
+if (SF_UNIT(cell))
+{
+	float3 col = SceneTextureLookup(ViewportUVToSceneTextureUV(cell / vs, 14), 14, false).rgb;
+	col = floor(col * Levels + 0.5) / Levels; // a limited palette, like hand-placed sprite colours
+	return col;
+}
+// one sprite pixel of dark ink around every unit
+if (Outline > 0.5 && (SF_UNIT(cell + float2(B, 0)) || SF_UNIT(cell - float2(B, 0)) || SF_UNIT(cell + float2(0, B)) || SF_UNIT(cell - float2(0, B))))
+	return here * 0.12 + float3(0.02, 0.015, 0.03);
+return here;
+)HLSL");
+
+static UMaterial* BuildPixelUnits(UObject* Outer, FName Name, EObjectFlags Flags)
+{
+	UMaterial* M = NewObject<UMaterial>(Outer, Name, Flags);
+	M->MaterialDomain = MD_PostProcess;
+	M->BlendableLocation = BL_SceneColorAfterTonemapping;
+
+	auto* Cu = AddExpr<UMaterialExpressionCustom>(M);
+	Cu->Description = TEXT("PixelUnits");
+	Cu->OutputType = CMOT_Float3;
+	Cu->Code = PixelHLSL;
+	Cu->Inputs.Reset();
+	auto AddIn = [Cu](const TCHAR* InName, UMaterialExpression* E, int32 Out = 0) {
+		FCustomInput In;
+		In.InputName = InName;
+		In.Input.Expression = E;
+		In.Input.OutputIndex = Out;
+		Cu->Inputs.Add(In);
+	};
+	auto Scalar = [M](const TCHAR* InName, float Def) {
+		auto* V = AddExpr<UMaterialExpressionScalarParameter>(M);
+		V->ParameterName = InName;
+		V->DefaultValue = Def;
+		return V;
+	};
+	auto* Screen = AddExpr<UMaterialExpressionScreenPosition>(M);
+	AddIn(TEXT("UV"), Screen, 0);
+	AddIn(TEXT("Block"), Scalar(TEXT("Block"), 3.f));
+	AddIn(TEXT("Levels"), Scalar(TEXT("Levels"), 24.f));
+	AddIn(TEXT("Outline"), Scalar(TEXT("Outline"), 1.f));
+	// reference each scene texture once so the material binds them for the lookups above
+	const ESceneTextureId Ids[4] = {PPI_PostProcessInput0, PPI_CustomStencil, PPI_CustomDepth, PPI_SceneDepth};
+	const TCHAR* Names[4] = {TEXT("Bind0"), TEXT("Bind1"), TEXT("Bind2"), TEXT("Bind3")};
+	for (int32 i = 0; i < 4; ++i)
+	{
+		auto* St = AddExpr<UMaterialExpressionSceneTexture>(M);
+		St->SceneTextureId = Ids[i];
+		AddIn(Names[i], St, 0);
+	}
+	UMaterialEditorOnlyData* ED = M->GetEditorOnlyData();
+	ED->EmissiveColor.Expression = Cu;
 	M->PreEditChange(nullptr);
 	M->PostEditChange();
 	return M;
@@ -642,6 +838,37 @@ UMaterialInterface* PaintedTile()
 	return M;
 }
 
+UMaterialInterface* TileHighlight()
+{
+	if (CachedGlow.IsValid()) return CachedGlow.Get();
+	UMaterialInterface* M = LoadObject<UMaterialInterface>(nullptr, GlowObject, nullptr, LOAD_NoWarn | LOAD_Quiet);
+#if WITH_EDITOR
+	if (!M) M = BuildHighlight(GetTransientPackage(), TEXT("M_TileHighlight_Transient"), RF_Transient);
+#endif
+	CachedGlow = M;
+	return M;
+}
+
+UMaterialInterface* PixelUnits()
+{
+	if (CachedPixel.IsValid()) return CachedPixel.Get();
+	UMaterialInterface* M = LoadObject<UMaterialInterface>(nullptr, PixelObject, nullptr, LOAD_NoWarn | LOAD_Quiet);
+#if WITH_EDITOR
+	if (!M) M = BuildPixelUnits(GetTransientPackage(), TEXT("PP_PixelUnits_Transient"), RF_Transient);
+#endif
+	CachedPixel = M;
+	return M;
+}
+
+UFont* SerifFont()
+{
+	if (CachedFont.IsValid()) return CachedFont.Get();
+	if (bFontLooked) return nullptr;
+	bFontLooked = true;
+	CachedFont = LoadObject<UFont>(nullptr, FontObject, nullptr, LOAD_NoWarn | LOAD_Quiet);
+	return CachedFont.Get();
+}
+
 void EnsureAssets()
 {
 #if WITH_EDITOR
@@ -657,8 +884,48 @@ void EnsureAssets()
 	{
 		UPackage* Pkg = CreatePackage(TilePackage);
 		Pkg->FullyLoad();
-		UMaterial* M = BuildPaintedTile(Pkg, TEXT("M_PaintedTile"), RF_Public | RF_Standalone);
+		UMaterial* M = BuildPaintedTile(Pkg, TEXT("M_PaintedTile3"), RF_Public | RF_Standalone);
 		SaveAsset(Pkg, M);
+	}
+	if (!LoadObject<UMaterialInterface>(nullptr, GlowObject, nullptr, LOAD_NoWarn | LOAD_Quiet))
+	{
+		UPackage* Pkg = CreatePackage(GlowPackage);
+		Pkg->FullyLoad();
+		UMaterial* M = BuildHighlight(Pkg, TEXT("M_TileHighlight"), RF_Public | RF_Standalone);
+		SaveAsset(Pkg, M);
+	}
+	if (!LoadObject<UMaterialInterface>(nullptr, PixelObject, nullptr, LOAD_NoWarn | LOAD_Quiet))
+	{
+		UPackage* Pkg = CreatePackage(PixelPackage);
+		Pkg->FullyLoad();
+		UMaterial* M = BuildPixelUnits(Pkg, TEXT("PP_PixelUnits"), RF_Public | RF_Standalone);
+		SaveAsset(Pkg, M);
+	}
+	// the UI serif: built from RawAssets/Fonts/Marcellus-Regular.ttf (SIL Open Font License) when it's there
+	const FString Ttf = FPaths::ProjectDir() / TEXT("RawAssets/Fonts/Marcellus-Regular.ttf");
+	if (!LoadObject<UFont>(nullptr, FontObject, nullptr, LOAD_NoWarn | LOAD_Quiet) && FPaths::FileExists(Ttf))
+	{
+		TArray<uint8> Bytes;
+		if (FFileHelper::LoadFileToArray(Bytes, *Ttf))
+		{
+			UPackage* FacePkg = CreatePackage(FacePackage);
+			FacePkg->FullyLoad();
+			UFontFace* Face = NewObject<UFontFace>(FacePkg, TEXT("FF_Marcellus"), RF_Public | RF_Standalone);
+			Face->InitializeFromBulkData(Ttf, EFontHinting::Default, Bytes.GetData(), Bytes.Num());
+			SaveAsset(FacePkg, Face);
+
+			UPackage* FontPkg = CreatePackage(FontPackage);
+			FontPkg->FullyLoad();
+			UFont* Font = NewObject<UFont>(FontPkg, TEXT("F_Marcellus"), RF_Public | RF_Standalone);
+			Font->FontCacheType = EFontCacheType::Runtime;
+			Font->LegacyFontSize = 40;
+			FTypefaceEntry Entry;
+			Entry.Name = TEXT("Regular");
+			Entry.Font = FFontData(Face);
+			Font->CompositeFont.DefaultTypeface.Fonts.Add(Entry);
+			SaveAsset(FontPkg, Font);
+			CachedFont = Font;
+		}
 	}
 #endif
 }
