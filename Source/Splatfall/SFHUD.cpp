@@ -425,6 +425,25 @@ void ASFHUD::DrawWorldOverlays(ASFBattleManager* M)
 			Tri(FVector2D(P.X - 8 * s, Yb - 10 * s), FVector2D(P.X + 8 * s, Yb - 10 * s), FVector2D(P.X, Yb + 2 * s), Gold);
 		}
 	}
+	// walking into fire or onto ice: say what it costs over the destination tile before you commit
+	const FSFMovePreview& Mv = M->GetMovePreview();
+	if (Mv.bValid && (Mv.FireDamage > 0 || Mv.bSlide))
+	{
+		const FVector P = Project(M->TileTop(Mv.X, Mv.Z) + FVector(0, 0, 60));
+		if (P.Z > 0.f)
+		{
+			float Y = P.Y - 30.f * s;
+			auto Chip = [&](const FString& Text, const FLinearColor& Col) {
+				const float Px = 26.f * s;
+				const FVector2D Sz = Measure(Text, Serif(), Px);
+				FadeH(P.X - Sz.X * .5f - 14.f * s, Y - 3.f * s, Sz.X + 28.f * s, Sz.Y + 6.f * s, Ink, .8f, .8f);
+				Outlined(Text, P.X - Sz.X * .5f, Y, Serif(), Px, Col);
+				Y -= Sz.Y + 10.f * s;
+			};
+			if (Mv.FireDamage > 0) Chip(FString::Printf(TEXT("Fire  -%d%s"), Mv.FireDamage, Mv.bLethal ? TEXT("  \u00B7  fatal") : TEXT("")), Mv.bLethal ? FLinearColor(1.f, .3f, .2f) : FLinearColor(1.f, .6f, .3f));
+			if (Mv.bSlide) Chip(TEXT("Slides on ice"), FLinearColor(.65f, .9f, 1.f));
+		}
+	}
 	// damage numbers bounce once and settle
 	for (const FSFFloater& F : M->GetFloaters())
 	{
@@ -503,6 +522,9 @@ void ASFHUD::DrawHeight(ASFBattleManager* M)
 	else if (T.crystal) Info += TEXT("  \u00B7  Crystal");
 	else if (T.blocked) Info += TEXT("  \u00B7  Impassable");
 	TxtRight(Info, R, 166.f * s, Serif(), 24.f * s, ParchDim);
+	FLinearColor FieldCol = Parch;
+	const FString FieldText = M->FieldLabel(Hx, Hz, FieldCol);
+	if (!FieldText.IsEmpty()) Outlined(FieldText, R - Measure(FieldText, Serif(), 24.f * s).X, 198.f * s, Serif(), 24.f * s, FieldCol);
 }
 
 // ------------------------------------------------------------------ unit panel

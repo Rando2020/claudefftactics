@@ -140,9 +140,11 @@ void ASFUnitActor::Setup(const sf::Unit& U, float InHeight)
 	P(Cylinder, {0, 0, 1}, {.75f, .75f, .02f}, bPlayer ? FLinearColor(.25f, .9f, .55f) : FLinearColor(.95f, .3f, .25f));
 }
 
-void ASFUnitActor::PlayPath(const TArray<FVector>& Points)
+void ASFUnitActor::PlayPath(const TArray<FVector>& Points, const TArray<bool>& Slides)
 {
 	Path = Points;
+	PathSlide = Slides;
+	PathSlide.SetNum(Path.Num());
 	SegFrom = GetActorLocation();
 	SegT = 0.f;
 }
@@ -216,12 +218,13 @@ void ASFUnitActor::Tick(float DeltaSeconds)
 	if (Path.Num() > 0)
 	{
 		const FVector To = Path[0];
+		const bool bSlide = PathSlide.Num() > 0 && PathSlide[0];
 		const float Dh = FMath::Abs(To.Z - SegFrom.Z);
-		const float Dur = Dh > 1.f ? .26f : .17f;
+		const float Dur = bSlide ? .09f : Dh > 1.f ? .26f : .17f;
 		SegT += DeltaSeconds / Dur;
 		const float K = FMath::Min(SegT, 1.f);
 		FVector P = FMath::Lerp(SegFrom, To, K);
-		P.Z += (Dh > 1.f ? 35.f + Dh * .5f : 6.f) * 4.f * K * (1.f - K);
+		if (!bSlide) P.Z += (Dh > 1.f ? 35.f + Dh * .5f : 6.f) * 4.f * K * (1.f - K);
 		SetActorLocation(P);
 		const FVector D = (To - SegFrom).GetSafeNormal2D();
 		if (!D.IsNearlyZero()) FacingYaw = static_cast<float>(D.Rotation().Yaw);
@@ -230,6 +233,7 @@ void ASFUnitActor::Tick(float DeltaSeconds)
 			SegFrom = To;
 			SegT = 0.f;
 			Path.RemoveAt(0);
+			if (PathSlide.Num() > 0) PathSlide.RemoveAt(0);
 		}
 	}
 

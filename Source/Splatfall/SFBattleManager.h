@@ -50,6 +50,16 @@ struct FSFPreview
 	FString Dir, Ability;
 };
 
+// What walking to the hovered tile will cost: fire on the way, a slide across ice.
+struct FSFMovePreview
+{
+	bool bValid = false;
+	int32 X = -1, Z = -1;
+	int32 FireDamage = 0;
+	bool bSlide = false;
+	bool bLethal = false;
+};
+
 // Terrain kinds the painted tile material and the tile info window know about.
 enum class ESFTerrain : uint8
 {
@@ -146,6 +156,9 @@ public:
 	const FString& GetMenuTitle() const { return MenuTitle; }
 	bool IsStatusOpen() const { return bStatus; }
 	const FSFPreview& GetPreview() const { return Preview; }
+	const FSFMovePreview& GetMovePreview() const { return MovePreview; }
+	// short description of the splat terrain on a tile ("Burning, 4 turns"), empty if none; Color gets its tint
+	FString FieldLabel(int32 X, int32 Z, FLinearColor& Color) const;
 	int32 GetHoverX() const { return HoverX; }
 	int32 GetHoverZ() const { return HoverZ; }
 	int32 GetFacingIndex() const { return FacingIdx; }
@@ -192,6 +205,17 @@ private:
 	FSFFxHit FxHit(int32 Idx) const;
 	ASFCameraPawn* CameraPawn() const;
 	TArray<FVector> PathWorld(const std::vector<sf::Step>& Path) const;
+	TArray<bool> PathSlides(const sf::Unit& U, const std::vector<sf::Step>& Path) const;
+	void MoveWithTerrain(int32 Idx, const std::vector<sf::Step>& Path); // animate, apply, report fire and ice
+	void UpdateMovePreview();
+
+	// splat terrain on the board: painted slabs plus living splats (embers, frost glints, holy motes)
+	void BuildFieldLayers();
+	void SyncFields(bool bFromSpell);
+	void TickFields(float Dt);
+	void RebuildFieldInstances();
+	void EmitFieldSplats(int32 Layer, int32 X, int32 Z, float Str, float Dt);
+	void FieldBurst(int32 X, int32 Z, int32 Layer);
 
 	sf::Battle Battle;
 	ESFState State = ESFState::Intro;
@@ -206,6 +230,10 @@ private:
 	int32 FacingIdx = 0;
 	bool bFacingChosen = false;
 	FSFPreview Preview;
+	FSFMovePreview MovePreview;
+	TArray<int32> PathKeys, PathFireKeys; // move preview dots
+	TArray<float> FieldStr, FieldTarget;   // 3 layers (fire, ice, holy) x W x D, what the board shows
+	bool bFieldsDirty = false;
 	TArray<ESFTerrain> Terrain;
 	sf::Resolved Targeting;
 	sf::AIPlan Plan;
@@ -225,6 +253,9 @@ private:
 
 	UPROPERTY()
 	TArray<TObjectPtr<UInstancedStaticMeshComponent>> HighlightISMs; // move, range, aoe, cursor
+
+	UPROPERTY()
+	TArray<TObjectPtr<UInstancedStaticMeshComponent>> FieldISMs; // fire, ice, holy
 
 	UPROPERTY()
 	TArray<TObjectPtr<ASFUnitActor>> UnitActors;

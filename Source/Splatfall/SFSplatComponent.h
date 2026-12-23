@@ -122,6 +122,8 @@ UMaterialInterface* Splat();
 UMaterialInterface* PaintedTile();
 // Translucent glowing outline for move / range / area tiles (parameter Color).
 UMaterialInterface* TileHighlight();
+// Splat terrain on a tile (fire, ice, holy ground). Parameter Kind 0/1/2; per-instance Str, centre and neighbours.
+UMaterialInterface* TileField();
 // The UI serif (Marcellus), or null if it hasn't been built yet.
 UFont* SerifFont();
 // Post-process that turns the units (custom stencil 1) into outlined pixel-art sprites.
