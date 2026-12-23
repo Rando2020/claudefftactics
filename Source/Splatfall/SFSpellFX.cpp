@@ -590,8 +590,133 @@ void FSFSpellFX::SunDescend(float T0, const FVector3f& T, float S, bool bDeco)
 }
 
 // ------------------------------------------------------------------ spells
+namespace
+{
+// Camera-facing ink strokes in metre space. Keep the centre open for the unit.
+// Delay lives on the splat so no extra gameplay timers or hit events are needed.
+void PaintImpact(USFSplatComponent& Pool, const FString& Skill, int32 Rank,
+                 const FSFFxHit& Hit, const FVector3f& X, const FVector3f& Y)
+{
+	const int32 Tier = FMath::Clamp(Rank, 1, 3);
+	const float Scale = FMath::Clamp(Hit.H / 1.25f, .8f, 1.35f) * (.9f + .1f * Tier);
+	const FVector3f O = Hit.Chest();
+	auto Ray = [&](float A) { return X * FMath::Cos(A) + Y * FMath::Sin(A); };
+	auto Stroke = [&](FVector3f A, FVector3f B, FLinearColor Ink, float Delay,
+	                  float Width, float Life, FVector3f Drift)
+	{
+		const FVector3f D = (B - A) * Scale;
+		const float W = Width * Scale;
+		Pool.Add(FSplat(O + (A + B) * (.5f * Scale)).Delay(Delay).Lifetime(Life)
+			.Rad(W, W * .64f).Stretch(.36f * D.Size() / W, 2, D.GetSafeNormal())
+			.Color(Ink).Alpha(.88f).Fade(.09f, .48f).Vel(Drift * Scale));
+	};
+	const FLinearColor Pearl = L(TEXT("#fff6db"), 3.f);
+	if (Skill == TEXT("fireball") || Skill == TEXT("bomb"))
+	{
+		// Broken corona, with rising hooked tips on the hotter ranks.
+		const int32 N = Skill == TEXT("bomb") ? 8 : 7 + 2 * Tier;
+		const FLinearColor Ember = L(TEXT("#ff5318"), 3.f);
+		for (int32 I = 0; I < N; ++I)
+		{
+			const float A = UE_TWO_PI * I / N;
+			const FVector3f V = Ray(A) * 1.15f + Y * .42f;
+			const FVector3f Tip = Ray(A + .16f) * (I % 2 ? .55f : .73f);
+			Stroke(Ray(A) * .28f, Tip, Ember, .045f, .055f, .34f, V);
+			Stroke(Ray(A) * .30f, Tip, Pearl, .045f, .017f, .19f, V);
+			if (Tier > 1) Stroke(Tip, Tip + Y * .21f, Ember, .095f, .027f, .29f, V);
+		}
+	}
+	else if (Skill == TEXT("frost"))
+	{
+		const FLinearColor Ice = L(TEXT("#62dfff"), 2.6f);
+		for (int32 I = 0; I < 6; ++I)
+		{
+			const float A = UE_TWO_PI * I / 6.f;
+			const FVector3f D = Ray(A);
+			Stroke(D * .21f, D * .72f, Pearl, .03f, .027f, .44f, D * .24f);
+			for (int32 J = 0; J < Tier - (I % 2 && Tier == 3 ? 1 : 0); ++J)
+			{
+				const FVector3f P = D * (.56f - .13f * J);
+				for (int32 Side : {-1, 1})
+					Stroke(P, P + Ray(A + Side * .83f) * .22f, Ice, .065f + .02f * J,
+					       .022f, .38f, D * .24f);
+			}
+		}
+	}
+	else if (Skill == TEXT("chain"))
+	{
+		const FLinearColor Arc = L(TEXT("#9280ff"), 3.f);
+		for (int32 I = 0; I < 3 + Tier; ++I)
+		{
+			const float A = UE_TWO_PI * I / (3 + Tier) + .31f;
+			const FVector3f D = Ray(A), V = D * .65f;
+			const FVector3f P = Ray(A + .38f) * .53f, Q = D * .43f;
+			Stroke(D * .16f, P, Pearl, 0.f, .023f, .13f, V);
+			Stroke(P, Q, Arc, .018f, .032f, .16f, V);
+			Stroke(Q, Ray(A + .17f) * .86f, Pearl, .035f, .019f, .14f, V);
+		}
+	}
+	else if (Skill == TEXT("renewal") || Skill == TEXT("sanctuary") || Skill == TEXT("sunlance"))
+	{
+		const bool Heal = Skill == TEXT("renewal");
+		const bool Sunbeam = Skill == TEXT("sunlance");
+		const FLinearColor Tint = L(Heal ? TEXT("#62ffb0") : TEXT("#ffbd42"), 2.4f);
+		const int32 N = Heal ? 6 : Sunbeam ? 10 : 8;
+		for (int32 I = 0; I < N; ++I)
+		{
+			const float A = UE_TWO_PI * I / N;
+			const FVector3f D = Ray(A), Tangent = Ray(A + UE_TWO_PI * .25f);
+			const FVector3f V = Heal ? Y * .78f : D * (Sunbeam ? .88f : .10f);
+			const float T = Heal ? I * .032f : .06f;
+			const FVector3f Base = D * .32f, Tip = D * (Sunbeam && I % 2 == 0 ? 1.f : .69f);
+			for (int32 Side : {-1, 1})
+			{
+				const FVector3f P = D * .51f + Tangent * (Side * (Sunbeam ? .045f : .13f));
+				Stroke(Base, P, Tint, T, .026f, .46f, V);
+				Stroke(P, Tip, Pearl, T, .018f, .46f, V);
+			}
+			if (!Heal && !Sunbeam)
+				Stroke(Tip, Ray(A + UE_TWO_PI / N) * .69f, Tint, T, .02f, .46f, V);
+		}
+	}
+	else if (Skill == TEXT("hex") || Skill == TEXT("voidbolt"))
+	{
+		const FLinearColor VoidInk = L(TEXT("#c050ff"), 2.6f);
+		for (int32 I = 0; I < 3; ++I)
+			for (int32 J = 0; J < 10; ++J)
+			{
+				const float A = UE_TWO_PI * I / 3.f + J * .17f;
+				const float R = .83f - .05f * J;
+				Stroke(Ray(A) * R, Ray(A + .17f) * (R - .05f), VoidInk,
+				       J * .015f, .035f, .32f, Ray(A) * -.94f);
+			}
+	}
+	else
+	{
+		const bool Heavy = Skill == TEXT("slam") || Skill == TEXT("leap") || Skill == TEXT("shockwave");
+		const int32 N = Heavy ? 10 : 5;
+		for (int32 I = 0; I < N; ++I)
+		{
+			const FVector3f D = Ray(UE_TWO_PI * I / N + .46f);
+			Stroke(D * .12f, D * (I % 2 ? .4f : .72f), Pearl, .01f, .023f, .18f, D * 1.4f);
+		}
+	}
+}
+}
+
 float FSFSpellFX::Play(const FSFFxCast& C, TFunction<void(int32)> Land)
 {
+	// Decorate the existing landing callback so pierces and bounces keep their timing.
+	Land = [this, OnHit = MoveTemp(Land), Targets = C.Hits, Skill = C.Id, Rank = C.Lv](int32 Index)
+	{
+		if (Splats && Targets.IsValidIndex(Index) && !Targets[Index].bMiss)
+		{
+			FVector3f Right, Vertical;
+			CamBasis(Right, Vertical);
+			PaintImpact(*Splats, Skill, Rank, Targets[Index], Right, Vertical);
+		}
+		OnHit(Index);
+	};
 	const FString& Id = C.Id;
 	if (Id == TEXT("fireball")) return Fireball(C, Land);
 	if (Id == TEXT("frost")) return Frost(C, Land);
