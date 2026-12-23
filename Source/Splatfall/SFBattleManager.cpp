@@ -196,6 +196,8 @@ void ASFBattleManager::BuildBoard()
 	RockISM->SetupAttachment(RootComponent);
 	RockISM->SetNumCustomDataFloats(1);
 	RockISM->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	RockISM->SetRenderCustomDepth(true);
+	RockISM->SetCustomDepthStencilValue(1);
 	if (TileMaterial)
 	{
 		const int32 k = static_cast<int32>(ESFTerrain::Stone);
@@ -221,6 +223,8 @@ void ASFBattleManager::BuildBoard()
 		C->SetRelativeScale3D(Scale);
 		C->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 		C->SetCastShadow(bShadow);
+		C->SetRenderCustomDepth(true); // pixel-sprite pass, like the units
+		C->SetCustomDepthStencilValue(1);
 		if (BaseMaterial)
 		{
 			UMaterialInstanceDynamic* M = UMaterialInstanceDynamic::Create(BaseMaterial, this);

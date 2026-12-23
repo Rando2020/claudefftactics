@@ -21,11 +21,11 @@ ASFCameraPawn::ASFCameraPawn()
 	FPostProcessSettings& PS = Camera->PostProcessSettings;
 	Camera->PostProcessBlendWeight = 1.f;
 	PS.bOverride_DepthOfFieldFstop = true;
-	PS.DepthOfFieldFstop = .7f;
+	PS.DepthOfFieldFstop = .45f;
 	PS.bOverride_DepthOfFieldMinFstop = true;
-	PS.DepthOfFieldMinFstop = .5f;
+	PS.DepthOfFieldMinFstop = .3f;
 	PS.bOverride_DepthOfFieldSensorWidth = true;
-	PS.DepthOfFieldSensorWidth = 96.f;
+	PS.DepthOfFieldSensorWidth = 150.f;
 	PS.bOverride_DepthOfFieldFocalDistance = true;
 	PS.DepthOfFieldFocalDistance = ArmLength;
 	TargetLocation = FVector(0.f, 0.f, 80.f);

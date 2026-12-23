@@ -258,9 +258,15 @@ void ASFUnitActor::Tick(float DeltaSeconds)
 	if (CastT > 0.f) { CastT -= DeltaSeconds; Offset.Z += 6.f; }
 	float Pitch = 0.f;
 	if (FlashT > 0.f) { Pitch = -12.f * FlashT; }
-	Visual->SetRelativeLocation(Offset);
-	Visual->SetRelativeRotation(FRotator(Pitch, FacingYaw, 0.f));
-	FVector Sc(1.f, 1.f, Breath);
+	const FVector Sc(1.f, 1.f, Breath);
+	const int32 PoseStep = FMath::FloorToInt(Age * 12.f);
+	if (PoseStep != LastPoseStep)
+	{
+		LastPoseStep = PoseStep;
+		Visual->SetRelativeLocation(Offset);
+		Visual->SetRelativeRotation(FRotator(Pitch, FacingYaw, 0.f));
+		Visual->SetRelativeScale3D(Sc);
+	}
 
 	// hit flash: push the base colour into HDR so bloom catches it
 	if (FlashT > 0.f)
@@ -275,5 +281,4 @@ void ASFUnitActor::Tick(float DeltaSeconds)
 		DeathT += DeltaSeconds;
 		if (DeathT > .05f) SetActorHiddenInGame(true);
 	}
-	Visual->SetRelativeScale3D(Sc);
 }

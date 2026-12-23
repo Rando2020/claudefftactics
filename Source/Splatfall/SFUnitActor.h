@@ -71,6 +71,7 @@ private:
 	float Height = 125.f;
 	bool bFloat = false;
 	float FacingYaw = 0.f;
+	int32 LastPoseStep = -1; // held-frame animation: the pose only changes on 12 fps steps
 	float Age = 0.f;
 
 	TArray<FVector> Path;
