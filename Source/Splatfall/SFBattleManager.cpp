@@ -1,7 +1,5 @@
 #include "SFBattleManager.h"
 #include "SFVariation.h"
-#include "SFHighlands.h"
-#include <algorithm>
 #include "Engine/Texture2D.h"
 #include "UnrealClient.h"
 #include "ProceduralMeshComponent.h"
@@ -893,10 +891,13 @@ void ASFBattleManager::BuildBoard()
 	// move preview: the route as a trail of dots, red where it crosses fire
 	HighlightISMs.Add(MakeHighlight(FLinearColor(.9f, .95f, 1.f)));
 	HighlightISMs.Add(MakeHighlight(FLinearColor(1.f, .3f, .1f)));
+	DetailSeed = ArtSeed;
 	BuildFieldLayers();
 }
 
 // ------------------------------------------------------------------ splat terrain on the board
+#include "SFFieldDetail.inl"
+
 void ASFBattleManager::BuildFieldLayers()
 {
 	FieldStr.Init(0.f, 3 * sf::W * sf::D);
@@ -921,6 +922,35 @@ void ASFBattleManager::BuildFieldLayers()
 		I->RegisterComponent();
 		AddInstanceComponent(I);
 		FieldISMs.Add(I);
+	}
+	if (!Mat) return;
+	FieldDetail = NewObject<UProceduralMeshComponent>(this);
+	FieldDetail->SetupAttachment(RootComponent);
+	FieldDetail->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	FieldDetail->SetCanEverAffectNavigation(false);
+	FieldDetail->SetCastShadow(false);
+	FieldDetail->SetTranslucentSortPriority(1);
+	for (int32 Section=0; Section<2; ++Section)
+	{
+		auto* DetailMat = UMaterialInstanceDynamic::Create(Mat, this);
+		DetailMat->SetScalarParameterValue(TEXT("Kind"), 3.f+Section);
+		FieldDetail->SetMaterial(Section, DetailMat);
+	}
+	FieldDetail->RegisterComponent();
+	AddInstanceComponent(FieldDetail);
+	for (int32 I=0; I<4; ++I)
+	{
+		auto* Lamp = NewObject<UPointLightComponent>(this);
+		Lamp->SetupAttachment(RootComponent);
+		Lamp->SetMobility(EComponentMobility::Movable);
+		Lamp->SetCastShadows(false);
+		Lamp->SetLightColor(FLinearColor(1.f,.20f,.035f));
+		Lamp->SetAttenuationRadius(TileSize*1.32f);
+		Lamp->SetIntensityUnits(ELightUnits::Candelas);
+		Lamp->SetIntensity(0.f);
+		Lamp->RegisterComponent();
+		AddInstanceComponent(Lamp);
+		HeatLights.Add(Lamp);
 	}
 }
 
@@ -965,13 +995,13 @@ void ASFBattleManager::FieldBurst(int32 X, int32 Z, int32 Layer, bool bSteam)
 	const FVector3f C(TileTop(X, Z) / 100.f);
 	const float Tm = TileSize / 100.f;
 	const FFieldRamps& R = FieldRamps();
-	const int32 BurstCount = bSteam || Layer == 2 ? 10 : 20;
+	const int32 BurstCount = bSteam ? 6 : Layer == 2 ? 10 : 14;
 	for (int32 i = 0; i < BurstCount; ++i)
 	{
 		const FVector3f P = C + FVector3f(FMath::FRandRange(-.4f, .4f) * Tm, FMath::FRandRange(-.4f, .4f) * Tm, .04f);
 		if (bSteam)
 			Splats->Add(FSplat(P).Vel(FVector3f(FMath::FRandRange(-.15f, .15f), FMath::FRandRange(-.15f, .15f), FMath::FRandRange(.5f, 1.f))).Damp(1.2f)
-							.Lifetime(FMath::FRandRange(.9f, 1.5f)).Rad(.08f, .3f).WithRamp(R.Steam).Alpha(.3f).Fade(.1f, .6f));
+							.Lifetime(FMath::FRandRange(.9f, 1.5f)).Rad(.05f, .21f).WithRamp(R.Steam).Alpha(.17f).Fade(.1f, .6f));
 		else if (Layer == 0)
 			Splats->Add(FSplat(P).Vel(FVector3f(FMath::FRandRange(-.3f, .3f), FMath::FRandRange(-.3f, .3f), FMath::FRandRange(.6f, 1.4f))).Grav(-.6f)
 							.Lifetime(FMath::FRandRange(.4f, .8f)).Rad(.03f, .015f).WithRamp(R.Ember).Flicker(.4f).Fade(.02f, .5f));
@@ -1012,6 +1042,7 @@ void ASFBattleManager::TickFields(float Dt)
 		S = Tg > S ? FMath::Min(Tg, S + Rate * Dt) : FMath::Max(Tg, S - Rate * Dt);
 		bFieldsDirty = true;
 	}
+	UpdateFieldDetail(Dt, bFieldsDirty);
 	if (bFieldsDirty) RebuildFieldInstances();
 	for (int32 L = 0; L < 3; ++L)
 		for (int32 K = 0; K < N; ++K)
@@ -1070,7 +1101,7 @@ void ASFBattleManager::EmitFieldSplats(int32 Layer, int32 X, int32 Z, float Str,
 		if (Chance(9.f)) // embers drifting up off the scorch
 			Splats->Add(FSplat(Spot(.03f)).Vel(FVector3f(FMath::FRandRange(-.08f, .08f), FMath::FRandRange(-.08f, .08f), FMath::FRandRange(.45f, 1.f)))
 							.Lifetime(FMath::FRandRange(.6f, 1.1f)).Rad(.02f, .01f).WithRamp(R.Ember).Flicker(.5f).Fade(.05f, .5f));
-		if (Chance(17.f)) // wind-bent tongues above the coal bed
+		if (Chance(4.f)) // wind-bent tongues above the coal bed
 			Splats->Add(FSplat(Spot(.02f)).Vel(FVector3f(.12f, -.04f, FMath::FRandRange(.7f, 1.18f))).Damp(1.6f)
 							.Lifetime(FMath::FRandRange(.35f, .55f)).Rad(.051f, .006f).Stretch(3.4f, 1).WithRamp(R.Ember).Alpha(.94f).Flicker(.3f).Fade(.08f, .5f));
 		if (Chance(1.2f)) // a thin smoke

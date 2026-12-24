@@ -10,7 +10,7 @@ struct FSection
 struct FKit
 {
 	using V = FVector;
-	enum EInk { Bark, Wood, Grain, Pine, Leaf, Lime, Snow, Slate, Shale, Chalk, Moss, Brass, Jade, Aqua, Light, Iron, InkCount };
+	enum EInk { Bark, Wood, Grain, Pine, Leaf, Lime, Snow, Slate, Shale, Chalk, Moss, Brass, Jade, Aqua, Light, Iron, Reed, Straw, WetStone, Ochre, InkCount };
 	FSection Parts[InkCount];
 	FRandomStream Dice{7821};
 	bool Winter, Abbey;
@@ -197,6 +197,31 @@ struct FKit
 			}
 			return;
 		}
+		if (Bank && !Winter && !Abbey)
+		{
+			// Dense, irregular river margin. Keep the middle free for a crossing.
+			const V Base=Lip-V(0,0,Drop+11);
+			for (int32 I=0; I<7; ++I)
+			{
+				const V Toe=Base+Out*Dice.FRandRange(2,9)+Across*Dice.FRandRange(-44,44);
+				const float Radius=Dice.FRandRange(3,7);
+				Rock(Toe,Radius,Radius*.85f,Radius*.73f,I%3 ? WetStone : Shale);
+			}
+			const V Root=Lip-Out*6+Across*Dice.FRandRange(-28,28);
+			for (int32 I=0; I<9; ++I)
+			{
+				const V Foot=Root+Across*Dice.FRandRange(-9,9)-V(0,0,2);
+				const V Tip=Foot+Across*Dice.FRandRange(-8,8)+Out*Dice.FRandRange(-5,6)+V(0,0,Dice.FRandRange(10,22));
+				Band(Foot,Tip,V(1.8,1.6,0),0,I%3 ? Reed : Straw,4);
+			}
+			for (int32 I : {-1,1})
+			{
+				const V Stem=Root+Across*(I*5);
+				const V Head=Stem+V(1,0,Dice.FRandRange(17,26));
+				Beam(Stem,Head,1.2f,1.2f,Reed);
+				Band(Head,Head+V(0,0,6),V(1.6,1.6,0),.8f,Ochre,5);
+			}
+		}
 		const int32 N=Bank ? 5 : 3;
 		for (int32 I=0; I<N; ++I)
 		{
@@ -221,7 +246,7 @@ struct FKit
 	{
 		if (!Material) return;
 		const uint32 Palette[InkCount] = {0x443029,0x865333,0xb17b49,0x214839,0x477336,0x839e38,
-			0xbed6df,0x534b47,0x817564,0xb8a480,0x626931,0xd49a47,0x13747e,0x32c9cc,0xb5ffff,0x292835};
+			0xbed6df,0x534b47,0x817564,0xb8a480,0x626931,0xd49a47,0x13747e,0x32c9cc,0xb5ffff,0x292835,0x809648,0xe6bf71,0x435858,0x9b6237};
 		auto* Mesh=NewObject<UProceduralMeshComponent>(OwnerActor);
 		Mesh->SetupAttachment(OwnerActor->GetRootComponent());
 		Mesh->SetRelativeScale3D(ScaleXY);
