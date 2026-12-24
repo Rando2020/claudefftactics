@@ -12,6 +12,7 @@ class UInstancedStaticMeshComponent;
 class UMaterialInterface;
 class UStaticMesh;
 class UPointLightComponent;
+class UProceduralMeshComponent;
 class USFSplatComponent;
 class USFAudioComponent;
 class APostProcessVolume;
@@ -335,6 +336,14 @@ private:
 	// XY is the tile offset from the impact. Z is radius in tiles, negative when idle.
 	TArray<FVector3f> FieldWaves;
 	bool bFieldsDirty = false;
+	void UpdateFieldDetail(float Dt, bool bChanged);
+	UPROPERTY(Transient)
+	TObjectPtr<UProceduralMeshComponent> FieldDetail;
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UPointLightComponent>> HeatLights;
+	float DetailTime = 0.f;
+	uint32 DetailSeed = 0;
+	bool bLiveCoals = false;
 	TArray<ESFTerrain> Terrain;
 	sf::Resolved Targeting;
 	sf::AIPlan Plan;

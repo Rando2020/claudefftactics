@@ -345,8 +345,8 @@ static TWeakObjectPtr<UMaterialInterface> CachedTile;
 static const TCHAR* GlowPackage = TEXT("/Game/Splatfall/Materials/M_TileHighlight2");
 static const TCHAR* GlowObject = TEXT("/Game/Splatfall/Materials/M_TileHighlight2.M_TileHighlight2");
 static TWeakObjectPtr<UMaterialInterface> CachedGlow;
-static const TCHAR* FieldPackage = TEXT("/Game/Splatfall/Materials/M_TileField4");
-static const TCHAR* FieldObject = TEXT("/Game/Splatfall/Materials/M_TileField4.M_TileField4");
+static const TCHAR* FieldPackage = TEXT("/Game/Splatfall/Materials/M_TileField5");
+static const TCHAR* FieldObject = TEXT("/Game/Splatfall/Materials/M_TileField5.M_TileField5");
 static TWeakObjectPtr<UMaterialInterface> CachedField;
 static const TCHAR* PuppetPackage = TEXT("/Game/Splatfall/Materials/M_Puppet3");
 static const TCHAR* PuppetObject = TEXT("/Game/Splatfall/Materials/M_Puppet3.M_Puppet3");
@@ -750,6 +750,21 @@ static UMaterial* BuildHighlight(UObject* Outer, FName Name, EObjectFlags Flags)
 // Per instance: Str (0..1 strength, fades as the field runs out), the tile centre in metres, and which of the four
 // neighbours carry the same field, so a patch of fire reads as one blob instead of a grid of squares.
 static const TCHAR* FieldHLSL = TEXT(R"HLSL(
+// The same material also shades the two procedural detail sections.
+// Their vertex channels hold normalised height and facet illumination.
+if (Kind > 2.5)
+{
+	float h = Facet.r, faceShade = Facet.g;
+	if (Kind < 3.5)
+	{
+		float3 core = lerp(float3(3.6,1.8,.19),float3(2.7,.29,.015),smoothstep(.02,.55,h));
+		float3 tongue = lerp(core,float3(1.22,.045,.005),smoothstep(.45,1.0,h));
+		return float4(tongue*(.78+.29*faceShade), .91-.55*h*h);
+	}
+	float3 shard = lerp(float3(.025,.19,.34),float3(.32,.87,1.04),h*.43+faceShade*.57);
+	float sheen = smoothstep(.81,1.0,h) + .43*pow(faceShade,6.0);
+	return float4(shard + float3(.64,.97,1.2)*sheen,.89);
+}
 #define SFH(p) frac(sin(dot(p, float2(127.1, 311.7))) * 43758.5453)
 #define SFN(p) lerp(lerp(SFH(floor(p)), SFH(floor(p) + float2(1, 0)), smoothstep(0.0, 1.0, frac(p).x)), lerp(SFH(floor(p) + float2(0, 1)), SFH(floor(p) + float2(1, 1)), smoothstep(0.0, 1.0, frac(p).x)), smoothstep(0.0, 1.0, frac(p).y))
 float2 w = WP.xy / 100.0;
@@ -776,7 +791,7 @@ if (Kind < 0.5)
 	float flame = smoothstep(0.64, 0.79, heat + edge * 0.11);
 	float3 ash = lerp(float3(0.009,0.004,0.008),float3(0.09,0.031,0.016),grain);
 	col = ash + float3(1.65,0.135,0.012) * (coal + edge * grain * 0.46)
-		+ float3(3.8,1.58,0.16) * flame;
+		+ float3(2.7,1.04,0.10) * flame;
 	a = shape * (0.84 + 0.15 * coal) * Str;
 }
 else if (Kind < 1.5)
@@ -897,6 +912,7 @@ static UMaterial* BuildField(UObject* Outer, FName Name, EObjectFlags Flags)
 	AddIn(TEXT("OffsetY"), Data(9, TEXT("OffsetYFallback")));
 	AddIn(TEXT("WaveRadius"), Data(10, TEXT("RadiusFallback")));
 	AddIn(TEXT("Forming"), Data(11, TEXT("FormingFallback")));
+	AddIn(TEXT("Facet"), AddExpr<UMaterialExpressionVertexColor>(M));
 	AddIn(TEXT("Kind"), Scalar(TEXT("Kind"), 0.f));
 	AddIn(TEXT("TileM"), Scalar(TEXT("TileM"), 1.f));
 	AddIn(TEXT("Time"), AddExpr<UMaterialExpressionTime>(M));
@@ -1278,7 +1294,7 @@ void EnsureAssets()
 	{
 		UPackage* Pkg = CreatePackage(FieldPackage);
 		Pkg->FullyLoad();
-		UMaterial* M = BuildField(Pkg, TEXT("M_TileField4"), RF_Public | RF_Standalone);
+		UMaterial* M = BuildField(Pkg, TEXT("M_TileField5"), RF_Public | RF_Standalone);
 		SaveAsset(Pkg, M);
 	}
 	if (!LoadObject<UMaterialInterface>(nullptr, PuppetObject, nullptr, LOAD_NoWarn | LOAD_Quiet))
