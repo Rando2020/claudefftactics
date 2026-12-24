@@ -271,8 +271,9 @@ void ASFUnitActor::TickPuppet(float DeltaSeconds)
 	}
 	if (BodyMid)
 	{
-		const float Grand = CastT > 0.f && bGrandCast ? .06f * FMath::Sin(UE_PI * (1.f - CastT / CastDuration)) : 0.f;
-		BodyMid->SetVectorParameterValue(TEXT("Flash"), FlashT > 0.f ? FLinearColor(2.2f, 1.9f, 1.5f, FlashT * .85f) : FLinearColor(1.6f, 1.5f, 1.2f, Grand));
+		const float Grand = CastT > 0.f && bGrandCast ? .55f * FMath::Sin(UE_PI * (1.f - CastT / CastDuration)) : 0.f;
+		BodyMid->SetVectorParameterValue(TEXT("Flash"), FlashT > 0.f ? FLinearColor(2.2f, 1.9f, 1.5f, FlashT * .85f) : FLinearColor(1.f, 1.f, 1.f, 0.f));
+		BodyMid->SetVectorParameterValue(TEXT("Tint"), FLinearColor(1.f + Grand, 1.f + Grand * .92f, 1.f + Grand * .7f, 1.f)); // lit by its own spell
 	}
 	FlashT = FMath::Max(0.f, FlashT - DeltaSeconds * 5.f);
 	if (RingMid)

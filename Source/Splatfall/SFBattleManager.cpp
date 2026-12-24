@@ -1012,7 +1012,7 @@ FString ASFBattleManager::FieldLabel(int32 X, int32 Z, FLinearColor& Color) cons
 {
 	if (!sf::Battle::InBounds(X, Z)) return FString();
 	const sf::Tile& T = Battle.tiles[Z][X];
-	const FString Turns = FString::Printf(TEXT("%d turn%s"), T.fieldTurns, T.fieldTurns == 1 ? TEXT("") : TEXT("s"));
+	const FString Turns = T.fieldTurns > 200 ? FString(TEXT("lasting")) : FString::Printf(TEXT("%d turn%s"), T.fieldTurns, T.fieldTurns == 1 ? TEXT("") : TEXT("s"));
 	switch (T.field)
 	{
 	case sf::Field::Fire:
