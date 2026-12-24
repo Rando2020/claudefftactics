@@ -218,6 +218,45 @@ static bool Has(const std::vector<Step>& v, int x, int z)
 	return false;
 }
 
+static void TestStormSpells()
+{
+	Battle b = FlatBoard();
+	Unit& m = U(b,"Seren");
+	Unit& a = U(b,"Snik");
+	Unit& c = U(b,"Grub");
+	Unit& d = U(b,"Morg");
+	Put(m,1,5); Put(a,3,5); Put(c,8,5); Put(d,8,9);
+	m.job.learned["frost"] = 3;
+	const auto chain = b.AbFor(m,"chain",1);
+	EXPECT(b.Affected(chain,m,3,5).size()==1,"dry lightning stops after three tiles");
+	b.tiles[5][3].bridge = true;
+	EXPECT(b.Affected(chain,m,3,5)==std::vector<int>({a.id,c.id}),"bridge extends only its own outgoing hop");
+	b.tiles[5][3].bridge = false;
+	b.Paint(8,5,Field::Ice,ICE_TURNS,0,m.team);
+	EXPECT(b.Affected(chain,m,3,5).size()==1,"ice on the destination does not extend a dry jump");
+	a.hp = a.hpMax = 200;
+	EXPECT(b.Paint(5,5,Field::Fire,FIRE_TURNS,4,m.team),"ignite before placing adjacent water");
+	b.tiles[5][4].water = b.tiles[5][4].blocked = true;
+	const auto lance = b.AbFor(m,"frost",3);
+	EXPECT(b.FieldFootprint(lance,m,3,5).size()==3 && b.FieldFootprint(lance,m,W-1,5).size()==1,"frost line clips at board edge");
+	const auto frost = b.Perform(m,lance,3,5);
+	EXPECT(frost.fields.size()==3 && b.FieldAt(5,5)==Field::None && !b.tiles[5][4].blocked,"lance freezes water and extinguishes fire");
+	b.EndTurn(m,false,true);
+	EXPECT(b.tiles[5][4].fieldTurns==ICE_TURNS,"caster does not consume crossing duration");
+	EXPECT(b.Affected(chain,m,3,5)==std::vector<int>({a.id,c.id,d.id}),"two icy relays link three enemies in order");
+	auto variant = chain;
+	variant.id="thundercrown";
+	EXPECT(b.Affected(variant,m,3,5).size()==1,"other lightning abilities retain their reach");
+	const auto bolts = b.Perform(m,chain,3,5);
+	EXPECT(bolts.hits.size()==3 && a.st.charged==2 && c.st.charged==2 && d.st.charged==2,"all three relay strikes charge their targets");
+	b.Paint(3,5,Field::Fire,2,1,m.team);
+	EXPECT(b.Affected(chain,m,3,5).size()==1,"melting the source removes the relay");
+	b.Paint(7,7,Field::Ice,LASTING,0,m.team);
+	for (int turn=0; turn<ICE_TURNS; ++turn) b.AgeFields();
+	EXPECT(b.tiles[5][4].blocked && b.FieldAt(4,5)==Field::None,"empty crossing thaws after twelve full turns");
+	EXPECT(b.tiles[7][7].fieldTurns==LASTING,"permanent ice does not count down");
+}
+
 static void TestFireballSquare()
 {
 	for (int rank = 1; rank <= 3; ++rank)
@@ -1271,6 +1310,7 @@ int main()
 	TestWhiteMastery();
 	TestKnightPaths();
 	TestStatusesAndTurns();
+	TestStormSpells();
 	TestFireballSquare();
 	TestFieldsPainting();
 	TestCrossings();

@@ -501,6 +501,27 @@ void ASFHUD::DrawWorldOverlays(ASFBattleManager* M)
 {
 	const sf::Battle& B = M->GetBattle();
 	const float s = UIScale;
+	const FLinearColor RouteTint = M->bIceRoute ? FLinearColor(.26f,.91f,1.f) : FLinearColor(.80f,.45f,1.f);
+	TArray<FVector,TInlineAllocator<8>> Marks;
+	for (int32 I=0; I<M->StormRoute.Num(); ++I)
+	{
+		const auto Cell = M->StormRoute[I];
+		const FVector P = Project(M->TileTop(Cell.X,Cell.Y)+FVector(0,0,7));
+		Marks.Add(P);
+		if (I)
+		{
+			const FVector& PrevMark = Marks[I-1];
+			DrawLine(PrevMark.X,PrevMark.Y,P.X,P.Y,Ink,6*s);
+			DrawLine(PrevMark.X,PrevMark.Y,P.X,P.Y,RouteTint,2*s);
+		}
+	}
+	for (int32 I=0; I<Marks.Num(); ++I)
+	{
+		const FVector& P = Marks[I];
+		Diamond(P.X,P.Y,22*s,RouteTint);
+		Diamond(P.X,P.Y,18*s,Ink);
+		TxtCenter(FString::FromInt(I+1),P.X,P.Y-11*s,Sans(),19*s,RouteTint);
+	}
 	for (int32 Z = 0; Z < sf::D; ++Z)
 		for (int32 X = 0; X < sf::W; ++X)
 		{
@@ -545,7 +566,7 @@ void ASFHUD::DrawWorldOverlays(ASFBattleManager* M)
 		if (U.st.broken) StatusTags+=TEXT("Broken ");
 		if (U.st.iron) StatusTags+=TEXT("Iron ");
 		if (U.st.sentinel) StatusTags+=TEXT("Sentinel ");
-		if (U.st.charged) StatusTags+=TEXT("Charged ");
+		if (U.st.charged) StatusTags+=FString::Printf(TEXT("Charged %d "),U.st.charged);
 		if (U.st.cover) StatusTags += FString::Printf(TEXT("Cover %d "),U.st.cover);
 		if (U.st.prison) StatusTags += TEXT("Frozen ");
 		if (U.st.burn > 0) StatusTags += TEXT("Burn ");

@@ -186,6 +186,14 @@ void ASFBattleManager::CastLab()
 				for (int32 Layer = 0; Layer < 3; ++Layer)
 					FieldTarget[Layer * Cells + sf::Battle::Key(X,Z)] = Layer + 1 == Lab.Surface ? 1.f : 0.f;
 	}
+	StormRoute.Reset();
+	bIceRoute = Id == TEXT("frost");
+	if (bIceRoute)
+		for (int32 J=0; J<=Level.pierce && Fx.Tx+J<sf::W; ++J)
+		{
+			Fx.LineCoords.Add(FIntPoint(Fx.Tx+J,Fx.Tz));
+			Fx.LineTiles.Add(FVector3f(TileTop(Fx.Tx+J,Fx.Tz)/100.));
+		}
 	const bool Fireball = Id == TEXT("fireball");
 	if (Fireball)
 	{
@@ -274,6 +282,10 @@ void ASFBattleManager::CastLab()
 			After(.16f, [File] { FScreenshotRequest::RequestScreenshot(File + TEXT(".png"), false, true); });
 		}
 	};
+	const bool Storm = bIceRoute || Id == TEXT("chain");
+	StormRoute = bIceRoute ? Fx.LineCoords : TArray<FIntPoint>();
+	if (Id == TEXT("chain"))
+		for (const auto& H : Fx.Hits) StormRoute.Add(FIntPoint(H.Tx,H.Tz));
 	const float Length = Fireball ? SpellFX.SquareFire(Fx,TileSize,OnHit,[this] {
 		for (int32 Key : FireArea)
 		{
@@ -283,6 +295,16 @@ void ASFBattleManager::CastLab()
 		}
 		LandFire();
 		return true;
+	}) : Storm ? SpellFX.Storm(Fx,TileSize,OnHit,[this] {
+		if (bIceRoute)
+			for (auto Cell : StormRoute)
+			{
+				const int32 K = sf::Battle::Key(Cell.X,Cell.Y);
+				if (FieldTarget.IsValidIndex(sf::W*sf::D+K))
+					FieldTarget[sf::W*sf::D+K] = 1.f;
+			}
+		StormRoute.Reset();
+		bFieldsDirty = true;
 	}) : SpellFX.Play(Fx,OnHit);
 	Lab.Peak = Lab.Frames = Lab.StageFrame = 0;
 	Lab.MaxMs = Lab.SumMs = 0.;
@@ -298,6 +320,80 @@ void ASFBattleManager::CastLab()
 }
 
 // Development-only fixture. Use normal targeting and combat resolution without saving a campaign.
+void ASFBattleManager::TestCombatStorm()
+{
+	const bool Water = FParse::Param(FCommandLine::Get(),TEXT("StormWater"));
+	Battle.rng.seed(42);
+	Active = 1;
+	auto Place = [this](int32 I,int32 X,int32 Z) {
+		auto& U = Battle.units[I];
+		U.x = X;
+		U.z = Z;
+		U.hp = U.hpMax = 150;
+		UnitActors[I]->SetActorLocation(TileTop(X,Z));
+		UnitActors[I]->SetFacing(I==Active ? 1 : -1,0);
+	};
+	const int32 X = Water ? 7 : 4, Z = Water ? 3 : 9;
+	Place(Active,X-2,Z);
+	Place(3,5,9);
+	Place(4,9,9);
+	Place(5,9,7);
+	for (auto& A : UnitActors) A->SetShown(true);
+	if (auto* Cam = CameraPawn()) Cam->FocusOn(TileTop(X,Z));
+	Battle.units[Active].job.learned["frost"] = 3;
+	BeginTarget("frost",3);
+	auto Shot = [](const TCHAR* File) {
+		if (FParse::Param(FCommandLine::Get(),TEXT("FXCapture")))
+			FScreenshotRequest::RequestScreenshot(FString(File),false,false);
+	};
+	After(.85f,[=,this] { HoverTile(X,Z); Shot(Water ? TEXT("WaterAim.png") : TEXT("FrostAim.png")); });
+	After(1.2f,[=,this] {
+		HoverTile(X,Z);
+		const bool Aim = StormRoute.Num()==3 && (Water ? !Preview.bValid : Preview.Target==3);
+		ClickTile(X,Z);
+		After(.56f,[=] { Shot(Water ? TEXT("WaterFlight.png") : TEXT("FrostFlight.png")); });
+		After(.86f,[=] { Shot(Water ? TEXT("WaterBurst.png") : TEXT("FrostBurst.png")); });
+		After(1.65f,[=,this] {
+			auto& Mage = Battle.units[Active];
+			Battle.EndTurn(Mage,false,true);
+			bool Frozen = Aim && StormRoute.IsEmpty();
+			for (int32 J=0; J<3; ++J)
+				Frozen &= Battle.tiles[Z][X+J].fieldTurns==sf::ICE_TURNS && Battle.FieldAt(X+J,Z)==sf::Field::Ice && !Battle.tiles[Z][X+J].blocked;
+			if (Water)
+			{
+				Shot(TEXT("WaterCrossing.png"));
+				After(.4f,[=,this] {
+					for (int32 I=0; I<sf::ICE_TURNS; ++I) Battle.AgeFields();
+					SyncFields(false);
+					const bool Pass = Frozen && Battle.tiles[Z][X].blocked && Battle.tiles[Z][X+2].blocked;
+					UE_LOG(LogTemp,Display,TEXT("StormCombat water aim=%d frozen=%d passed=%d"),Aim,Frozen,Pass);
+					After(.4f,[Pass] { FPlatformMisc::RequestExitWithStatus(false,Pass ? 0 : 1); });
+				});
+				return;
+			}
+			bActed = false;
+			BeginTarget("chain",1);
+			HoverTile(5,9);
+			const bool Relay = StormRoute == TArray<FIntPoint>{{5,9},{9,9},{9,7}};
+			Shot(TEXT("ChainAim.png"));
+			After(.8f,[=,this] {
+				HoverTile(5,9);
+				ClickTile(5,9);
+				After(.52f,[Shot] { Shot(TEXT("ChainFirst.png")); });
+				After(.76f,[Shot] { Shot(TEXT("ChainRelay.png")); });
+				After(1.45f,[=,this] {
+					Shot(TEXT("ChainCharged.png"));
+					bool Pass = Frozen && Relay && StormRoute.IsEmpty();
+					for (int I=3; I<=5; ++I) Pass &= Battle.units[I].st.charged==2 && Battle.units[I].hp<150;
+					UE_LOG(LogTemp,Display,TEXT("StormCombat aim=%d frozen=%d relay=%d charged=%d/%d/%d passed=%d"),
+						Aim,Frozen,Relay,Battle.units[3].st.charged,Battle.units[4].st.charged,Battle.units[5].st.charged,Pass);
+					After(.3f,[Pass] { FPlatformMisc::RequestExitWithStatus(false,Pass ? 0 : 1); });
+				});
+			});
+		});
+	});
+}
+
 void ASFBattleManager::TestCombatFireball()
 {
 	Battle.rng.seed(42);

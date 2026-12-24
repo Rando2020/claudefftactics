@@ -217,6 +217,8 @@ public:
 	FVector TileTop(int32 X, int32 Z) const;
 
 	// ---- read by ASFHUD
+	TArray<FIntPoint> StormRoute;
+	bool bIceRoute = false;
 	const sf::Battle& GetBattle() const { return Battle; }
 	ESFState GetState() const { return State; }
 	int32 GetActive() const { return Active; }
@@ -331,6 +333,7 @@ private:
 #if !UE_BUILD_SHIPPING
 	TSharedPtr<sf::Battle> LabFireBoard;
 	int32 LabFireAge = 0;
+	void TestCombatStorm();
 	void TestCombatFireball();
 #endif
 	ESFState State = ESFState::Intro;

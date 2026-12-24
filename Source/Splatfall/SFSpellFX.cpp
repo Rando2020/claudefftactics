@@ -763,6 +763,89 @@ void PaintImpact(USFSplatComponent& Pool, const FString& Skill, int32 Rank,
 }
 }
 
+void FSFSpellFX::StormBurst(bool Ice, FVector3f Contact, float Size)
+{
+	StormPool.RemoveAll([](const auto& Item) { return !Item.IsValid() || !Item->IsActive(); });
+	if (StormPool.Num() >= 4) return;
+	const FString Name = Ice ? TEXT("NS_Spell_Ice_FrostLance") : TEXT("NS_Spell_Lightning_ChainLightning");
+	auto* System = LoadObject<UNiagaraSystem>(nullptr,*(TEXT("/Game/Splatfall/VFX/Storm/")+Name+TEXT(".")+Name));
+	if (!System) return;
+	auto* NC = UNiagaraFunctionLibrary::SpawnSystemAtLocation(Owner,System,FVector(Contact)*100.,FRotator::ZeroRotator,
+		FVector::OneVector,true,false,ENCPoolMethod::AutoRelease,true);
+	if (!NC) return;
+	NC->SetVariableFloat(TEXT("User.TileSize"),Size);
+	NC->SetVariableFloat(TEXT("User.Density"),Scalability::GetQualityLevels().EffectsQuality < 2 ? .5f : 1.f);
+	NC->SetSystemFixedBounds(FBox(FVector(-Size),FVector(Size)));
+	StormPool.Add(NC);
+	NC->Activate(true);
+}
+
+float FSFSpellFX::Storm(const FSFFxCast& C, float Size, TFunction<void(int32)> Land, TFunction<void()> Ground)
+{
+	const bool Ice = C.Id == TEXT("frost");
+	const bool Particles = !FParse::Param(FCommandLine::Get(),TEXT("FXNoParticles"));
+	const int32 Count = Ice ? C.LineTiles.Num() : C.Hits.Num();
+	const FLinearColor Tint = Ice ? L(TEXT("#88eaff")) : L(TEXT("#bd90ff"));
+	FVector3f From = C.Hand(C.Target);
+	if (Particles)
+		for (int32 I=0; I<12; ++I)
+		{
+			const FVector3f Offset = Sph() * .32f;
+			Emit(FSplat(From+Offset).Vel(-Offset*4.f).Delay(.013f*I).Lifetime(.25f)
+				.Rad(.025f,.055f).Stretch(2.f,1).Color(Tint).Alpha(.68f).Fade(.12f,.4f));
+		}
+
+	float Time = .4f;
+	for (int32 Index=0; Index<Count; ++Index)
+	{
+		const FVector3f To = Ice ? Up(C.LineTiles[Index],.28f) : C.Hits[Index].Chest();
+		const float Travel = Ice ? (Index ? .10f : .22f) : .04f;
+		if (Particles && Ice)
+			Flight(Time,From,To,Travel,Index ? 0.f : .16f,
+				[this,Tint](const FVector3f& P,float,const FVector3f& D,float) {
+					Emit(FSplat(P).Lifetime(.15f).Rad(.082f,.021f).Stretch(7.f,2,D).Color(Tint).Alpha(.9f).Fade(0.f,.65f));
+				});
+		if (Particles && !Ice)
+			At(Time,[this,From,To] {
+				auto Path = BoltPts(From,To,12,.19f);
+				DrawBolt(Path,.032f,.19f,true);
+				DrawBolt(BoltPts(Path[6],Up(To,-.36f),6,.14f),.014f,.13f,false);
+			});
+		Time += Travel;
+		TArray<int32> Contacts;
+		if (Ice)
+		{
+			for (int32 J=0; J<C.Hits.Num(); ++J)
+				if (C.LineCoords[Index] == FIntPoint(C.Hits[J].Tx,C.Hits[J].Tz)) Contacts.Add(J);
+		}
+		else Contacts.Add(Index);
+		At(Time,[this,Land,Ground,Index,Contacts,Particles,Ice,To,Tint,Size] {
+			if (Index == 0) Ground();
+			for (int32 J : Contacts) Land(J);
+			if (!Particles) return;
+			Flash(To,.28f,Tint*2.f,.16f);
+			if (Ice)
+			{
+				// Six dark-edged facets remain readable against pale water and snow.
+				for (int32 J=0; J<6; ++J)
+				{
+					const float Angle = J*UE_PI/3.f;
+					const FVector3f Axis = FVector3f(FMath::Cos(Angle),FMath::Sin(Angle),.6f).GetSafeNormal();
+					const FVector3f Root = To+Axis*.23f;
+					Emit(FSplat(Root).Lifetime(.25f).Rad(.075f,.018f).Stretch(3.4f,2,Axis)
+						.Color(L(TEXT("#126899"))).Alpha(.96f).Fade(.06f,.48f));
+					Emit(FSplat(Up(Root,.035f)).Lifetime(.23f).Rad(.042f,.01f).Stretch(5.f,2,Axis)
+						.Color(L(TEXT("#bfffff"),2.f)).Alpha(1.f).Fade(.04f,.5f));
+				}
+			}
+			StormBurst(Ice,To,Size);
+		});
+		From = To;
+		if (!Ice) Time += .20f;
+	}
+	return Time+.36f;
+}
+
 float FSFSpellFX::SquareFire(const FSFFxCast& C, float Size, TFunction<void(int32)> Land, TFunction<bool()> Impact)
 {
 	const FVector Start = FVector(C.Hand(C.Target))*100. + FVector(0,0,10);

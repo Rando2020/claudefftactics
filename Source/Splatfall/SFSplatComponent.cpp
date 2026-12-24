@@ -18,6 +18,7 @@
 #if WITH_EDITOR
 #include "AssetRegistry/AssetRegistryModule.h"
 #include "Materials/MaterialExpressionAppendVector.h"
+#include "Materials/MaterialExpressionParticleColor.h"
 #include "Materials/MaterialExpressionComponentMask.h"
 #include "Materials/MaterialExpressionCustom.h"
 #include "Materials/MaterialExpressionDivide.h"
@@ -1265,10 +1266,67 @@ UFont* SerifFont()
 	return CachedFont.Get();
 }
 
+#if WITH_EDITOR
+static void BuildStormMaster()
+{
+	const FString Name = TEXT("M_VFX_StormSprite1");
+	const FString Path = TEXT("/Game/Splatfall/VFX/Storm/") + Name;
+	if (FPackageName::DoesPackageExist(Path)) return;
+	auto* Pkg = CreatePackage(*Path);
+	Pkg->FullyLoad();
+	auto* M = NewObject<UMaterial>(Pkg,*Name,RF_Public | RF_Standalone);
+	M->BlendMode = BLEND_Additive;
+	M->SetShadingModel(MSM_Unlit);
+	M->TwoSided = true;
+	M->bEnableResponsiveAA = true;
+	M->SetUsageByFlag(MATUSAGE_NiagaraSprites,true);
+	auto* Code = AddExpr<UMaterialExpressionCustom>(M);
+	Code->OutputType = CMOT_Float4;
+	Code->Inputs.Reset();
+	auto Pin = [Code](FName Key, UMaterialExpression* Expr, int32 Index=0) {
+		FCustomInput In;
+		In.InputName = Key;
+		In.Input.Connect(Index,Expr);
+		Code->Inputs.Add(In);
+	};
+	auto Scalar = [&](FName Key,float Value) {
+		auto* P = AddExpr<UMaterialExpressionScalarParameter>(M);
+		P->ParameterName = Key;
+		P->DefaultValue = Value;
+		Pin(Key,P);
+	};
+
+	Pin(TEXT("st"),AddExpr<UMaterialExpressionTextureCoordinate>(M));
+	Scalar(TEXT("Gain"),1.f);
+	Scalar(TEXT("Softness"),.35f);
+	auto* PC = AddExpr<UMaterialExpressionParticleColor>(M);
+	Pin(TEXT("rgbIn"),PC);
+	Pin(TEXT("alphaIn"),PC,4);
+	Code->Code = TEXT(R"(
+float2 q=abs(st*2-1);
+float d=q.x+q.y;
+float a=1-smoothstep(1-clamp(Softness,.01,1),1,d);
+return float4(rgbIn.rgb*Gain*(1.4-.7*d),alphaIn*a);
+)");
+	auto Mask = [&](bool A) {
+		auto* C = AddExpr<UMaterialExpressionComponentMask>(M);
+		C->Input.Expression = Code;
+		C->R = C->G = C->B = !A;
+		C->A = A;
+		return C;
+	};
+	M->GetEditorOnlyData()->EmissiveColor.Expression = Mask(false);
+	M->GetEditorOnlyData()->Opacity.Expression = Mask(true);
+	M->PostEditChange();
+	SaveAsset(Pkg,M);
+}
+#endif
+
 void EnsureAssets()
 {
 #if WITH_EDITOR
 	if (!GIsEditor || IsRunningCommandlet()) return;
+	if (FParse::Param(FCommandLine::Get(),TEXT("StormAssets"))) BuildStormMaster();
 	if (!LoadObject<UMaterialInterface>(nullptr, SplatObject, nullptr, LOAD_NoWarn | LOAD_Quiet))
 	{
 		UPackage* Pkg = CreatePackage(SplatPackage);
