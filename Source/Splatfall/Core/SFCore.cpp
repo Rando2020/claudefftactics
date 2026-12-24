@@ -86,9 +86,9 @@ const std::map<std::string, Ability>& Abilities()
 			m["attack"] = a;
 		}
 		{
-			AbilityLevel l1 = Lv(10, 1.3f, "Hits a cross. Only grass and meadow stay alight."); l1.aoe = 1;
-			AbilityLevel l2 = Lv(14, 1.5f, "Bigger blast. Leaves targets burning."); l2.aoe = 1; l2.burn = 2;
-			AbilityLevel l3 = Lv(20, 1.7f, "Inferno: wide blast with chain explosions. Long burn."); l3.aoe = 2; l3.burn = 3;
+			AbilityLevel l1 = Lv(10, 1.3f, "3x3 blast. Grass burns for two unit turns."); l1.aoe = 1;
+			AbilityLevel l2 = Lv(14, 1.5f, "3x3 blast. Burns targets and grass for two turns."); l2.aoe = 1; l2.burn = 2;
+			AbilityLevel l3 = Lv(20, 1.7f, "3x3 inferno. Units burn for three turns, grass for two."); l3.aoe = 1; l3.burn = 3;
 			m["fireball"] = Make("fireball", "Fireball", Kind::Mag, 5, 1, 1, {l1, l2, l3});
 		}
 		{
@@ -920,6 +920,8 @@ bool Battle::Paint(int x, int z, Field f, int turns, int power, Team team, Field
 		turns = std::max(turns, t.fieldTurns);
 	if (t.water) t.blocked = after != Field::Ice;
 	t.field = after;
+	t.fireball = false;
+	t.freshCaster = -1;
 	t.fieldTurns = after == Field::None ? 0 : turns;
 	t.fieldPower = after == Field::None ? 0 : power;
 	t.fieldTeam = team;
@@ -927,14 +929,18 @@ bool Battle::Paint(int x, int z, Field f, int turns, int power, Team team, Field
 	return true;
 }
 
-std::vector<FieldChange> Battle::AgeFields()
+std::vector<FieldChange> Battle::AgeFields(int endingUnit)
 {
 	std::vector<FieldChange> gone;
 	for (int z = 0; z < D; ++z)
 		for (int x = 0; x < W; ++x)
 		{
 			Tile& t = tiles[z][x];
-			if (t.field == Field::None || --t.fieldTurns > 0) continue;
+			if (t.field == Field::None) continue;
+			const bool fresh = endingUnit >= 0 && t.freshCaster == endingUnit;
+			t.freshCaster = -1;
+			if (fresh || --t.fieldTurns > 0) continue;
+			t.fireball = false;
 			if (t.water && UnitAt(x, z)) { t.fieldTurns = 1; continue; }
 			if (t.water) t.blocked = true;
 			gone.push_back(FieldChange{x, z, t.field, Field::None});
@@ -1327,6 +1333,13 @@ std::vector<Step> Battle::AoeTiles(const Resolved& ab, int tx, int tz) const
 		}
 		return out;
 	}
+	if (ab.id == "fireball")
+	{
+		for (int z = tz - 1; z <= tz + 1; ++z)
+			for (int x = tx - 1; x <= tx + 1; ++x)
+				if (InBounds(x, z)) out.push_back({x, z});
+		return out;
+	}
 	if (ab.aoe <= 0) { out.push_back({tx, tz}); return out; }
 	for (int z = 0; z < D; ++z)
 		for (int x = 0; x < W; ++x)
@@ -1602,7 +1615,9 @@ ActionResult Battle::Perform(Unit& caster, const Resolved& ab, int tx, int tz)
 	{
 		res.combo=id=="fireball"?"sacred":"cathedral";
 		for (Unit& ally : units)
-			if (ally.alive && ally.team==caster.team && Manh(tx,tz,ally.x,ally.z)<=1)
+			if (ally.alive && ally.team==caster.team && (id=="fireball"
+				? std::max(std::abs(tx-ally.x),std::abs(tz-ally.z))<=1
+				: Manh(tx,tz,ally.x,ally.z)<=1))
 			{
 				if (id=="fireball") ally.st.burn=ally.st.burnDmg=ally.st.slow=ally.st.prison=0;
 				else ally.st.barrier=std::max(ally.st.barrier,12);
@@ -1765,7 +1780,13 @@ ActionResult Battle::Perform(Unit& caster, const Resolved& ab, int tx, int tz)
 	{
 		auto paint = [&](int x, int z, Field f, int turns, int power) {
 			FieldChange c;
-			if (Paint(x, z, f, turns, power, caster.team, &c)) res.fields.push_back(c);
+			if (!Paint(x, z, f, turns, power, caster.team, &c)) return;
+			if (ab.id == "fireball" && c.after == Field::Fire)
+			{
+				tiles[z][x].fireball = true;
+				tiles[z][x].freshCaster = caster.id;
+			}
+			res.fields.push_back(c);
 		};
 		if (ab.id == "sunfall")
 		{
@@ -1774,7 +1795,7 @@ ActionResult Battle::Perform(Unit& caster, const Resolved& ab, int tx, int tz)
 		else if (ab.id == "tempest" || ab.id == "winterhold")
 			for (const Step& s : AoeTiles(ab, tx, tz)) paint(s.x, s.z, Field::Ice, ICE_TURNS, 0);
 		else if (ElementFX(ab.id) == "fireball")
-			for (const Step& s : FieldFootprint(ab, caster, tx, tz)) paint(s.x, s.z, Field::Fire, FIRE_TURNS, std::max(2, RoundI(caster.ma * .25f)));
+			for (const Step& s : FieldFootprint(ab, caster, tx, tz)) paint(s.x, s.z, Field::Fire, ab.id == "fireball" ? FIREBALL_TURNS : FIRE_TURNS, std::max(2, RoundI(caster.ma * .25f)));
 		else if (ab.id == "bomb")
 			paint(tx, tz, Field::Fire, BOMB_FIRE_TURNS, std::max(2, RoundI(caster.pa * .25f)));
 		else if (id=="hallow" || id=="celestial" || ab.id == "sanctuary" || ab.id == "haven")
@@ -1878,7 +1899,7 @@ std::vector<Hit> Battle::EndTurn(Unit& u, bool moved, bool acted)
 	if (u.alive) FaceNearestFoe(u);
 	u.ct -= (moved && acted) ? 100.f : (moved || acted) ? 80.f : 60.f;
 	u.ct = std::min(u.ct, 60.f);
-	AgeFields();
+	AgeFields(u.id);
 	if (u.st.prison) --u.st.prison;
 	std::vector<Hit> bolts;
 	for (int z = 0; z < D; ++z)

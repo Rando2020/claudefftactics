@@ -52,6 +52,7 @@ public:
 	void Tick(float Dt);
 
 	// Plays a cast. Land(i) is called when hit i connects. Returns how long the whole thing takes.
+	float SquareFire(const FSFFxCast& C, float Size, TFunction<void(int32)> Land, TFunction<bool()> Impact);
 	float Play(const FSFFxCast& C, TFunction<void(int32)> Land);
 	void Materialize(const TArray<FVector3f>& Pts, const TArray<FLinearColor>& Cols, float Size, const FVector3f& Feet, bool bPlayer);
 	void Dissolve(const TArray<FVector3f>& Pts, const TArray<FLinearColor>& Cols, float Size, const FVector3f& Feet);

@@ -37,3 +37,15 @@ In a development build, press **F8 on the title screen**. For standalone playbac
 The lab uses current stage models as stand-ins on the central tiles. It does not spend resources, apply damage, grant XP or change terrain rules. Some enemies may use another model when absent from the stage. Chain and piercing attacks use multiple targets up to the number of available models. The test compares callbacks against these fixtures. Check range, AI, environmental interactions and legal targeting separately in battle.
 
 Direct flags include `-FXLab -FXSkill=fireball -FXRank=2`, `-FXCapture`, and `-FXSuite -ExitAfterPreview`. Review logs in Saved/Logs and images in Saved/Screenshots. The existing -SkillPreview sequence remains available.
+
+## Fireball in combat
+
+All ranks hit a 3x3 square clipped to the board. Notches mark tiles that can ignite.
+Ground fire lasts two full unit turns after the cast. Unit Burn depends on rank.
+In FX Lab, press **N** to age the simulated tiles. Recording advances them automatically.
+
+For a development smoke test launch Splatfall.uproject through UnrealEditor with
+-game -FireballCombatTest -FXCapture -UseFixedTimeStep -FPS=30 -NoSound.
+This places three enemies on Ember Ridge, targets Fireball through the combat controls,
+checks MP, damage and expiry, saves six frames in Saved/Screenshots/WindowsEditor and exits.
+Run with -FXNoParticles -NullRHI instead of capture to check gameplay without rendering.
