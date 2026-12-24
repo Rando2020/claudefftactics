@@ -305,13 +305,13 @@ void ASFHUD::StatusStats(ASFBattleManager* M, float X, float Y, float W)
 	const FLinearColor Team = U.team == sf::Team::Player ? Ally : Foe;
 	for (int32 k = 0; k < 2; ++k) // a small plinth
 	{
-		const float Rw = (88.f - k * 9.f) * s, Rh = Rw * .36f;
+		const float Rw = (76.f - k * 8.f) * s, Rh = Rw * .36f;
 		const FLinearColor Pc = k == 0 ? WithA(Team, .55f) : FLinearColor(.03f, .032f, .04f, 1.f);
 		TArray<FVector2D> P;
 		for (int32 a = 0; a < 24; ++a) P.Add(FVector2D(Fx + FMath::Cos(a * UE_TWO_PI / 24.f) * Rw, Fy + FMath::Sin(a * UE_TWO_PI / 24.f) * Rh));
 		for (int32 a = 1; a < 23; ++a) Tri(P[0], P[a], P[a + 1], Pc);
 	}
-	DrawFigure(U.cls, Fx, Fy + 6.f * s, 196.f * s, U.alive ? FLinearColor::White : FLinearColor(.3f, .3f, .35f, .8f));
+	DrawFigure(U.cls, Fx, Fy + 6.f * s, (U.cls == "brute" ? 126.f : 146.f) * s, U.alive ? FLinearColor::White : FLinearColor(.3f, .3f, .35f, .8f));
 }
 
 // ------------------------------------------------------------------ equipment

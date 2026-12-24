@@ -485,21 +485,19 @@ void ASFBattleManager::RunTour()
 	Shot(12.6f, TEXT("06_enemy"));
 	After(13.f, [this] { Status.Sel = StatusRows() - 1; StatusConfirm(); });
 	Shot(17.5f, TEXT("07_battle"));
-	After(18.f, [this] {
-		if (ASFCameraPawn* Cam = CameraPawn()) { Cam->Zoom(.5f); Cam->FocusOn(UnitWorld(FMath::Max(0, Active))); }
-	});
+	auto Close = [this](int32 Idx, float Zoom) {
+		if (ASFCameraPawn* Cam = CameraPawn()) { Cam->Zoom(Zoom); Cam->FocusOn(UnitWorld(Idx) + FVector(0.f, 0.f, 60.f)); }
+	};
+	After(18.f, [this, Close] { for (int32 i = 0; i < UnitActors.Num(); ++i) UnitActors[i]->SetFacing(i % 2, 1 - i % 2); Close(0, .42f); });
 	Shot(19.5f, TEXT("08_close"));
-	After(20.f, [this] {
-		for (int32 i = 0; i < UnitActors.Num(); ++i)
-		{
-			if (i % 3 == 0) UnitActors[i]->Lunge(UnitActors[i]->GetActorLocation() + FVector(100, 0, 0));
-			else if (i % 3 == 1) UnitActors[i]->Cast(1.f, true);
-			else UnitActors[i]->Flash();
-		}
-	});
-	Shot(20.3f, TEXT("09_action"));
-	After(21.5f, [this] { if (ASFCameraPawn* Cam = CameraPawn()) Cam->RotateStep(2); });
-	Shot(23.5f, TEXT("10_behind"));
+	After(20.f, [this] { UnitActors[0]->Lunge(UnitActors[0]->GetActorLocation() + FVector(0, 100, 0)); UnitActors[1]->Cast(1.f, true); UnitActors[2]->Cast(1.f, false); });
+	Shot(20.2f, TEXT("09_action_a"));
+	Shot(20.42f, TEXT("09_action_b"));
+	Shot(20.75f, TEXT("09_action_c"));
+	After(21.5f, [this, Close] { Close(static_cast<int32>(UnitActors.Num()) - 1, 1.f); });
+	Shot(23.5f, TEXT("10_enemy"));
+	After(24.f, [this, Close] { UnitActors[0]->SetMood(true, false); Close(0, 1.f); if (ASFCameraPawn* Cam = CameraPawn()) Cam->RotateStep(2); });
+	Shot(26.f, TEXT("10_behind"));
 #endif
 }
 

@@ -348,8 +348,8 @@ static TWeakObjectPtr<UMaterialInterface> CachedGlow;
 static const TCHAR* FieldPackage = TEXT("/Game/Splatfall/Materials/M_TileField2");
 static const TCHAR* FieldObject = TEXT("/Game/Splatfall/Materials/M_TileField2.M_TileField2");
 static TWeakObjectPtr<UMaterialInterface> CachedField;
-static const TCHAR* PuppetPackage = TEXT("/Game/Splatfall/Materials/M_Puppet1");
-static const TCHAR* PuppetObject = TEXT("/Game/Splatfall/Materials/M_Puppet1.M_Puppet1");
+static const TCHAR* PuppetPackage = TEXT("/Game/Splatfall/Materials/M_Puppet2");
+static const TCHAR* PuppetObject = TEXT("/Game/Splatfall/Materials/M_Puppet2.M_Puppet2");
 static TWeakObjectPtr<UMaterialInterface> CachedPuppet;
 static const TCHAR* RingPackage = TEXT("/Game/Splatfall/Materials/M_UnitRing1");
 static const TCHAR* RingObject = TEXT("/Game/Splatfall/Materials/M_UnitRing1.M_UnitRing1");
@@ -882,7 +882,7 @@ float3 art = Texture2DSampleBias(Sheet, SheetSampler, UV, -0.6).rgb;
 float3 c = lerp(VC, art * VC, VA);
 // the scene's bloom and film curve lift everything; push the art back to the contrast it was drawn with
 float l = dot(c, float3(0.299, 0.587, 0.114));
-c = pow(max(lerp(l.xxx, c, 1.14), 0.0), 1.18);
+c = pow(max(lerp(l.xxx, c, 1.12), 0.0), 1.08) * 1.06;
 c = lerp(c, Flash.rgb, Flash.a);
 return float4(c * Tint.rgb, 1.0);
 )HLSL");
@@ -1223,7 +1223,7 @@ void EnsureAssets()
 	{
 		UPackage* Pkg = CreatePackage(PuppetPackage);
 		Pkg->FullyLoad();
-		UMaterial* M = BuildUnitMaterial(Pkg, TEXT("M_Puppet1"), RF_Public | RF_Standalone, false);
+		UMaterial* M = BuildUnitMaterial(Pkg, TEXT("M_Puppet2"), RF_Public | RF_Standalone, false);
 		SaveAsset(Pkg, M);
 	}
 	if (!LoadObject<UMaterialInterface>(nullptr, RingObject, nullptr, LOAD_NoWarn | LOAD_Quiet))

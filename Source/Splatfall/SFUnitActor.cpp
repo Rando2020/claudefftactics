@@ -158,7 +158,7 @@ namespace
 {
 constexpr float KnightCm = 154.f;    // a knight stands about a tile and a half
 constexpr float CardStretch = 1.2f;  // the camera looks down 36 degrees; upright figures are stretched to read at full height
-constexpr float InkCm = 1.5f;
+constexpr float InkCm = .75f;
 } // namespace
 
 void ASFUnitActor::SetupPuppet(const sf::Unit& U)

@@ -330,7 +330,7 @@ void SFPuppet::Build(const FSFPuppetData& D, const FSFPose& P, float Yaw, float 
 		if (i < Nb)
 		{
 			const float L = static_cast<float>(FMath::Abs(Nn.Y)) * .5f + static_cast<float>(FMath::Max(0., (Nn.Y < 0. ? -Nn : Nn) | Light)) * .5f;
-			const uint8 S = static_cast<uint8>(FMath::Clamp(168.f + 87.f * FMath::Min(1.f, L * 1.25f), 0.f, 255.f));
+			const uint8 S = static_cast<uint8>(FMath::Clamp(196.f + 59.f * FMath::Min(1.f, L * 1.25f), 0.f, 255.f));
 			Out.Col[i] = FColor(S, S, FMath::Min(255, S + 6), 255);
 		}
 		else
@@ -344,7 +344,7 @@ void SFPuppet::Build(const FSFPuppetData& D, const FSFPose& P, float Yaw, float 
 		const FVector2D Dir = Flat.GetSafeNormal();
 		const float Edge = FMath::Clamp(static_cast<float>(Flat.Size()) * 1.6f, 0.f, 1.f);
 		const float Sg = i < Nb && Nn.Y < -.15 ? 0.f : 1.f; // the far side doesn't need one
-		Out.Pos[N + i] = Out.Pos[i] + FVector(Dir.X * Ink * Edge * Sg, -2.6 - Ink, Dir.Y * Ink * Edge * Sg);
+		Out.Pos[N + i] = Out.Pos[i] + FVector(Dir.X * Ink * Edge * Sg, -3.2, Dir.Y * Ink * Edge * Sg);
 		Out.Nrm[N + i] = Nn;
 		Out.Col[N + i] = FColor(6, 3, 3, 0);
 	});
