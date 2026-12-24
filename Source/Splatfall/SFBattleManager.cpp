@@ -543,8 +543,9 @@ void ASFBattleManager::RunPerf()
 		{TEXT("first turns, later"), TEXT(""), TEXT("")},
 		{TEXT("everything on"), TEXT(""), TEXT("")},
 		{TEXT("everything on, repeat"), TEXT(""), TEXT("")},
+		{TEXT("fast light refresh"), TEXT("r.LumenScene.SurfaceCache.CardCaptureRefreshFraction 0.125"), TEXT("r.LumenScene.SurfaceCache.CardCaptureRefreshFraction 0.02")},
 		{TEXT("no characters"), TEXT("SF.Units 0"), TEXT("SF.Units 1")},
-		{TEXT("no scenery or grass"), TEXT("SF.Props 0"), TEXT("SF.Props 1")},
+		{TEXT("no trees or rocks"), TEXT("SF.Props 0"), TEXT("SF.Props 1")},
 		{TEXT("no spells or fire"), TEXT("SF.Fields 0"), TEXT("SF.Fields 1")},
 		{TEXT("no HUD"), TEXT("showflag.HUD 0"), TEXT("showflag.HUD 1")},
 		{TEXT("no shadows"), TEXT("showflag.DynamicShadows 0"), TEXT("showflag.DynamicShadows 1")},
@@ -841,25 +842,34 @@ void ASFBattleManager::BuildBoard()
 	SFEnvironment::FKit Kit(bFrost, bAbbey);
 	// Author scenery in 100-unit cells, scale XY once on the finished mesh.
 	const FVector KitScale(TileSize / 100.f, TileSize / 100.f, 1.f);
-	auto Prop = [this](UStaticMesh* Mesh, const FVector& At, const FRotator& Rot, const FVector& Scale, const FLinearColor& Color, bool bShadow = true) {
-		UStaticMeshComponent* C = NewObject<UStaticMeshComponent>(this);
-		C->SetStaticMesh(Mesh);
-		C->SetupAttachment(RootComponent);
-		C->SetRelativeLocation(At);
-		C->SetRelativeRotation(Rot);
-		C->SetRelativeScale3D(Scale);
-		C->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-		C->SetCastShadow(bShadow);
-		C->SetRenderCustomDepth(bShadow); // pixel-sprite pass; grass tufts and pebbles are too small for an outline
-		C->SetCustomDepthStencilValue(1);
-		if (BaseMaterial)
+	// Grass blades and flowers: one instanced component per mesh and colour. As separate objects they cost more than the board.
+	TArray<TPair<uint32, UInstancedStaticMeshComponent*>> Tufts;
+	auto Prop = [this, &Tufts](UStaticMesh* Mesh, const FVector& At, const FRotator& Rot, const FVector& Scale, const FLinearColor& Color) {
+		const uint32 Key = HashCombine(GetTypeHash(Mesh), GetTypeHash(Color));
+		UInstancedStaticMeshComponent* C = nullptr;
+		for (const TPair<uint32, UInstancedStaticMeshComponent*>& Pair : Tufts)
+			if (Pair.Key == Key) C = Pair.Value;
+		if (!C)
 		{
-			UMaterialInstanceDynamic* M = UMaterialInstanceDynamic::Create(BaseMaterial, this);
-			M->SetVectorParameterValue(TEXT("Color"), Color);
-			C->SetMaterial(0, M);
+			C = NewObject<UInstancedStaticMeshComponent>(this);
+			C->SetStaticMesh(Mesh);
+			C->SetupAttachment(RootComponent);
+			C->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+			C->SetCastShadow(false);
+			C->SetCanEverAffectNavigation(false);
+			C->bAffectDynamicIndirectLighting = false; // too small to bounce light anyone would notice
+			C->SetVisibleInRayTracing(false);
+			if (BaseMaterial)
+			{
+				UMaterialInstanceDynamic* M = UMaterialInstanceDynamic::Create(BaseMaterial, this);
+				M->SetVectorParameterValue(TEXT("Color"), Color);
+				C->SetMaterial(0, M);
+			}
+			C->RegisterComponent();
+			AddInstanceComponent(C);
+			Tufts.Emplace(Key, C);
 		}
-		C->RegisterComponent();
-		AddInstanceComponent(C);
+		C->AddInstance(FTransform(Rot, At, Scale), false);
 	};
 
 	const float Base = 700.f; // tall cliff walls, so the board reads as a diorama floating in the haze
@@ -927,12 +937,12 @@ void ASFBattleManager::BuildBoard()
 						const FVector P = Center + KitScale * FVector(R.FRandRange(-38, 38), R.FRandRange(-38, 38), 6);
 						for (int32 b = 0; b < 3; ++b)
 							Prop(ConeMesh, P + FVector(b * 4 - 4, (b % 2) * 4, 0), FRotator(R.FRandRange(-18, 18), 0, R.FRandRange(-18, 18)), FVector(.05f, .05f, .16f),
-								bFrost ? FLinearColor(.18f, .23f, .25f) : FLinearColor(.12f, .4f + b * .06f, .08f), false);
+								bFrost ? FLinearColor(.18f, .23f, .25f) : FLinearColor(.12f, .4f + b * .06f, .08f));
 					}
 					if (!bFrost && K == ESFTerrain::Lush)
 						for (int32 f = 0; f < 3; ++f)
 							Prop(SphereMesh, Center + KitScale * FVector(R.FRandRange(-40, 40), R.FRandRange(-40, 40), 4), FRotator::ZeroRotator, FVector(.06f),
-								f % 2 ? FLinearColor(1.f, .92f, .45f) : FLinearColor(1.f, .55f, .7f), false);
+								f % 2 ? FLinearColor(1.f, .92f, .45f) : FLinearColor(1.f, .55f, .7f));
 				}
 				else
 				{
