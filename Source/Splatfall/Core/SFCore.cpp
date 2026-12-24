@@ -39,10 +39,10 @@ struct ClassDef
 const std::map<std::string, ClassDef>& Classes()
 {
 	static const std::map<std::string, ClassDef> C = {
-		{"knight", {"Knight", 46, 24, 13, 3, 7, 3, 8, 4, 3, 1.f, {"shockwave", "guard", "runeblade", "bash", "intercept", "cleave", "iron", "rush", "breakarmor", "sentinel", "split", "lionheart", "eternal", "heavenfall", "wrath", "trinity", "leap", "earthbreaker", "bastion", "prismatic"}}},
-		{"mage", {"Arcanist", 28, 48, 5, 15, 3, 8, 7, 3, 2, 1.f, {"fireball", "frost", "chain", "cinder", "rime", "fulgur", "flare", "whiteout", "staticarc",
+		{"knight", {"Knight", 46, 24, 13, 3, 7, 3, 8, 4, 3, 1.f, {"shockwave", "guard", "runeblade", "anchorfall", "bash", "intercept", "cleave", "iron", "rush", "breakarmor", "sentinel", "split", "lionheart", "eternal", "heavenfall", "wrath", "trinity", "leap", "earthbreaker", "bastion", "prismatic"}}},
+		{"mage", {"Arcanist", 28, 48, 5, 15, 3, 8, 7, 3, 2, 1.f, {"fireball", "frost", "chain", "stormdebt", "cinder", "rime", "fulgur", "flare", "whiteout", "staticarc",
 			"firewall", "detonate", "prison", "icewall", "beacon", "conduction", "thermal", "tempest", "sunfall", "winterhold", "thundercrown"}}},
-		{"cleric", {"Cleric", 34, 40, 7, 12, 4, 8, 6, 4, 2, 1.f, {"renewal", "sunlance", "sanctuary", "mend", "purify", "protect", "shell", "radiance", "hallow", "veil", "rebirth", "seraph", "celestial", "revelation", "trinity", "daybreak", "judgment", "haven"}}},
+		{"cleric", {"Cleric", 34, 40, 7, 12, 4, 8, 6, 4, 2, 1.f, {"renewal", "sunlance", "sanctuary", "sunthread", "mend", "purify", "protect", "shell", "radiance", "hallow", "veil", "rebirth", "seraph", "celestial", "revelation", "trinity", "daybreak", "judgment", "haven"}}},
 		{"goblin", {"Goblin", 34, 12, 11, 0, 4, 2, 9, 4, 3, .86f, {"bomb"}}},
 		{"brute", {"Ogre Brute", 56, 12, 16, 0, 8, 2, 5, 3, 2, 1.22f, {"slam"}}},
 		{"hexer", {"Hexer", 34, 50, 5, 13, 3, 7, 7, 3, 2, 1.f, {"voidbolt", "hex"}}},
@@ -260,6 +260,9 @@ const std::map<std::string, Ability>& Abilities()
 		m["split"].line = true;
 		m["rush"].line = true;
 		for (auto id : {"bash","rush","cleave","split","breakarmor","wrath","heavenfall","lionheart"}) m[id].hitMin = 100;
+		m["anchorfall"]=Make("anchorfall","Anchor Fall",Kind::Phys,2,1,0,{Lv(6,1.25f,"Strike and steal 20 CT. Gain 6 barrier against Broken foes.")});
+		m["stormdebt"]=Make("stormdebt","Storm Debt",Kind::Mag,4,1,0,{Lv(7,1.45f,"Drain a Charged foe for 5 MP and inflict Slow for two turns.")});
+		m["sunthread"]=Make("sunthread","Sun Thread",Kind::Heal,4,0,0,{Lv(6,1.15f,"Heal and weave a 4 HP ward. Extinguish Burn to double the ward.")});
 		return m;
 	}();
 	return A;
@@ -358,7 +361,10 @@ bool Battle::CanEquip(const Unit& u, const Item& it)
 void Battle::RefreshStats(Unit& u)
 {
 	Stats t = u.base;
-	u.fireproof = u.sureFooted = false;
+	if (u.job.passive=="steadfast") t.def+=2;
+	if (u.job.passive=="deepwell") { t.mp+=8; t.ma+=1; }
+	if (u.job.passive=="dawnstep") { t.move++; t.mdef++; }
+	u.fireproof=false; u.sureFooted=u.job.passive=="steadfast";
 	for (const std::string& id : u.gear)
 		if (const Item* it = FindItem(id))
 		{
@@ -472,6 +478,21 @@ Battle BuildBattle(uint32_t seed, const char* const* rows, const std::vector<std
 }
 } // namespace
 
+namespace
+{
+void ApplyJob(Unit& u)
+{
+	const auto& c=Classes().at(u.cls);
+	u.label=c.label;
+	u.base={c.hp,c.mp,c.pa,c.ma,c.def,c.mdef,c.spd,c.move,c.jump};
+	for (const auto& slot:Outfits().at(u.cls))
+		if (auto it=FindItem(slot)) AddStats(u.base,it->add,-1);
+	u.spells=c.spells;
+	if (!u.job.secondary.empty()) u.spells.push_back(u.job.secondary);
+	Battle::RefreshStats(u);
+	u.hp=u.hpMax; u.mp=u.mpMax; u.ct=u.spd*3.f;
+}
+}
 Battle Battle::Demo(uint32_t seed)
 {
 	std::vector<std::pair<int, int>> trees;
@@ -502,7 +523,16 @@ Battle Battle::FromStage(const Stage& s, uint32_t seed, const PartyXP* xp, const
 			if (u.team != Team::Player) continue;
 			auto it = xp->find(u.name);
 			if (it != xp->end())
+				{
 				u.job = it->second;
+				if (!u.job.primary.empty()) u.cls=u.job.primary;
+				if (!u.job.primary.empty() || !u.job.secondary.empty() || !u.job.passive.empty())
+				{
+					for (auto& slot:u.gear)
+						if (auto item=FindItem(slot); item && !CanEquip(u,*item)) slot.clear();
+					ApplyJob(u);
+				}
+			}
 		}
 	if (gear)
 		for (Unit& u : b.units)
@@ -951,6 +981,9 @@ bool Battlefield(const std::string& id)
 
 std::string ElementFX(const std::string& id)
 {
+	if (id=="anchorfall") return "shockwave";
+	if (id=="stormdebt") return "voidbolt";
+	if (id=="sunthread") return "renewal";
 	if (id=="bash") return "shockwave";
 	if (id=="intercept") return "guard";
 	if (id=="cleave") return "runeblade";
@@ -1066,6 +1099,89 @@ bool Battle::Prerequisite(const Unit& u, const std::string& id) const
 	if (!Ultimate(id)) return true;
 	const auto element = ElementFX(id);
 	return SpellLv(u,element) >= 3 || (SpellLv(u,element) >= 2 && Linked(u,element));
+}
+
+std::vector<TrainingRow> Training(const Battle& b,const Unit& u,int page)
+{
+	std::vector<TrainingRow> rows;
+	if (u.team!=Team::Player) return rows;
+	struct School { const char *key,*name,*perk,*title,*effect,*links[3]; };
+	const School schools[]={
+		{"knight","Knight","steadfast","Steadfast","+2 DEF and sure footing on ice",{"bulwark","aegis","onslaught"}},
+		{"mage","Black Mage","deepwell","Deep Well","+8 MP and +1 magic",{"steam","sleet","plasma"}},
+		{"cleric","White Mage","dawnstep","Dawn Step","+1 movement and +1 magic defense",{"grace","vigil","refuge"}}};
+	if (page==3 || page==4) rows.push_back({"","Unequip","Leave this slot open.","",true});
+	for (const auto& school:schools)
+	{
+		const auto& c=Classes().at(school.key);
+		const bool current=u.cls==school.key;
+		const bool known=u.job.learned.count(school.perk)>0;
+		if (page==1) rows.push_back({school.key,school.name,
+			"Standard kit   HP "+std::to_string(c.hp)+"   MP "+std::to_string(c.mp)+"   Attack "+std::to_string(c.pa)+"   Magic "+std::to_string(c.ma),
+			current?"Active":"Change",!current});
+		if ((page==2 && current && !known) || (page==4 && known))
+			rows.push_back({school.perk,school.title,school.effect,known?(u.job.passive==school.perk?"Active":"Equip"):"20 JP   Passive",known || u.job.jp>=20});
+		if (page==2 && current)
+		{
+			auto ids=c.spells;
+			ids.insert(ids.end(),school.links,school.links+3);
+			for (const auto& id:ids)
+			{
+				int cost=b.LearnCost(u,id), rank=b.SpellLv(u,id);
+				const bool link=Mastery(id), ready=b.Prerequisite(u,id);
+				std::string name=id, detail="Master both linked skills at rank II. Refund 2 MP per linked cast.";
+				if (!link)
+				{
+					const auto& a=Abilities().at(id);
+					name=a.name;
+					if (a.levels.size()>1) name+="   "+std::to_string(rank+(cost?1:0));
+					const auto& level=a.levels.at(cost?rank:rank-1);
+					detail=std::to_string(level.mp)+" MP   "+level.desc;
+				}
+				else
+				{
+					name[0]=char(name[0]-'a'+'A');
+					int pair=id==school.links[0]?0:id==school.links[1]?1:2;
+					detail=Abilities().at(c.spells[pair]).name+" II + "+Abilities().at(c.spells[(pair+1)%3]).name+" II. Refund 2 MP per linked cast.";
+				}
+				if (!ready && !link) detail=id=="trinity"?"Requires Prismatic Execution or Judgment for this job.":"Requires "+Abilities().at(ElementFX(id)).name+" III or II with a link.";
+				rows.push_back({id,name,detail,!cost?"Learned":!ready?"Locked":std::to_string(cost)+" JP",cost>0 && ready && u.job.jp>=cost});
+			}
+		}
+		if (page==3 && !current)
+			for (const auto& id:c.spells)
+			{
+				const auto& a=Abilities().at(id);
+				if (!u.job.learned.count(id) || Ultimate(id) || Battlefield(id) || FocusCost(id)) continue;
+				rows.push_back({id,a.name,std::string(school.name)+"   "+a.levels.at(b.SpellLv(u,id)-1).desc,u.job.secondary==id?"Active":"Equip",true});
+			}
+	}
+	return rows;
+}
+
+bool Train(Battle& b,Unit& u,PartyGear& gear,int page,int row)
+{
+	const auto rows=Training(b,u,page);
+	if (row<0 || row>=int(rows.size()) || !rows[row].enabled) return false;
+	const auto& id=rows[row].id;
+	if (page==1)
+	{
+		u.cls=u.job.primary=id;
+		const auto& list=Classes().at(id).spells;
+		if (std::find(list.begin(),list.end(),u.job.secondary)!=list.end()) u.job.secondary.clear();
+		for (auto& slot:u.gear)
+			if (auto item=FindItem(slot); item && !Battle::CanEquip(u,*item)) { gear.bag.push_back(slot); slot.clear(); }
+	}
+	else if (page==2)
+	{
+		if (id!="steadfast" && id!="deepwell" && id!="dawnstep") return b.Learn(u,id);
+		u.job.jp-=20;
+		u.job.learned[id]=1;
+	}
+	else if (page==3) u.job.secondary=id;
+	else if (page==4) u.job.passive=id;
+	ApplyJob(u);
+	return true;
 }
 
 int Battle::LearnCost(const Unit& u, const std::string& id) const
@@ -1296,7 +1412,7 @@ std::vector<int> Battle::Affected(const Resolved& ab, const Unit& caster, int tx
 		list.erase(std::remove_if(list.begin(),list.end(),[&](int i) {
 			return (units[i].team == caster.team) == (ab.id == "judgment");
 		}),list.end());
-	if ((caster.cls=="knight" || caster.cls=="cleric") && ElementFX(ab.id)!=ab.id &&
+	if ((ab.id=="sunthread" || ab.id=="anchorfall" || ab.id=="stormdebt" || caster.cls=="knight" || caster.cls=="cleric") && ElementFX(ab.id)!=ab.id &&
 		ab.id!="radiance" && ab.id!="trinity" && !Ultimate(ab.id))
 	{
 		const bool aid=ab.kind==Kind::Heal || ab.kind==Kind::Buff;
@@ -1325,7 +1441,7 @@ std::vector<int> Battle::Affected(const Resolved& ab, const Unit& caster, int tx
 bool Battle::ValidTarget(const Resolved& ab, const Unit& caster, int tx, int tz) const
 {
 	if (!ab.lv || !InBounds(tx,tz) || !ReadyFocus(caster,ab.id)) return false;
-	if (ElementFX(ab.id)!=ab.id && (caster.cls=="knight" || caster.cls=="cleric"))
+	if (ElementFX(ab.id)!=ab.id && (ab.id=="sunthread" || ab.id=="anchorfall" || ab.id=="stormdebt" || caster.cls=="knight" || caster.cls=="cleric"))
 	{
 		const int distance=Manh(tx,tz,caster.x,caster.z);
 		if (distance<ab.minRange || distance>ab.range || (ab.line && tx!=caster.x && tz!=caster.z)) return false;
@@ -1543,6 +1659,11 @@ ActionResult Battle::Perform(Unit& caster, const Resolved& ab, int tx, int tz)
 		{
 			if (id=="rebirth") { u.alive=true; u.ct=0; u.st=Status{}; }
 			if (u.team==caster.team && (u.hp<u.hpMax || u.st.burn || u.st.prison || u.st.slow || u.st.broken)) earned=true;
+			if (id=="sunthread")
+			{
+				u.st.barrier=std::max(u.st.barrier,u.st.burn ? 8 : 4);
+				u.st.burn=u.st.burnDmg=0;
+			}
 			if (id=="seraph") u.st.protect=3;
 			if (id=="purify" || id=="seraph") u.st.broken=u.st.charged=u.st.burn=u.st.burnDmg=u.st.slow=u.st.prison=0;
 			if (ab.id == "daybreak") u.st.burn = u.st.burnDmg = u.st.slow = u.st.prison = 0;
@@ -1551,6 +1672,20 @@ ActionResult Battle::Perform(Unit& caster, const Resolved& ab, int tx, int tz)
 			u.hp = std::min(u.hpMax, u.hp + h.amount);
 			if (ab.regen > 0) { u.st.regen = ab.regen; u.st.regenAmt = RoundI(caster.ma * .5f); }
 			continue;
+		}
+		if (id=="anchorfall")
+		{
+			const float stolen=std::min(20.f,std::max(0.f,u.ct));
+			u.ct-=stolen;
+			caster.ct+=stolen;
+			if (u.st.broken) caster.st.barrier=std::max(6,caster.st.barrier);
+		}
+		if (id=="stormdebt" && u.st.charged)
+		{
+			u.st.charged=0;
+			u.st.slow=std::max(2,u.st.slow);
+			res.mpReturned=std::min(5,caster.mpMax-caster.mp);
+			caster.mp+=res.mpReturned;
 		}
 		if (id=="breakarmor" || id=="wrath") u.st.broken=3;
 		if (id=="judgment" && u.st.broken) res.combo="execution";

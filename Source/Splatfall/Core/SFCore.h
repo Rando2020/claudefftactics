@@ -133,6 +133,7 @@ const Item* FindItem(const std::string& id); // null for an empty slot
 struct JobProgress
 {
 	int jp = 0;
+	std::string primary, secondary, passive;
 	std::map<std::string, int> learned;
 };
 
@@ -265,6 +266,14 @@ struct PartyGear
 	std::map<std::string, std::vector<std::string>> worn;
 	std::vector<std::string> bag;
 };
+class Battle;
+struct TrainingRow
+{
+	std::string id, label, detail, state;
+	bool enabled;
+};
+std::vector<TrainingRow> Training(const Battle& b, const Unit& u, int page);
+bool Train(Battle& b, Unit& u, PartyGear& gear, int page, int row);
 PartyGear StartingGear(); // the bag a new run begins with; worn is empty, so everyone keeps their class outfit
 
 const std::map<std::string, Ability>& Abilities();

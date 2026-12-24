@@ -783,6 +783,23 @@ float FSFSpellFX::Play(const FSFFxCast& C, TFunction<void(int32)> Land)
 			const auto& H = Targets[Index];
 			const FVector Feet = FVector(H.Feet) * 100.;
 			const FVector Chest = FVector(H.Chest()) * 100.;
+			const bool AnchorHit=Skill==TEXT("anchorfall"), DebtHit=Skill==TEXT("stormdebt"), ThreadHit=Skill==TEXT("sunthread");
+			if (AnchorHit || DebtHit || ThreadHit)
+			{
+				const auto Hue=L(AnchorHit?TEXT("#ffad49"):DebtHit?TEXT("#ba83ff"):TEXT("#65ffcc"),2.6f);
+				Glyph(Up(H.Feet,.04f),.74f,Hue,.84f,DebtHit?-2.f:1.f);
+				if (AnchorHit) Shake(.19f);
+				for (int32 J=0;J<32;++J)
+				{
+					const float T=J/32.f, A=T*2.f*PI;
+					const FVector3f Out(FMath::Cos(A),FMath::Sin(A),0.f);
+					const FVector3f P=H.Feet+Out*(AnchorHit?.76f:DebtHit?.44f:.30f)+
+						FVector3f(0,0,AnchorHit?.09f:DebtHit?.65f+.21f*FMath::Sin(A*3.f):.1f+T*1.35f);
+					const FVector3f Axis=AnchorHit?Out:DebtHit?FVector3f(-Out.Y,Out.X,0):FVector3f(0,0,1);
+					Emit(FSplat(P).Delay(AnchorHit?.01f:T*.32f).Lifetime(.52f).Rad(.028f)
+						.Stretch(4.f,2,Axis).Color(Hue).Alpha(.9f).Fade(.04f,.36f));
+				}
+			}
 			const float Power = .8f + .13f * Rank;
 			const bool Fire = Skill == TEXT("fireball") || Skill == TEXT("bomb");
 			const bool Ice = Skill == TEXT("frost");
@@ -1072,6 +1089,9 @@ float FSFSpellFX::Play(const FSFFxCast& C, TFunction<void(int32)> Land)
 		return Start + 1.05f;
 	}
 	const FString& Id = C.Id;
+	if (Id == TEXT("stormdebt")) return Void(C,Land);
+	if (Id == TEXT("sunthread")) return Renewal(C,Land);
+	if (Id == TEXT("anchorfall")) return Melee(C,Land);
 	if (Id == TEXT("fireball")) return Fireball(C, Land);
 	if (Id == TEXT("frost")) return Frost(C, Land);
 	if (Id == TEXT("chain")) return Chain(C, Land);

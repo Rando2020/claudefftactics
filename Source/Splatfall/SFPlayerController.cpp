@@ -153,6 +153,11 @@ void ASFPlayerController::PlayerTick(float DeltaTime)
 	// the status screen has the whole keyboard and mouse while it's open
 	if (M->IsStatusOpen())
 	{
+		if (M->GetState()==ESFState::Prepare && WasInputKeyJustPressed(EKeys::J))
+		{
+			M->TrainingPage((M->GetStatus().Academy+1)%5);
+			return;
+		}
 		int32 Code = -1;
 		float Sx = 0.f, Sy = 0.f;
 		if (const ASFHUD* Hud = Cast<ASFHUD>(GetHUD()))
