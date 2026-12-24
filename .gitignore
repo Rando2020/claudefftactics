@@ -31,3 +31,5 @@ Tests/sftests*
 
 # Older copy of the original source drop (kept on disk, not tracked)
 /Splatfall/
+
+__pycache__/
