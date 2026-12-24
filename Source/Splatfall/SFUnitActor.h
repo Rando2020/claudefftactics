@@ -22,7 +22,8 @@ public:
 	virtual void Tick(float DeltaSeconds) override;
 
 	void Setup(const sf::Unit& U, float InHeight);
-	void PlayPath(const TArray<FVector>& Points);
+	// Slides (optional, one per point): glide that step fast and flat, still facing the same way, as on ice.
+	void PlayPath(const TArray<FVector>& Points, const TArray<bool>& Slides = TArray<bool>());
 	void SetFacing(int32 Fx, int32 Fz);
 	void Lunge(const FVector& Toward);
 	void Leap(const FVector& To, float Seconds = .6f, float Height = 240.f);
@@ -71,9 +72,11 @@ private:
 	float Height = 125.f;
 	bool bFloat = false;
 	float FacingYaw = 0.f;
+	int32 LastPoseStep = -1; // held-frame animation: the pose only changes on 12 fps steps
 	float Age = 0.f;
 
 	TArray<FVector> Path;
+	TArray<bool> PathSlide;
 	FVector SegFrom = FVector::ZeroVector;
 	float SegT = 0.f;
 

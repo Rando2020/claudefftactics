@@ -343,6 +343,9 @@ static TWeakObjectPtr<UMaterialInterface> CachedTile;
 static const TCHAR* GlowPackage = TEXT("/Game/Splatfall/Materials/M_TileHighlight");
 static const TCHAR* GlowObject = TEXT("/Game/Splatfall/Materials/M_TileHighlight.M_TileHighlight");
 static TWeakObjectPtr<UMaterialInterface> CachedGlow;
+static const TCHAR* FieldPackage = TEXT("/Game/Splatfall/Materials/M_TileField1");
+static const TCHAR* FieldObject = TEXT("/Game/Splatfall/Materials/M_TileField1.M_TileField1");
+static TWeakObjectPtr<UMaterialInterface> CachedField;
 static const TCHAR* PixelPackage = TEXT("/Game/Splatfall/Materials/PP_PixelUnits");
 static const TCHAR* PixelObject = TEXT("/Game/Splatfall/Materials/PP_PixelUnits.PP_PixelUnits");
 static TWeakObjectPtr<UMaterialInterface> CachedPixel;
@@ -727,6 +730,134 @@ static UMaterial* BuildHighlight(UObject* Outer, FName Name, EObjectFlags Flags)
 	return M;
 }
 
+// Splat terrain painted on a tile: scorched ground with glowing cracks (Kind 0), a frost sheet (1), a golden consecration ring (2).
+// Per instance: Str (0..1 strength, fades as the field runs out), the tile centre in metres, and which of the four
+// neighbours carry the same field, so a patch of fire reads as one blob instead of a grid of squares.
+static const TCHAR* FieldHLSL = TEXT(R"HLSL(
+#define SFH(p) frac(sin(dot(p, float2(127.1, 311.7))) * 43758.5453)
+#define SFN(p) lerp(lerp(SFH(floor(p)), SFH(floor(p) + float2(1, 0)), smoothstep(0.0, 1.0, frac(p).x)), lerp(SFH(floor(p) + float2(0, 1)), SFH(floor(p) + float2(1, 1)), smoothstep(0.0, 1.0, frac(p).x)), smoothstep(0.0, 1.0, frac(p).y))
+float2 w = WP.xy / 100.0;
+float2 l = (w - float2(CX, CY)) / TileM + 0.5;
+float m = 1.0;
+m *= lerp(smoothstep(0.0, 0.22, 1.0 - l.x), 1.0, NPX);
+m *= lerp(smoothstep(0.0, 0.22, l.x), 1.0, NNX);
+m *= lerp(smoothstep(0.0, 0.22, 1.0 - l.y), 1.0, NPY);
+m *= lerp(smoothstep(0.0, 0.22, l.y), 1.0, NNY);
+float n = SFN(w * 2.7) * 0.5 + SFN(w * 6.1 + 4.3) * 0.3 + SFN(w * 13.7 + 9.1) * 0.2;
+float3 col = 0;
+float a = 0;
+if (Kind < 0.5)
+{
+	float shape = smoothstep(0.32, 0.6, m * 0.72 + n * 0.55);
+	float cr = 1.0 - smoothstep(0.0, 0.07, abs(SFN(w * 4.3 + 1.7) - 0.5));
+	float flick = 0.65 + 0.35 * sin(Time * 6.3 + n * 21.0);
+	float hot = smoothstep(0.58, 0.86, n);
+	col = lerp(float3(0.05, 0.025, 0.02), float3(3.4, 1.05, 0.22) * flick, saturate(cr * 0.9 + hot * 0.5));
+	a = shape * (0.6 + cr * 0.35) * Str;
+}
+else if (Kind < 1.5)
+{
+	float shape = smoothstep(0.3, 0.56, m * 0.78 + n * 0.4);
+	float frost = smoothstep(0.35, 0.85, n);
+	float cr = 1.0 - smoothstep(0.0, 0.03, abs(SFN(w * 3.6 + 3.7) - 0.5));
+	float glint = pow(saturate(sin(dot(w, float2(3.1, 1.7)) * 5.0 - Time * 1.4)), 28.0) * frost;
+	col = lerp(float3(0.5, 0.78, 1.0), float3(0.95, 1.0, 1.0), frost) * 1.15 + cr * float3(0.9, 1.3, 1.8) + glint * 2.0;
+	a = shape * (0.42 + frost * 0.25 + cr * 0.3) * Str;
+}
+else
+{
+	float2 d = l - 0.5;
+	float r = length(d) * 2.0;
+	float aa = max(fwidth(r), 0.01);
+	float ring = 1.0 - smoothstep(0.0, 0.035 + aa, abs(r - 0.66));
+	float inner = 1.0 - smoothstep(0.0, 0.02 + aa, abs(r - 0.44));
+	float rays = pow(saturate(cos(atan2(d.y, d.x) * 8.0 + Time * 0.6)), 24.0) * step(0.44, r) * step(r, 0.66);
+	float shape = smoothstep(0.25, 0.5, m * 0.8 + n * 0.25);
+	float pulse = 0.78 + 0.22 * sin(Time * 2.2 + n * 6.0);
+	float lines = ring + inner * 0.7 + rays * 0.8;
+	col = float3(1.0, 0.82, 0.42) * 0.7 + float3(1.7, 1.3, 0.55) * lines * pulse * 1.5;
+	a = shape * (0.2 + lines * 0.65 * pulse) * Str;
+}
+return float4(col, saturate(a));
+)HLSL");
+
+static UMaterial* BuildField(UObject* Outer, FName Name, EObjectFlags Flags)
+{
+	UMaterial* M = NewObject<UMaterial>(Outer, Name, Flags);
+	M->MaterialDomain = MD_Surface;
+	M->BlendMode = BLEND_Translucent;
+	M->SetShadingModel(MSM_Unlit);
+	bool bRecompile = false;
+	M->SetMaterialUsage(bRecompile, MATUSAGE_InstancedStaticMeshes);
+
+	auto* Cu = AddExpr<UMaterialExpressionCustom>(M);
+	Cu->Description = TEXT("TileField");
+	Cu->OutputType = CMOT_Float4;
+	Cu->Code = FieldHLSL;
+	Cu->Inputs.Reset();
+	auto AddIn = [Cu](const TCHAR* InName, UMaterialExpression* E) {
+		FCustomInput In;
+		In.InputName = InName;
+		In.Input.Expression = E;
+		Cu->Inputs.Add(In);
+	};
+	auto Scalar = [M](const TCHAR* InName, float Def) {
+		auto* V = AddExpr<UMaterialExpressionScalarParameter>(M);
+		V->ParameterName = InName;
+		V->DefaultValue = Def;
+		return V;
+	};
+	// per-instance data: 0 Str, 1 CX, 2 CY, 3..6 neighbours +X -X +Y -Y
+	auto Data = [M, &Scalar](int32 Index, const TCHAR* Fallback) -> UMaterialExpression* {
+		UMaterialExpression* E = AddExprOfClass(M, TEXT("/Script/Engine.MaterialExpressionPerInstanceCustomData"));
+		if (!E) return Scalar(Fallback, 0.f);
+		if (FNumericProperty* Prop = CastField<FNumericProperty>(E->GetClass()->FindPropertyByName(TEXT("DataIndex"))))
+			Prop->SetIntPropertyValue(Prop->ContainerPtrToValuePtr<void>(E), static_cast<int64>(Index));
+		return E;
+	};
+	AddIn(TEXT("WP"), AddExpr<UMaterialExpressionWorldPosition>(M));
+	AddIn(TEXT("Str"), Data(0, TEXT("StrFallback")));
+	AddIn(TEXT("CX"), Data(1, TEXT("CXFallback")));
+	AddIn(TEXT("CY"), Data(2, TEXT("CYFallback")));
+	AddIn(TEXT("NPX"), Data(3, TEXT("NPXFallback")));
+	AddIn(TEXT("NNX"), Data(4, TEXT("NNXFallback")));
+	AddIn(TEXT("NPY"), Data(5, TEXT("NPYFallback")));
+	AddIn(TEXT("NNY"), Data(6, TEXT("NNYFallback")));
+	AddIn(TEXT("Kind"), Scalar(TEXT("Kind"), 0.f));
+	AddIn(TEXT("TileM"), Scalar(TEXT("TileM"), 1.f));
+	AddIn(TEXT("Time"), AddExpr<UMaterialExpressionTime>(M));
+
+	auto* Rgb = AddExpr<UMaterialExpressionComponentMask>(M);
+	Rgb->Input.Expression = Cu;
+	Rgb->R = 1;
+	Rgb->G = 1;
+	Rgb->B = 1;
+	Rgb->A = 0;
+	auto* Alp = AddExpr<UMaterialExpressionComponentMask>(M);
+	Alp->Input.Expression = Cu;
+	Alp->R = 0;
+	Alp->G = 0;
+	Alp->B = 0;
+	Alp->A = 1;
+	UMaterialExpression* Emissive = Rgb;
+	if (UClass* EyeClass = FindObject<UClass>(nullptr, TEXT("/Script/Engine.MaterialExpressionEyeAdaptation")))
+	{
+		UMaterialExpression* Eye = NewObject<UMaterialExpression>(M, EyeClass);
+		Eye->Material = M;
+		M->GetExpressionCollection().AddExpression(Eye);
+		auto* Div = AddExpr<UMaterialExpressionDivide>(M);
+		Div->A.Expression = Rgb;
+		Div->B.Expression = Eye;
+		Emissive = Div;
+	}
+	UMaterialEditorOnlyData* ED = M->GetEditorOnlyData();
+	ED->EmissiveColor.Expression = Emissive;
+	ED->Opacity.Expression = Alp;
+	M->PreEditChange(nullptr);
+	M->PostEditChange();
+	return M;
+}
+
 // HD-2D characters: anything in custom stencil 1 (the units) is redrawn as chunky sprite pixels with a one-pixel ink outline,
 // the way Final Fantasy Resonance turns its 3D models into pixel art. Runs after tonemapping so the pixels stay crisp.
 static const TCHAR* PixelHLSL = TEXT(R"HLSL(
@@ -849,6 +980,17 @@ UMaterialInterface* TileHighlight()
 	return M;
 }
 
+UMaterialInterface* TileField()
+{
+	if (CachedField.IsValid()) return CachedField.Get();
+	UMaterialInterface* M = LoadObject<UMaterialInterface>(nullptr, FieldObject, nullptr, LOAD_NoWarn | LOAD_Quiet);
+#if WITH_EDITOR
+	if (!M) M = BuildField(GetTransientPackage(), TEXT("M_TileField_Transient"), RF_Transient);
+#endif
+	CachedField = M;
+	return M;
+}
+
 UMaterialInterface* PixelUnits()
 {
 	if (CachedPixel.IsValid()) return CachedPixel.Get();
@@ -892,6 +1034,13 @@ void EnsureAssets()
 		UPackage* Pkg = CreatePackage(GlowPackage);
 		Pkg->FullyLoad();
 		UMaterial* M = BuildHighlight(Pkg, TEXT("M_TileHighlight"), RF_Public | RF_Standalone);
+		SaveAsset(Pkg, M);
+	}
+	if (!LoadObject<UMaterialInterface>(nullptr, FieldObject, nullptr, LOAD_NoWarn | LOAD_Quiet))
+	{
+		UPackage* Pkg = CreatePackage(FieldPackage);
+		Pkg->FullyLoad();
+		UMaterial* M = BuildField(Pkg, TEXT("M_TileField1"), RF_Public | RF_Standalone);
 		SaveAsset(Pkg, M);
 	}
 	if (!LoadObject<UMaterialInterface>(nullptr, PixelObject, nullptr, LOAD_NoWarn | LOAD_Quiet))

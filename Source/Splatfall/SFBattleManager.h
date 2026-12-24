@@ -19,6 +19,9 @@ class APostProcessVolume;
 UENUM(BlueprintType)
 enum class ESFState : uint8
 {
+	Title,   // title screen over the first board
+	Story,   // a story beat before or after a battle
+	Results, // the score after a battle (or the ending)
 	Intro,
 	TurnStart,
 	Menu,
@@ -50,6 +53,16 @@ struct FSFPreview
 	FString Dir, Ability;
 };
 
+// What walking to the hovered tile will cost: fire on the way, a slide across ice.
+struct FSFMovePreview
+{
+	bool bValid = false;
+	int32 X = -1, Z = -1;
+	int32 FireDamage = 0;
+	bool bSlide = false;
+	bool bLethal = false;
+};
+
 // Terrain kinds the painted tile material and the tile info window know about.
 enum class ESFTerrain : uint8
 {
@@ -61,6 +74,17 @@ enum class ESFTerrain : uint8
 	Sand,
 	Water,
 	Count
+};
+
+// How the last battle went, for the results screen.
+struct FSFResults
+{
+	bool bVictory = false;
+	bool bEnding = false; // the last chapter is done
+	int32 Turns = 0;      // party turns taken
+	int32 Dealt = 0, Taken = 0, Healed = 0;
+	int32 Fallen = 0;     // party members knocked out
+	TArray<FString> LevelUps;
 };
 
 struct FSFFloater
@@ -120,6 +144,20 @@ public:
 
 	void ToggleMusic();
 
+	// ---- campaign flow: title, story beats, results
+	bool InScene() const { return State == ESFState::Title || State == ESFState::Story || State == ESFState::Results; }
+	void Advance();   // click / Enter on a scene
+	void SkipScene(); // Esc: skip the rest of a story beat
+	const sf::Stage& GetStage() const;
+	int32 GetStageIndex() const { return StageIndex; }
+	int32 GetStageCount() const;
+	bool StoryIsOutro() const { return bOutro; }
+	const sf::StoryLine* GetStoryLine() const;
+	int32 GetStoryIndex() const { return StoryIdx; }
+	float GetSceneAge() const { return SceneAge; }
+	int32 SpeakerUnit() const; // unit index of the current line's speaker, -1 for narration
+	const FSFResults& GetResults() const { return Results; }
+
 	// ---- input (from ASFPlayerController)
 	void HoverTile(int32 X, int32 Z);
 	void ClickTile(int32 X, int32 Z);
@@ -146,6 +184,9 @@ public:
 	const FString& GetMenuTitle() const { return MenuTitle; }
 	bool IsStatusOpen() const { return bStatus; }
 	const FSFPreview& GetPreview() const { return Preview; }
+	const FSFMovePreview& GetMovePreview() const { return MovePreview; }
+	// short description of the splat terrain on a tile ("Burning, 4 turns"), empty if none; Color gets its tint
+	FString FieldLabel(int32 X, int32 Z, FLinearColor& Color) const;
 	int32 GetHoverX() const { return HoverX; }
 	int32 GetHoverZ() const { return HoverZ; }
 	int32 GetFacingIndex() const { return FacingIdx; }
@@ -165,6 +206,12 @@ public:
 	bool UnitVisible(int32 Idx) const;
 
 private:
+	void StartStory(bool bInOutro);
+	void BeginBattle();
+	void ShowResults(bool bVictory);
+	void ReloadForNextBattle();
+	class USFGameInstance* Campaign() const;
+
 	void BuildBoard();
 	void SpawnUnits();
 	void SpawnLightingRig();
@@ -192,6 +239,17 @@ private:
 	FSFFxHit FxHit(int32 Idx) const;
 	ASFCameraPawn* CameraPawn() const;
 	TArray<FVector> PathWorld(const std::vector<sf::Step>& Path) const;
+	TArray<bool> PathSlides(const sf::Unit& U, const std::vector<sf::Step>& Path) const;
+	void MoveWithTerrain(int32 Idx, const std::vector<sf::Step>& Path); // animate, apply, report fire and ice
+	void UpdateMovePreview();
+
+	// splat terrain on the board: painted slabs plus living splats (embers, frost glints, holy motes)
+	void BuildFieldLayers();
+	void SyncFields(bool bFromSpell);
+	void TickFields(float Dt);
+	void RebuildFieldInstances();
+	void EmitFieldSplats(int32 Layer, int32 X, int32 Z, float Str, float Dt);
+	void FieldBurst(int32 X, int32 Z, int32 Layer);
 
 	sf::Battle Battle;
 	ESFState State = ESFState::Intro;
@@ -206,6 +264,16 @@ private:
 	int32 FacingIdx = 0;
 	bool bFacingChosen = false;
 	FSFPreview Preview;
+	FSFMovePreview MovePreview;
+	int32 StageIndex = 0;
+	bool bOutro = false;
+	int32 StoryIdx = 0;
+	float SceneAge = 0.f;   // time on the current scene / line (typewriter)
+	bool bReloading = false;
+	FSFResults Results;
+	TArray<int32> PathKeys, PathFireKeys; // move preview dots
+	TArray<float> FieldStr, FieldTarget;   // 3 layers (fire, ice, holy) x W x D, what the board shows
+	bool bFieldsDirty = false;
 	TArray<ESFTerrain> Terrain;
 	sf::Resolved Targeting;
 	sf::AIPlan Plan;
@@ -225,6 +293,9 @@ private:
 
 	UPROPERTY()
 	TArray<TObjectPtr<UInstancedStaticMeshComponent>> HighlightISMs; // move, range, aoe, cursor
+
+	UPROPERTY()
+	TArray<TObjectPtr<UInstancedStaticMeshComponent>> FieldISMs; // fire, ice, holy
 
 	UPROPERTY()
 	TArray<TObjectPtr<ASFUnitActor>> UnitActors;

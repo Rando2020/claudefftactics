@@ -340,6 +340,13 @@ void ASFHUD::DrawHUD()
 	UIScale = Canvas->ClipY / 1080.f;
 	HudTime += GetWorld() ? GetWorld()->GetDeltaSeconds() : 1.f / 60.f;
 	UpdatePortraits(M);
+	if (M->InScene())
+	{
+		if (M->GetState() == ESFState::Title) DrawTitle(M);
+		else if (M->GetState() == ESFState::Story) DrawStory(M);
+		else DrawResults(M);
+		return;
+	}
 
 	const sf::Battle& B = M->GetBattle();
 	const int32 ActiveIdx = M->GetActive();
@@ -425,6 +432,25 @@ void ASFHUD::DrawWorldOverlays(ASFBattleManager* M)
 			Tri(FVector2D(P.X - 8 * s, Yb - 10 * s), FVector2D(P.X + 8 * s, Yb - 10 * s), FVector2D(P.X, Yb + 2 * s), Gold);
 		}
 	}
+	// walking into fire or onto ice: say what it costs over the destination tile before you commit
+	const FSFMovePreview& Mv = M->GetMovePreview();
+	if (Mv.bValid && (Mv.FireDamage > 0 || Mv.bSlide))
+	{
+		const FVector P = Project(M->TileTop(Mv.X, Mv.Z) + FVector(0, 0, 60));
+		if (P.Z > 0.f)
+		{
+			float Y = P.Y - 30.f * s;
+			auto Chip = [&](const FString& Text, const FLinearColor& Col) {
+				const float Px = 26.f * s;
+				const FVector2D Sz = Measure(Text, Serif(), Px);
+				FadeH(P.X - Sz.X * .5f - 14.f * s, Y - 3.f * s, Sz.X + 28.f * s, Sz.Y + 6.f * s, Ink, .8f, .8f);
+				Outlined(Text, P.X - Sz.X * .5f, Y, Serif(), Px, Col);
+				Y -= Sz.Y + 10.f * s;
+			};
+			if (Mv.FireDamage > 0) Chip(FString::Printf(TEXT("Fire  -%d%s"), Mv.FireDamage, Mv.bLethal ? TEXT("  \u00B7  fatal") : TEXT("")), Mv.bLethal ? FLinearColor(1.f, .3f, .2f) : FLinearColor(1.f, .6f, .3f));
+			if (Mv.bSlide) Chip(TEXT("Slides on ice"), FLinearColor(.65f, .9f, 1.f));
+		}
+	}
 	// damage numbers bounce once and settle
 	for (const FSFFloater& F : M->GetFloaters())
 	{
@@ -503,6 +529,9 @@ void ASFHUD::DrawHeight(ASFBattleManager* M)
 	else if (T.crystal) Info += TEXT("  \u00B7  Crystal");
 	else if (T.blocked) Info += TEXT("  \u00B7  Impassable");
 	TxtRight(Info, R, 166.f * s, Serif(), 24.f * s, ParchDim);
+	FLinearColor FieldCol = Parch;
+	const FString FieldText = M->FieldLabel(Hx, Hz, FieldCol);
+	if (!FieldText.IsEmpty()) Outlined(FieldText, R - Measure(FieldText, Serif(), 24.f * s).X, 198.f * s, Serif(), 24.f * s, FieldCol);
 }
 
 // ------------------------------------------------------------------ unit panel
@@ -804,4 +833,163 @@ void ASFHUD::DrawBanner(ASFBattleManager* M)
 	Hair(SW * .5f, Y + H, SW * .35f, .7f * A, 0.f, Gold);
 	TxtCenter(M->GetBanner(), SW * .5f, Y + 8.f * s, Sf, 84.f * s, WithA(Gold, A));
 	TxtCenter(M->GetBannerSub(), SW * .5f, Y + H - 44.f * s, Sf, 30.f * s, WithA(Parch, A));
+}
+
+// ------------------------------------------------------------------ campaign scenes
+TArray<FString> ASFHUD::Wrap(const FString& Str, UFont* Font, float Px, float MaxW)
+{
+	TArray<FString> Words, Lines;
+	Str.ParseIntoArray(Words, TEXT(" "));
+	FString LineSoFar;
+	for (const FString& Wd : Words)
+	{
+		const FString Try = LineSoFar.IsEmpty() ? Wd : LineSoFar + TEXT(" ") + Wd;
+		if (!LineSoFar.IsEmpty() && Measure(Try, Font, Px).X > MaxW)
+		{
+			Lines.Add(LineSoFar);
+			LineSoFar = Wd;
+		}
+		else LineSoFar = Try;
+	}
+	if (!LineSoFar.IsEmpty()) Lines.Add(LineSoFar);
+	return Lines;
+}
+
+void ASFHUD::DrawTitle(ASFBattleManager* M)
+{
+	const float s = UIScale, SW = Canvas->ClipX, SH = Canvas->ClipY;
+	const float A = FMath::Clamp(M->GetSceneAge() / .8f, 0.f, 1.f);
+	FadeV(0.f, 0.f, SW, SH * .5f, WithA(Ink, .55f * A), WithA(Ink, .2f * A));
+	FadeV(0.f, SH * .5f, SW, SH * .5f, WithA(Ink, .2f * A), WithA(Ink, .75f * A));
+	UFont* Sf = Serif();
+	const float Y = SH * .3f;
+	Hair(SW * .2f, Y - 20.f * s, SW * .3f, 0.f, .8f * A, Gold);
+	Hair(SW * .5f, Y - 20.f * s, SW * .3f, .8f * A, 0.f, Gold);
+	TxtCenter(TEXT("SPLATFALL"), SW * .5f, Y, Sf, 150.f * s, WithA(Gold, A));
+	Hair(SW * .2f, Y + 190.f * s, SW * .3f, 0.f, .8f * A, Gold);
+	Hair(SW * .5f, Y + 190.f * s, SW * .3f, .8f * A, 0.f, Gold);
+	TxtCenter(TEXT("Where spells land, the ground remembers"), SW * .5f, Y + 210.f * s, Sf, 34.f * s, WithA(Parch, A));
+	if (M->GetSceneAge() > .6f)
+	{
+		const float Blink = .55f + .45f * FMath::Sin(HudTime * 3.f);
+		TxtCenter(TEXT("Click or press Enter to begin"), SW * .5f, SH * .68f, Sf, 32.f * s, WithA(Parch, Blink));
+	}
+	TxtCenter(TEXT("Vertical slice  \u00B7  three chapters"), SW * .5f, SH - 70.f * s, Sans(), 20.f * s, WithA(ParchDim, .8f * A));
+}
+
+void ASFHUD::DrawStory(ASFBattleManager* M)
+{
+	const sf::StoryLine* L = M->GetStoryLine();
+	if (!L) return;
+	const float s = UIScale, SW = Canvas->ClipX, SH = Canvas->ClipY;
+	UFont* Sf = Serif();
+	const sf::Stage& St = M->GetStage();
+
+	// chapter heading, top left
+	FadeH(0.f, 34.f * s, 720.f * s, 92.f * s, Ink, .8f, 0.f);
+	Txt(FString(UTF8_TO_TCHAR(St.chapter)), 60.f * s, 40.f * s, Sans(), 22.f * s, Gold);
+	Txt(FString(UTF8_TO_TCHAR(St.title)), 60.f * s, 66.f * s, Sf, 46.f * s, Parch);
+
+	// the line types itself out
+	const FString Full(UTF8_TO_TCHAR(L->text));
+	const int32 Shown = FMath::Clamp(FMath::FloorToInt(M->GetSceneAge() * 48.f), 0, Full.Len());
+	const bool bDone = Shown >= Full.Len();
+	const int32 Sp = M->SpeakerUnit();
+	const float BoxW = 1320.f * s, BoxH = 230.f * s, BX = SW * .5f - BoxW * .5f, BY = SH - BoxH - 60.f * s;
+	FadeH(BX, BY, BoxW * .5f, BoxH, Ink, .25f, .88f);
+	FadeH(BX + BoxW * .5f, BY, BoxW * .5f, BoxH, Ink, .88f, .25f);
+	Hair(BX, BY, BoxW * .5f, 0.f, .7f, Gold);
+	Hair(BX + BoxW * .5f, BY, BoxW * .5f, .7f, 0.f, Gold);
+	Hair(BX, BY + BoxH, BoxW * .5f, 0.f, .5f, Gold);
+	Hair(BX + BoxW * .5f, BY + BoxH, BoxW * .5f, .5f, 0.f, Gold);
+	float TX = BX + 60.f * s, TW = BoxW - 120.f * s;
+	const float Px = 34.f * s;
+	if (Sp >= 0)
+	{
+		const sf::Unit& U = M->GetBattle().units[Sp];
+		const float PortW = 188.f * s;
+		Portrait(Sp, BX + 40.f * s, BY - 40.f * s, PortW, BoxH + 40.f * s);
+		TX = BX + 40.f * s + PortW + 36.f * s;
+		TW = BX + BoxW - 60.f * s - TX;
+		Txt(HudStr(U.name), TX, BY + 18.f * s, Sf, 40.f * s, U.team == sf::Team::Player ? Ally : Foe);
+		const TArray<FString> Lines = Wrap(Full, Sf, Px, TW);
+		int32 Left = Shown;
+		float Y = BY + 76.f * s;
+		for (const FString& Ln : Lines)
+		{
+			if (Left <= 0) break;
+			Txt(Ln.Left(Left), TX, Y, Sf, Px, Parch);
+			Left -= Ln.Len() + 1;
+			Y += Px * 1.3f;
+		}
+	}
+	else
+	{
+		// narration: centred, softer
+		const TArray<FString> Lines = Wrap(Full, Sf, Px, TW);
+		int32 Left = Shown;
+		float Y = BY + BoxH * .5f - Lines.Num() * Px * .65f;
+		for (const FString& Ln : Lines)
+		{
+			if (Left <= 0) break;
+			const FString Part = Ln.Left(Left);
+			Txt(Part, SW * .5f - Measure(Ln, Sf, Px).X * .5f, Y, Sf, Px, ParchDim);
+			Left -= Ln.Len() + 1;
+			Y += Px * 1.3f;
+		}
+	}
+	if (bDone) Diamond(BX + BoxW - 50.f * s, BY + BoxH - 34.f * s + FMath::Sin(HudTime * 5.f) * 4.f * s, 9.f * s, Gold);
+	TxtRight(TEXT("Click / Enter: next     Esc: skip"), BX + BoxW - 80.f * s, BY + BoxH + 14.f * s, Sans(), 18.f * s, WithA(ParchDim, .7f));
+}
+
+void ASFHUD::DrawResults(ASFBattleManager* M)
+{
+	const FSFResults& R = M->GetResults();
+	const float s = UIScale, SW = Canvas->ClipX, SH = Canvas->ClipY;
+	const float A = FMath::Clamp(M->GetSceneAge() / .5f, 0.f, 1.f);
+	UFont* Sf = Serif();
+	FadeV(0.f, 0.f, SW, SH, WithA(Ink, .55f * A), WithA(Ink, .8f * A));
+	const sf::Stage& St = M->GetStage();
+	const float CX = SW * .5f;
+	float Y = SH * .16f;
+	const FString Head = R.bEnding ? TEXT("THE END") : R.bVictory ? TEXT("VICTORY") : TEXT("DEFEAT");
+	TxtCenter(Head, CX, Y, Sf, 110.f * s, WithA(R.bVictory ? Gold : Foe, A));
+	Y += 140.f * s;
+	TxtCenter(FString::Printf(TEXT("%s  \u00B7  %s"), UTF8_TO_TCHAR(St.chapter), UTF8_TO_TCHAR(St.title)), CX, Y, Sf, 34.f * s, WithA(Parch, A));
+	Y += 70.f * s;
+	Hair(CX - 360.f * s, Y, 360.f * s, 0.f, .7f * A, Gold);
+	Hair(CX, Y, 360.f * s, .7f * A, 0.f, Gold);
+	Y += 24.f * s;
+	auto Row = [&](const TCHAR* Label, const FString& Value) {
+		Txt(Label, CX - 320.f * s, Y, Sf, 32.f * s, WithA(ParchDim, A));
+		TxtRight(Value, CX + 320.f * s, Y, Sf, 32.f * s, WithA(Parch, A));
+		Y += 48.f * s;
+	};
+	Row(TEXT("Turns taken"), FString::FromInt(R.Turns));
+	Row(TEXT("Damage dealt"), FString::FromInt(R.Dealt));
+	Row(TEXT("Damage taken"), FString::FromInt(R.Taken));
+	Row(TEXT("Healing"), FString::FromInt(R.Healed));
+	Row(TEXT("Party knocked out"), FString::FromInt(R.Fallen));
+	if (R.LevelUps.Num() > 0)
+	{
+		Y += 14.f * s;
+		for (const FString& Lu : R.LevelUps)
+		{
+			TxtCenter(Lu, CX, Y, Sf, 28.f * s, WithA(Gold, A));
+			Y += 38.f * s;
+		}
+	}
+	if (R.bEnding)
+	{
+		Y += 20.f * s;
+		TxtCenter(TEXT("Thanks for playing the Splatfall demo."), CX, Y, Sf, 32.f * s, WithA(Parch, A));
+	}
+	if (M->GetSceneAge() > .8f)
+	{
+		const FString Next = R.bEnding ? TEXT("Click or press Enter to return to the title")
+			: R.bVictory ? FString::Printf(TEXT("Click or press Enter for %s"), UTF8_TO_TCHAR(sf::Stages()[FMath::Min(M->GetStageIndex() + 1, M->GetStageCount() - 1)].chapter))
+						 : TEXT("Click or press Enter to try again");
+		const float Blink = .55f + .45f * FMath::Sin(HudTime * 3.f);
+		TxtCenter(Next, CX, SH - 120.f * s, Sf, 30.f * s, WithA(Parch, Blink));
+	}
 }
