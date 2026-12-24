@@ -1288,10 +1288,14 @@ void ASFBattleManager::OpenAct()
 	State = ESFState::Menu;
 	bSubMenu = true;
 	MenuDepth = 1;
-	MenuTitle = TEXT("Act");
+	MenuTitle = FString::Printf(TEXT("Act    %d JP"), U.job.jp);
 	Menu.Reset();
 	Menu.Add({TEXT("Attack"), TEXT(""), TEXT("attack"), !bActed});
 	if (!U.spells.empty()) Menu.Add({SkillsetName(U.cls), TEXT(""), TEXT("skills"), !bActed});
+	for (const auto& Id : U.spells)
+		if (sf::ElementFX(Id) != Id && Battle.SpellLv(U, Id)) { Menu.Add({TEXT("Variants"), TEXT(""), TEXT("variants"), !bActed}); break; }
+	for (const auto& Id : U.spells)
+		if (Battle.LearnCost(U, Id)) { Menu.Add({TEXT("Learn"), TEXT(""), TEXT("learn"), !bActed}); break; }
 	MenuSel = 0;
 	RangeSet.Reset();
 	AoeSet.Reset();
@@ -1300,30 +1304,41 @@ void ASFBattleManager::OpenAct()
 	RefreshHighlights();
 }
 
-void ASFBattleManager::OpenMagic()
+void ASFBattleManager::OpenMagic(bool Learn, bool Variants)
 {
 	const sf::Unit& U = Battle.units[Active];
 	State = ESFState::Menu;
 	bSubMenu = true;
 	MenuDepth = 2;
-	MenuTitle = SkillsetName(U.cls);
+	MenuTitle = FString::Printf(TEXT("%s    %d JP"), Learn ? TEXT("Learn") : Variants ? TEXT("Variants") : *SkillsetName(U.cls), U.job.jp);
 	Menu.Reset();
 	for (const std::string& Id : U.spells)
 	{
-		const sf::Resolved R = Battle.AbFor(U, Id);
-		FSFMenuEntry E{ToF(R.name), TEXT(""), FString(TEXT("ab:")) + ToF(Id), U.mp >= R.mp};
-		E.Lv = R.lv;
-		E.MaxLv = R.maxLv;
-		E.Mp = R.mp;
-		E.Desc = ToF(R.desc);
-		Menu.Add(E);
+		const auto& Ability = sf::Abilities().at(Id);
+		const int32 Known = Battle.SpellLv(U, Id);
+		const int32 Cost = Battle.LearnCost(U, Id);
+		if (Learn && !Cost) continue;
+		if (!Learn && Variants != (sf::ElementFX(Id) != Id)) continue;
+		for (int32 Rank = Learn ? Known + 1 : 1; Rank <= (Learn ? Known + 1 : Known); ++Rank)
+		{
+			const auto& Level = Ability.levels[Rank - 1];
+			FString Label = ToF(Ability.name);
+			if (Ability.levels.size() > 1) Label += Rank == 3 ? TEXT(" III") : Rank == 2 ? TEXT(" II") : TEXT(" I");
+			FSFMenuEntry E{Label, TEXT(""), FString(Learn ? TEXT("buy:") : TEXT("ab:")) + ToF(Id),
+				Learn ? U.job.jp >= Cost : U.mp >= Level.mp};
+			E.Lv = Rank;
+			E.MaxLv = static_cast<int32>(Ability.levels.size());
+			E.Mp = Learn ? Cost : Level.mp;
+			E.Desc = Learn ? FString::Printf(TEXT("%d MP   %s"), Level.mp, *ToF(Level.desc)) : ToF(Level.desc);
+			Menu.Add(E);
+		}
 	}
 	MenuSel = 0;
 	while (MenuSel < Menu.Num() - 1 && !Menu[MenuSel].bEnabled) ++MenuSel;
 	RangeSet.Reset();
 	AoeSet.Reset();
 	Preview = FSFPreview();
-	Hint = TEXT("Choose an ability");
+	Hint = Learn ? TEXT("Spend JP to learn. No action required.") : TEXT("Choose an ability");
 	RefreshHighlights();
 }
 
@@ -1393,10 +1408,10 @@ void ASFBattleManager::BeginMove()
 	RefreshHighlights();
 }
 
-void ASFBattleManager::BeginTarget(const std::string& AbilityId)
+void ASFBattleManager::BeginTarget(const std::string& AbilityId, int32 Rank)
 {
 	const sf::Unit& U = Battle.units[Active];
-	Targeting = Battle.AbFor(U, AbilityId);
+	Targeting = Battle.AbFor(U, AbilityId, Rank);
 	State = ESFState::SelectTarget;
 	RangeSet.Reset();
 	AoeSet.Reset();
@@ -1516,7 +1531,7 @@ void ASFBattleManager::Execute(int32 CasterIdx, const sf::Resolved& Ab, int32 Tx
 
 	// the spell's view of the board, taken before the rules move anyone (Skybreaker relocates the caster)
 	FSFFxCast Fx;
-	Fx.Id = ToF(Ab.id);
+	Fx.Id = ToF(sf::ElementFX(Ab.id));
 	Fx.Lv = Ab.lv;
 	Fx.Aoe = Ab.aoe;
 	Fx.CasterClass = ToF(C.cls);
@@ -1581,9 +1596,9 @@ void ASFBattleManager::Execute(int32 CasterIdx, const sf::Resolved& Ab, int32 Tx
 
 	// the element's impact sound, played once when the first hit connects
 	FName Impact = NAME_None;
-	if (Ab.id == "fireball" || Ab.id == "bomb") Impact = TEXT("boom");
-	else if (Ab.id == "frost") Impact = TEXT("ice");
-	else if (Ab.id == "chain") Impact = TEXT("zap");
+	if (Fx.Id == TEXT("fireball") || Ab.id == "bomb") Impact = TEXT("boom");
+	else if (Fx.Id == TEXT("frost")) Impact = TEXT("ice");
+	else if (Fx.Id == TEXT("chain")) Impact = TEXT("zap");
 	else if (Ab.id == "sunlance" || Ab.id == "sanctuary") Impact = TEXT("holy");
 	else if (Ab.id == "voidbolt" || Ab.id == "hex") Impact = TEXT("void");
 	else if (Ab.id == "shockwave" || Ab.id == "slam" || Ab.leap) Impact = TEXT("quake");
@@ -1631,20 +1646,11 @@ void ASFBattleManager::Execute(int32 CasterIdx, const sf::Resolved& Ab, int32 Tx
 		Line += H.miss ? FString::Printf(TEXT(" %s dodges"), *ToF(Battle.units[H.unit].name))
 			: H.buff   ? FString::Printf(TEXT(" %s protected"), *ToF(Battle.units[H.unit].name))
 					   : FString::Printf(TEXT(" %s %s%d"), *ToF(Battle.units[H.unit].name), H.heal ? TEXT("+") : TEXT("-"), H.amount);
+	if (R.jpEarned) Line += FString::Printf(TEXT("  +%d JP"), R.jpEarned);
 	AddLog(Line);
 	for (int Id : R.deaths) AddLog(FString::Printf(TEXT("%s is defeated."), *ToF(Battle.units[Id].name)));
-	if (R.leveledUp && C.team == sf::Team::Player) Results.LevelUps.Add(FString::Printf(TEXT("%s's %s reached Lv %d"), *ToF(C.name), *ToF(Ab.name), R.newLevel));
-	if (R.leveledUp)
-	{
-		After(Duration, [this, CasterIdx, Name = ToF(Ab.name), Lv = R.newLevel, Who = ToF(C.name)]() {
-			SetBanner(FString::Printf(TEXT("%s  Lv %d"), *Name, Lv), FString::Printf(TEXT("%s levels up"), *Who));
-			AddLog(FString::Printf(TEXT("%s's %s reached Lv %d."), *Who, *Name, Lv));
-			SpellFX.LevelUp(FVector3f(UnitActors[CasterIdx]->GetActorLocation() / 100.f));
-			Sfx(TEXT("levelup"));
-		});
-	}
 	State = ESFState::Animating;
-	WaitT = Duration + (R.leveledUp ? 1.2f : 0.f);
+	WaitT = Duration;
 }
 
 void ASFBattleManager::AfterPlayerAction()
@@ -1792,7 +1798,23 @@ void ASFBattleManager::MenuConfirm()
 	else if (A == TEXT("status")) bStatus = true;
 	else if (A == TEXT("attack")) BeginTarget("attack");
 	else if (A == TEXT("skills")) OpenMagic();
-	else if (A.StartsWith(TEXT("ab:"))) BeginTarget(std::string(TCHAR_TO_UTF8(*A.Mid(3))));
+	else if (A == TEXT("variants")) OpenMagic(false, true);
+	else if (A == TEXT("learn")) OpenMagic(true);
+	else if (A.StartsWith(TEXT("buy:")))
+	{
+		auto& U = Battle.units[Active];
+		if (Battle.Learn(U, std::string(TCHAR_TO_UTF8(*A.Mid(4)))))
+		{
+			const FString Msg = ToF(U.name) + TEXT(" learned ") + Menu[MenuSel].Label;
+			Results.LevelUps.Add(Msg);
+			AddLog(Msg);
+			Sfx(TEXT("levelup"));
+			SpellFX.LevelUp(FVector3f(UnitActors[Active]->GetActorLocation() / 100.f));
+			OpenAct();
+			Hint = Msg;
+		}
+	}
+	else if (A.StartsWith(TEXT("ab:"))) BeginTarget(std::string(TCHAR_TO_UTF8(*A.Mid(3))), Menu[MenuSel].Lv);
 }
 
 void ASFBattleManager::MenuWait()
@@ -1815,7 +1837,7 @@ void ASFBattleManager::Cancel()
 	else if (State == ESFState::SelectTarget)
 	{
 		if (Targeting.id == "attack") OpenAct();
-		else OpenMagic();
+		else OpenMagic(false, sf::ElementFX(Targeting.id) != Targeting.id);
 	}
 	else if (State == ESFState::Menu && MenuDepth == 2) OpenAct();
 	else if (State == ESFState::Menu && MenuDepth == 1) OpenMenu();
