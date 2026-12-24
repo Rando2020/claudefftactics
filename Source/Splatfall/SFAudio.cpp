@@ -451,6 +451,146 @@ bool DecodeCue(const TArray<uint8>& File, TArray<uint8>& Dest)
 } // namespace
 
 // ------------------------------------------------------------------ component
+// The score bus only reads existing PCM. A short queue keeps changes responsive.
+struct FSFScoreMixer
+{
+	struct FTrack
+	{
+		TArray<uint8> Bytes;
+		int32 Frame = 0;
+		bool Load(const FString& Path)
+		{
+			TArray<uint8> File;
+			FWaveModInfo Info;
+			if (!FFileHelper::LoadFileToArray(File, *Path) || File.Num() < 44 ||
+				!Info.ReadWaveInfo(File.GetData(), File.Num()) || *Info.pFormatTag != FWaveModInfo::WAVE_INFO_FORMAT_PCM ||
+				*Info.pBitsPerSample != 16 || *Info.pChannels != 2 || *Info.pSamplesPerSec != 48000 ||
+				Info.SampleDataSize < 4 || Info.SampleDataSize % 4 || Info.SampleDataSize > 48000*4*180) return false;
+			Bytes.Append(Info.SampleDataStart, Info.SampleDataSize);
+			return true;
+		}
+		float Sample(int32 Channel) const
+		{
+			return reinterpret_cast<const int16*>(Bytes.GetData())[Frame*2+Channel];
+		}
+		void Advance() { if (++Frame >= Bytes.Num()/4) Frame = 0; }
+	};
+	FTrack Title, Battle;
+	TArray<uint8> Legacy;
+	int32 LegacyTick = 0;
+	float Blend = 0.f, DesiredBlend = 0.f, Gain = 1.f, DesiredGain = 1.f;
+	float Bass[2] = {}, Body[2] = {};
+	float Bands[3] = {1.f,1.f,1.f}, Aim[3] = {1.f,1.f,1.f};
+
+	void SetMix(int32 Fire, int32 Ice, int32 Holy, bool bFallen, bool bLast)
+	{
+		// Broad low, middle and presence bands. No playback-speed changes.
+		Aim[0] = 1.f + FMath::Min(Fire, 6)*.04f + (bLast ? .1f : 0.f);
+		Aim[1] = 1.f + FMath::Min(Holy, 6)*.035f;
+		Aim[2] = 1.f + FMath::Min(Ice, 6)*.045f + (bLast ? .18f : 0.f);
+		if (bFallen) { Aim[2] *= .55f; Aim[0] *= .82f; }
+	}
+
+	void Read(int16* Out, int32 Frames)
+	{
+		const bool HasA = !Title.Bytes.IsEmpty(), HasB = !Battle.Bytes.IsEmpty();
+		const int32 N = Legacy.Num()/2;
+		const int16* Mono = reinterpret_cast<const int16*>(Legacy.GetData());
+		for (int32 I = 0; I < Frames; ++I)
+		{
+			Blend += FMath::Clamp(DesiredBlend - Blend, -1.f/72000, 1.f/72000);
+			Gain += FMath::Clamp(DesiredGain - Gain, -1.f/16000, 1.f/16000);
+			for (int32 J = 0; J < 3; ++J) Bands[J] += (Aim[J] - Bands[J]) * .00008f;
+			float Base = 0.f;
+			if (N)
+			{
+				const int32 P = LegacyTick/3;
+				Base = FMath::Lerp(float(Mono[P]), float(Mono[(P+1)%N]), (LegacyTick%3)/3.f);
+				LegacyTick = (LegacyTick+2)%(3*N);
+			}
+			for (int32 C = 0; C < 2; ++C)
+			{
+				const float A = HasA ? Title.Sample(C) : Base;
+				const float B = HasB ? Battle.Sample(C) : Base;
+				Bass[C] += .022f*(B - Bass[C]);
+				Body[C] += .34f*(B - Body[C]);
+				const float Edited = Bass[C]*Bands[0] + (Body[C]-Bass[C])*Bands[1] + (B-Body[C])*Bands[2];
+				const float Mixed = FMath::Lerp(A, Edited, Blend) * Gain * .72f;
+				Out[2*I+C] = int16(FMath::Clamp(Mixed,-32767.f,32767.f));
+			}
+			if (HasA && Blend < 1.f) Title.Advance();
+			if (HasB && Blend > 0.f) Battle.Advance();
+		}
+	}
+};
+
+namespace
+{
+FString MusicPath(const FString& Key)
+{
+	const FString Dir = FPaths::ProjectDir() / TEXT("RawAssets/Audio");
+	const FString Named = Dir / (Key + TEXT(".wav"));
+	if (FPaths::FileExists(Named)) return Named;
+	if (Key == TEXT("title")) return Dir / TEXT("music-64s-cc46400718e8.wav");
+	if (Key == TEXT("battle")) return Dir / TEXT("music-80s-57f0b807a544.wav");
+	if (Key == TEXT("victory")) return Dir / TEXT("music-4.8s-2328e6b08112.wav");
+	if (Key == TEXT("defeat")) return Dir / TEXT("music-4.6s-92fb38a6290a.wav");
+	return Named;
+}
+}
+
+void USFAudioComponent::EnterCombatMusic()
+{
+	if (Score) Score->DesiredBlend = 1.f;
+}
+
+void USFAudioComponent::UpdateScore(int32 Fire, int32 Ice, int32 Holy, bool bFallen, bool bLastEnemy)
+{
+	if (Score) Score->SetMix(Fire, Ice, Holy, bFallen, bLastEnemy);
+}
+
+void USFAudioComponent::FinishCombatMusic()
+{
+	if (Score) Score->DesiredGain = 0.f;
+}
+
+#if !UE_BUILD_SHIPPING
+bool USFAudioComponent::HasTrack(int32 Page) const
+{
+	if (Page >= 7) return IsRecording(Page == 7 ? TEXT("victory") : TEXT("defeat"));
+	return Score && !(Page == 0 ? Score->Title.Bytes : Score->Battle.Bytes).IsEmpty();
+}
+
+void USFAudioComponent::AdjustMusic(float Change)
+{
+	MusicVolume = FMath::Clamp(MusicVolume + Change, 0.f, 1.f);
+	GConfig->SetFloat(TEXT("Splatfall.Score"), TEXT("Volume"), MusicVolume, GGameUserSettingsIni);
+	if (UAudioComponent* PreviewComp = Audition.Get()) PreviewComp->SetVolumeMultiplier(MusicVolume);
+}
+
+void USFAudioComponent::BrowseMusic(int32 Step, bool bClose)
+{
+	if (!Score) return;
+	if (UAudioComponent* PreviewComp = Audition.Get()) PreviewComp->Stop();
+	Audition.Reset();
+	MusicPage = bClose ? -1 : MusicPage < 0 ? 0 : (MusicPage + 9 + Step) % 9;
+	if (bClose) GConfig->Flush(false, GGameUserSettingsIni);
+	Score->DesiredBlend = MusicPage > 0 && MusicPage < 7 ? 1.f : 0.f;
+	Score->DesiredGain = MusicPage >= 7 ? 0.f : 1.f;
+	Score->SetMix(MusicPage == 2 ? 6 : 0, MusicPage == 3 ? 6 : 0, MusicPage == 4 ? 6 : 0, MusicPage == 5, MusicPage == 6);
+	if (Step == 0 && !bClose)
+	{
+		Score->LegacyTick = Score->Title.Frame = Score->Battle.Frame = 0;
+	}
+	if (MusicPage >= 7)
+	{
+		const FName Key = MusicPage == 7 ? TEXT("victory") : TEXT("defeat");
+		LastPlayed.Remove(Key);
+		Play(Key, MusicVolume, 0.f);
+	}
+}
+#endif
+
 USFAudioComponent::USFAudioComponent()
 {
 	PrimaryComponentTick.bCanEverTick = true;
@@ -463,6 +603,8 @@ void USFAudioComponent::BeginPlay()
 	RenderAll();
 
 	MusicWave = MakeWave();
+	MusicWave->SetSampleRate(48000);
+	MusicWave->NumChannels = 2;
 	FeedMusic();
 	MusicComp = UGameplayStatics::CreateSound2D(this, MusicWave, MusicVolume, 1.f, 0.f, nullptr, false, false);
 	if (MusicComp)
@@ -492,7 +634,7 @@ void USFAudioComponent::RenderAll()
 		float Gain = 1.f;
 		if (GConfig->GetFloat(TEXT("Splatfall.CueGain"), *Key, Gain, GGameUserSettingsIni))
 			Gains.Add(Pair.Key, FMath::Clamp(Gain, 0.f, 1.25f));
-		const FString Path = FPaths::ProjectDir() / TEXT("RawAssets/Audio") / (Key + TEXT(".wav"));
+		const FString Path = MusicPath(Key);
 		if (!FPaths::FileExists(Path)) continue;
 		TArray<uint8> File;
 		if (FFileHelper::LoadFileToArray(File, *Path) && DecodeCue(File, Pair.Value))
@@ -506,8 +648,14 @@ void USFAudioComponent::RenderAll()
 	CueList.Sort([](const FName& A, const FName& B) { return A.LexicalLess(B); });
 	CueIndex = FMath::Max(0, CueList.IndexOfByKey(FName(TEXT("levelup"))));
 #endif
-	MusicLoop = RenderMusic();
-	UE_LOG(LogTemp, Log, TEXT("Splatfall audio: %d effects and a %.1f s theme synthesised in %.0f ms"), Pcm.Num(), MusicLoop.Num() / 2.f / SFCueSampleRate, (FPlatformTime::Seconds() - T0) * 1000.0);
+	Score = MakeShared<FSFScoreMixer>();
+	float Stored = MusicVolume;
+	if (GConfig->GetFloat(TEXT("Splatfall.Score"), TEXT("Volume"), Stored, GGameUserSettingsIni))
+		MusicVolume = FMath::Clamp(Stored, 0.f, 1.f);
+	const bool HasTitle = Score->Title.Load(MusicPath(TEXT("title")));
+	const bool HasBattle = Score->Battle.Load(MusicPath(TEXT("battle")));
+	if (!HasTitle || !HasBattle) Score->Legacy = RenderMusic();
+	UE_LOG(LogTemp, Log, TEXT("Splatfall audio: %d cues, title WAV=%d battle WAV=%d in %.0f ms"), Pcm.Num(), HasTitle, HasBattle, (FPlatformTime::Seconds() - T0)*1000.);
 }
 
 USoundWaveProcedural* USFAudioComponent::MakeWave() const
@@ -523,9 +671,14 @@ USoundWaveProcedural* USFAudioComponent::MakeWave() const
 
 void USFAudioComponent::FeedMusic()
 {
-	// keep about one loop queued ahead; the procedural wave plays the queue back to back
-	if (MusicWave && MusicLoop.Num() > 0 && MusicWave->GetAvailableAudioByteCount() < MusicLoop.Num())
-		MusicWave->QueueAudio(MusicLoop.GetData(), MusicLoop.Num());
+	if (!MusicWave || !Score) return;
+	// Queue about 200 ms of interleaved stereo. Never spin on a draining audio thread.
+	const int32 Missing = 9600 - MusicWave->GetAvailableAudioByteCount()/4;
+	if (Missing < 1024) return;
+	TArray<int16> Block;
+	Block.SetNumUninitialized(Missing * 2);
+	Score->Read(Block.GetData(), Missing);
+	MusicWave->QueueAudio(reinterpret_cast<uint8*>(Block.GetData()), Missing * 4);
 }
 
 void USFAudioComponent::Play(FName Id, float Volume, float PitchJitter)
@@ -552,7 +705,7 @@ void USFAudioComponent::Play(FName Id, float Volume, float PitchJitter)
 	if (!C) return;
 	C->bIsUISound = true;
 #if !UE_BUILD_SHIPPING
-	if (bSoundLab) Audition = C;
+	if (bSoundLab || MusicPage >= 7) Audition = C;
 #endif
 	C->Play();
 	// a procedural wave never ends by itself, so stop it once its samples have played
@@ -627,6 +780,7 @@ void USFAudioComponent::TickComponent(float DeltaTime, ELevelTick TickType, FAct
 
 	FeedMusic();
 #if !UE_BUILD_SHIPPING
+	if (MusicPage >= 0) { if (MusicComp) MusicComp->SetVolumeMultiplier(FMath::Max(.0001f, MusicVolume)); return; }
 	if (bSoundLab) { if (MusicComp) MusicComp->SetVolumeMultiplier(.0001f); return; }
 #endif
 	if (DuckUntil > 0.0 && Now >= DuckUntil) { DuckTarget = 1.f; DuckUntil = 0.0; }
@@ -691,6 +845,27 @@ bool FSFCueTest::RunTest(const FString&)
 	}
 	TArray<uint8> Loaded;
 	TestTrue(TEXT("Read stereo WAV"), DecodeCue(Wave, Loaded));
+	FSFScoreMixer Mixer;
+	Mixer.Legacy = Source;
+	Mixer.Battle.Bytes.Append(Wave.GetData()+44, Wave.Num()-44);
+	Mixer.SetMix(6, 0, 0, false, false);
+	TestTrue(TEXT("Fire emphasizes low band"), Mixer.Aim[0] > 1.f);
+	Mixer.SetMix(0, 6, 0, false, false);
+	TestTrue(TEXT("Ice adds presence"), Mixer.Aim[2] > 1.f);
+	Mixer.SetMix(0, 0, 6, false, false);
+	TestTrue(TEXT("Holy emphasizes body"), Mixer.Aim[1] > 1.f);
+	Mixer.SetMix(0, 0, 0, true, false);
+	TestTrue(TEXT("Loss softens treble"), Mixer.Aim[2] < 1.f);
+	Mixer.SetMix(0, 0, 0, false, true);
+	TestTrue(TEXT("Final enemy increases presence"), Mixer.Aim[2] > 1.f);
+	TArray<int16> Block;
+	Block.SetNumUninitialized(160000);
+	Mixer.DesiredBlend = 1.f;
+	Mixer.Read(Block.GetData(), 80000);
+	TestTrue(TEXT("Crossfade completes and loop wraps"), Mixer.Blend == 1.f && Mixer.Battle.Frame == 80000 % (Source.Num()/2));
+	Mixer.DesiredGain = 0.f;
+	Mixer.Read(Block.GetData(), 20000);
+	TestTrue(TEXT("Result leaves room for stinger"), Mixer.Gain == 0.f && Block[39999] == 0);
 	TestEqual(TEXT("48 to 32 kHz mono"), Loaded.Num(), (Source.Num()/3)*2);
 #if !UE_BUILD_SHIPPING
 	USFAudioComponent* Bank = NewObject<USFAudioComponent>();

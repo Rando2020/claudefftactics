@@ -197,7 +197,8 @@ static Battle FlatBoard()
 		{
 			Tile& t = b.tiles[z][x];
 			t.h = 0;
-			t.water = t.blocked = t.tree = t.crystal = false;
+			t.water = t.blocked = t.tree = t.crystal = t.bridge = false;
+			t.grass = true;
 			t.field = Field::None;
 			t.fieldTurns = t.fieldPower = 0;
 		}
@@ -727,6 +728,62 @@ static void TestTileKit()
 	}
 }
 
+static void TestBattlefield()
+{
+	Battle b = Battle::Demo();
+	for (auto& row : b.tiles) for (auto& t : row)
+	{
+		t.blocked = t.water = t.bridge = t.tree = t.crystal = false;
+		t.grass = true;
+		t.field = Field::None;
+		t.h = 0;
+	}
+	Unit& m = U(b,"Seren");
+	Unit& v = U(b,"Snik");
+	for (Unit& u : b.units) if (&u != &m && &u != &v) u.alive = false;
+	Put(m,2,4); Put(v,5,4);
+	m.job.jp = 200; m.mp = 500; v.hp = 500;
+	for (const auto& id : m.spells)
+		if (Battlefield(id)) EXPECT(b.Learn(m,id), "learn battlefield art");
+	EXPECT(!m.job.jp, "six arts and two advanced arts");
+	auto spell = [&](const char* id) { return b.AbFor(m,id); };
+	auto cast = [&](const char* id) { return b.Perform(m,spell(id),5,4); };
+	EXPECT(!cast("detonate").jpEarned && !cast("thermal").jpEarned && m.mp == 500, "combos need setup");
+	v.st.burn = 3; v.st.burnDmg = 4;
+	const int blast = b.CalcHit(spell("detonate"),m,v,2,4,0).amount;
+	EXPECT(cast("detonate").hits.size() == 1 && !v.st.burn && v.hp == 500-blast, "detonation consumes burn once");
+	cast("prison");
+	EXPECT(v.st.prison && b.Reachable(v).empty(), "prison roots");
+	cast("thermal");
+	EXPECT(!v.st.prison && !b.Reachable(v).empty(), "thermal breaks prison");
+	cast("prison"); b.EndTurn(v,false,false);
+	EXPECT(!v.st.prison, "root expires after victim turn");
+	EXPECT(!cast("icewall").jpEarned, "wall cannot bury unit");
+	Put(v,6,4);
+	b.tiles[3][5].blocked = true;
+	EXPECT(cast("icewall").jpEarned && b.tiles[4][5].blocked && b.tiles[5][5].wall, "wall spans free tiles");
+	EXPECT(b.PathTo(v,5,4).empty(), "wall blocks movement");
+	for (int i=0;i<7;++i) b.EndTurn(m,false,false);
+	EXPECT(!b.tiles[4][5].blocked && b.tiles[3][5].blocked, "only temporary blockers expire");
+	b.tiles[5][5].grass = false;
+	EXPECT(cast("firewall").fields.size() == 1 && b.tiles[4][5].field == Field::Fire, "grass-only fire wall");
+	EXPECT(cast("beacon").jpEarned && !cast("beacon").jpEarned, "mark once");
+	Put(v,5,4);
+	EXPECT(b.EndTurn(m,false,true).empty() && b.EndTurn(v,false,false).empty(), "beacon waits");
+	EXPECT(b.EndTurn(m,false,false).size() == 1 && b.EndTurn(v,false,false).empty(), "beacon strikes occupant once");
+	cast("tempest");
+	EXPECT(v.st.slow && b.tiles[4][5].field == Field::None && b.tiles[5][5].field == Field::Ice, "tempest counters fire and chills ground");
+	Put(v,5,5);
+	EXPECT(b.Perform(m,spell("thermal"),5,5).jpEarned && b.tiles[5][5].field == Field::None, "shatter ice terrain");
+	for (int x=3;x<=5;++x) b.tiles[4][x].water = true;
+	b.tiles[5][6].water = true;
+	const auto area = b.AoeTiles(spell("conduction"),3,4);
+	bool leak = false;
+	for (auto p : area) if (p.x == 6 && p.z == 6) leak = true;
+	EXPECT(!leak && !b.ValidTarget(spell("conduction"),m,5,5), "no diagonal propagation or dry casts");
+	EXPECT(b.Perform(m,spell("conduction"),3,4).hits.size()==2, "connected banks include caster and foe");
+}
+
 int main()
 {
 	TestElementVariants();
@@ -735,6 +792,7 @@ int main()
 	TestMovement();
 	TestCombatMath();
 	TestAbilities();
+	TestBattlefield();
 	TestStatusesAndTurns();
 	TestFieldsPainting();
 	TestCrossings();

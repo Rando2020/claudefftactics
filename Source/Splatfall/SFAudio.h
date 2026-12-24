@@ -23,6 +23,15 @@ public:
 	// Plays a synthesised effect by name (see SFAudio.cpp for the list). PitchJitter varies each play a little.
 	void Play(FName Id, float Volume = 1.f, float PitchJitter = .04f);
 	void ToggleMusic();
+	void EnterCombatMusic();
+	void UpdateScore(int32 Fire, int32 Ice, int32 Holy, bool bFallen, bool bLastEnemy);
+	void FinishCombatMusic();
+#if !UE_BUILD_SHIPPING
+	int32 MusicPage = -1;
+	void BrowseMusic(int32 Step, bool bClose = false);
+	void AdjustMusic(float Change);
+	bool HasTrack(int32 Page) const;
+#endif
 	void CastCue(int32 Rank, bool bPhysical, bool bHoly);
 #if !UE_BUILD_SHIPPING
 	bool bSoundLab = false;
@@ -55,7 +64,7 @@ private:
 
 	TMap<FName, TArray<uint8>> Pcm;     // 16-bit mono
 	TMap<FName, double> LastPlayed;     // real time, to stop identical sounds stacking
-	TArray<uint8> MusicLoop;
+	TSharedPtr<struct FSFScoreMixer> Score;
 
 	struct FLive { TWeakObjectPtr<UAudioComponent> Comp; double EndTime = 0.0; };
 	TArray<FLive> Live;

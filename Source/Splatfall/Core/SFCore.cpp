@@ -40,7 +40,8 @@ const std::map<std::string, ClassDef>& Classes()
 {
 	static const std::map<std::string, ClassDef> C = {
 		{"knight", {"Knight", 46, 24, 13, 3, 7, 3, 8, 4, 3, 1.f, {"shockwave", "leap"}}},
-		{"mage", {"Arcanist", 28, 48, 5, 15, 3, 8, 7, 3, 2, 1.f, {"fireball", "frost", "chain", "cinder", "rime", "fulgur", "flare", "whiteout", "staticarc"}}},
+		{"mage", {"Arcanist", 28, 48, 5, 15, 3, 8, 7, 3, 2, 1.f, {"fireball", "frost", "chain", "cinder", "rime", "fulgur", "flare", "whiteout", "staticarc",
+			"firewall", "detonate", "prison", "icewall", "beacon", "conduction", "thermal", "tempest"}}},
 		{"cleric", {"Cleric", 34, 40, 7, 12, 4, 8, 6, 4, 2, 1.f, {"renewal", "sunlance", "sanctuary"}}},
 		{"goblin", {"Goblin", 34, 12, 11, 0, 4, 2, 9, 4, 3, .86f, {"bomb"}}},
 		{"brute", {"Ogre Brute", 56, 12, 16, 0, 8, 2, 5, 3, 2, 1.22f, {"slam"}}},
@@ -101,6 +102,25 @@ const std::map<std::string, Ability>& Abilities()
 			AbilityLevel l2 = Lv(15, 1.25f, "Arcs to three more."); l2.chain = 3;
 			AbilityLevel l3 = Lv(19, 1.35f, "Arcs to four more with heavier bolts."); l3.chain = 4;
 			m["chain"] = Make("chain", "Chain Lightning", Kind::Mag, 5, 1, 0, {l1, l2, l3});
+		}
+		{
+			m["firewall"] = Make("firewall", "Fire Wall", Kind::Mag, 5, 1, 0,
+				{Lv(12, .75f, "Ignite up to three grass tiles across your line of aim.")});
+			m["detonate"] = Make("detonate", "Detonate", Kind::Mag, 5, 1, 0,
+				{Lv(8, 1.2f, "Consume Burn to deal its remaining damage now.")});
+			m["prison"] = Make("prison", "Glacial Prison", Kind::Mag, 4, 1, 0,
+				{Lv(11, .65f, "Freeze movement for one turn. Actions remain available.")});
+			m["icewall"] = Make("icewall", "Ice Wall", Kind::Mag, 4, 1, 0,
+				{Lv(14, 0.f, "Block up to three empty tiles for six unit turns.")});
+			m["beacon"] = Make("beacon", "Storm Beacon", Kind::Mag, 6, 1, 0,
+				{Lv(12, 0.f, "Mark a tile. Lightning strikes after two more unit turns.")});
+			m["conduction"] = Make("conduction", "Conduction", Kind::Mag, 5, 1, 0,
+				{Lv(15, 1.05f, "Target water. Shock connected shores, including allies.")});
+			m["thermal"] = Make("thermal", "Thermal Shock", Kind::Mag, 5, 1, 0,
+				{Lv(13, 2.6f, "Shatter Glacial Prison or ice under a target.")});
+			AbilityLevel storm = Lv(22, 1.35f, "Lightning and frost. Slow and ice a cross. Hits allies.");
+			storm.slow = 2;
+			m["tempest"] = Make("tempest", "Tempest", Kind::Mag, 5, 1, 1, {storm});
 		}
 		{
 			AbilityLevel nova = Lv(12, 1.25f, "Close blast. Burns adjacent units, sparing the caster.");
@@ -206,6 +226,7 @@ Battle BuildBattle(uint32_t seed, const char* const* rows, const std::vector<std
 			t.bridge = (c == 'b');
 			t.h = (t.water || t.bridge) ? 0 : (c - '0');
 			t.blocked = t.water;
+			t.grass = !t.water && t.h <= 1;
 		}
 	for (const auto& tr : trees)
 	{
@@ -436,6 +457,7 @@ std::map<int, ReachNode> Battle::Seen(const Unit& u) const
 	static const int DIRS[4][2] = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
 	std::map<int, ReachNode> seen;
 	seen[Key(u.x, u.z)] = {u.x, u.z, 0, -1, 0, -1};
+	if (u.st.prison) return seen;
 	std::vector<int> queue{Key(u.x, u.z)};
 	// someone other than the mover stands here (the mover's own start tile is free to cross)
 	auto occupied = [this, &u](int x, int z) { const Unit* o = UnitAt(x, z); return o && o->id != u.id; };
@@ -525,9 +547,11 @@ std::vector<Step> Battle::PathTo(const Unit& u, int x, int z) const
 MoveResult Battle::MoveUnit(Unit& u, const std::vector<Step>& path)
 {
 	MoveResult r;
+	if (u.st.prison) return r;
 	int firePower = 0;
 	for (const Step& s : path)
 	{
+		if (tiles[s.z][s.x].wall) break;
 		FaceToward(u, s.x, s.z);
 		u.x = s.x;
 		u.z = s.z;
@@ -547,6 +571,7 @@ MoveResult Battle::MoveUnit(Unit& u, const std::vector<Step>& path)
 // ------------------------------------------------------------------ splat terrain
 bool Battle::PaintsField(const Resolved& ab) const
 {
+	if (Battlefield(ab.id)) return ab.id == "firewall" || ab.id == "tempest";
 	const auto element = ElementFX(ab.id);
 	return element == "fireball" || ab.id == "bomb" || element == "frost" || ab.id == "sanctuary";
 }
@@ -567,7 +592,7 @@ bool Battle::IsShore(int x, int z) const
 bool Battle::CanIgnite(int x, int z) const
 {
 	const Tile* t = TileAt(x, z);
-	return vegetated && t && !t->tree && !t->crystal && !t->blocked && !t->water && !t->bridge && t->h <= 1 && !IsShore(x, z);
+	return vegetated && t && t->grass && !t->tree && !t->crystal && !t->blocked && !t->water && !t->bridge && t->h <= 1 && !IsShore(x, z);
 }
 
 bool Battle::CanPaint(int x, int z, Field f) const
@@ -607,7 +632,7 @@ std::vector<Step> Battle::FieldFootprint(const Resolved& ab, const Unit& caster,
 bool Battle::CanCastOnGround(const Resolved& ab, const Unit& caster, int tx, int tz) const
 {
 	if (!PaintsField(ab)) return false;
-	const Field f = ElementFX(ab.id) == "frost" ? Field::Ice : ab.id == "sanctuary" ? Field::Holy : Field::Fire;
+	const Field f = (ab.id == "tempest" || ElementFX(ab.id) == "frost") ? Field::Ice : ab.id == "sanctuary" ? Field::Holy : Field::Fire;
 	for (const Step& s : FieldFootprint(ab, caster, tx, tz))
 		if (CanPaint(s.x, s.z, f)) return true;
 	return false;
@@ -658,8 +683,17 @@ std::vector<FieldChange> Battle::AgeFields()
 }
 
 // ------------------------------------------------------------------ abilities
+bool Battlefield(const std::string& id)
+{
+	return id == "firewall" || id == "detonate" || id == "prison" || id == "icewall" ||
+		id == "beacon" || id == "conduction" || id == "thermal" || id == "tempest";
+}
+
 std::string ElementFX(const std::string& id)
 {
+	if (id == "firewall" || id == "detonate" || id == "thermal") return "fireball";
+	if (id == "prison" || id == "icewall") return "frost";
+	if (id == "beacon" || id == "conduction" || id == "tempest") return "chain";
 	if (id == "cinder" || id == "flare") return "fireball";
 	if (id == "rime" || id == "whiteout") return "frost";
 	if (id == "fulgur" || id == "staticarc") return "chain";
@@ -678,6 +712,7 @@ int Battle::LearnCost(const Unit& u, const std::string& id) const
 	if (u.team != Team::Player || std::find(u.spells.begin(), u.spells.end(), id) == u.spells.end()) return 0;
 	const int known = SpellLv(u, id);
 	if (known >= static_cast<int>(Abilities().at(id).levels.size())) return 0;
+	if (Battlefield(id)) return id == "tempest" || id == "thermal" ? 40 : 20;
 	return known == 0 ? 20 : known == 1 ? 30 : 50;
 }
 
@@ -695,6 +730,8 @@ Resolved Battle::AbFor(const Unit& u, const std::string& id, int rank) const
 {
 	const Ability& a = Abilities().at(id);
 	Resolved r;
+	r.originX = u.x;
+	r.originZ = u.z;
 	r.base = &a;
 	r.id = a.id;
 	r.name = a.name;
@@ -748,6 +785,42 @@ std::vector<Step> Battle::RangeTiles(const Resolved& ab, int fromX, int fromZ) c
 std::vector<Step> Battle::AoeTiles(const Resolved& ab, int tx, int tz) const
 {
 	std::vector<Step> out;
+	if (!InBounds(tx, tz)) return out;
+	if (ab.id == "firewall" || ab.id == "icewall")
+	{
+		const bool vertical = std::abs(tx - ab.originX) >= std::abs(tz - ab.originZ);
+		for (int k = -1; k <= 1; ++k)
+		{
+			const int x = tx + (vertical ? 0 : k), z = tz + (vertical ? k : 0);
+			if (!CanHoldField(x,z)) continue;
+			const Tile& t = tiles[z][x];
+			if (ab.id == "icewall" ? (UnitAt(x,z) || t.beacon || t.field != Field::None)
+				: (!CanIgnite(x,z) || t.field == Field::Holy)) continue;
+			out.push_back({x,z});
+		}
+		return out;
+	}
+	if (ab.id == "conduction")
+	{
+		if (!tiles[tz][tx].water) return out;
+		// Flood only water. Include each bank once, even where a river bends.
+		bool marked[D][W] = {};
+		marked[tz][tx] = true;
+		out.push_back({tx,tz});
+		for (size_t i = 0; i < out.size(); ++i)
+		{
+			const Step s = out[i];
+			if (!tiles[s.z][s.x].water) continue;
+			for (Step d : {Step{1,0}, Step{-1,0}, Step{0,1}, Step{0,-1}})
+			{
+				const int x = s.x + d.x, z = s.z + d.z;
+				if (!InBounds(x,z) || marked[z][x]) continue;
+				marked[z][x] = true;
+				if (tiles[z][x].water || !tiles[z][x].blocked) out.push_back({x,z});
+			}
+		}
+		return out;
+	}
 	if (ab.aoe <= 0) { out.push_back({tx, tz}); return out; }
 	for (int z = 0; z < D; ++z)
 		for (int x = 0; x < W; ++x)
@@ -758,7 +831,10 @@ std::vector<Step> Battle::AoeTiles(const Resolved& ab, int tx, int tz) const
 std::vector<int> Battle::Affected(const Resolved& ab, const Unit& caster, int tx, int tz) const
 {
 	std::vector<int> list;
+	if (ab.id == "icewall" || ab.id == "beacon") return list;
 	const Unit* primary = UnitAt(tx, tz);
+	if (ab.id == "detonate" && (!primary || !primary->st.burn)) return list;
+	if (ab.id == "thermal" && (!primary || (!primary->st.prison && tiles[tz][tx].field != Field::Ice))) return list;
 	auto has = [&list](int id) { return std::find(list.begin(), list.end(), id) != list.end(); };
 	if (ab.chain > 0)
 	{
@@ -810,7 +886,14 @@ std::vector<int> Battle::Affected(const Resolved& ab, const Unit& caster, int tx
 
 bool Battle::ValidTarget(const Resolved& ab, const Unit& caster, int tx, int tz) const
 {
-	if (!ab.lv) return false;
+	if (!ab.lv || !InBounds(tx,tz)) return false;
+	if (ab.id == "beacon") return CanHoldField(tx,tz) && !tiles[tz][tx].beacon;
+	if (ab.id == "icewall" || ab.id == "firewall")
+	{
+		for (const Step& s : AoeTiles(ab,tx,tz)) if (s.x == tx && s.z == tz) return true;
+		return false;
+	}
+	if (ab.leap && caster.st.prison) return false;
 	if (ab.leap)
 	{
 		const Tile* t = TileAt(tx, tz);
@@ -838,6 +921,7 @@ Calc Battle::CalcHit(const Resolved& ab, const Unit& a, const Unit& t, int fromX
 	if (ab.kind == Kind::Mag)
 	{
 		float amt = a.ma * ab.power - t.mdef * .5f;
+		if (ab.id == "detonate") amt += t.st.burn * t.st.burnDmg;
 		if (ab.chain > 0) amt *= std::pow(.75f, static_cast<float>(idx));
 		r.amount = std::max(1, RoundI(amt));
 	}
@@ -883,10 +967,26 @@ ActionResult Battle::Perform(Unit& caster, const Resolved& ab, int tx, int tz)
 {
 	ActionResult res;
 	if (!ab.lv || ab.lv > SpellLv(caster, ab.id) || ab.mp > caster.mp) return res;
+	if ((Battlefield(ab.id) || ab.leap) && !ValidTarget(ab,caster,tx,tz)) return res;
 	FaceToward(caster, tx, tz);
 	res.hits = Resolve(ab, caster, tx, tz);
 	const bool paints = CanCastOnGround(ab, caster, tx, tz);
-	if (res.hits.empty() && !ab.leap && !paints) return res;
+	if (ab.id == "icewall")
+	{
+		for (const Step& s : AoeTiles(ab,tx,tz))
+		{
+			Tile& t = tiles[s.z][s.x];
+			t.blocked = true;
+			t.wall = 7; // includes caster's remaining turn
+		}
+	}
+	else if (ab.id == "beacon")
+	{
+		Tile& t = tiles[tz][tx];
+		t.beacon = 3;
+		t.boltPower = caster.ma * 2;
+	}
+	else if (res.hits.empty() && !ab.leap && !paints) return res;
 	caster.mp -= ab.mp;
 	if (ab.leap) { caster.x = tx; caster.z = tz; }
 	for (const Hit& h : res.hits)
@@ -899,6 +999,15 @@ ActionResult Battle::Perform(Unit& caster, const Resolved& ab, int tx, int tz)
 			u.hp = std::min(u.hpMax, u.hp + h.amount);
 			if (ab.regen > 0) { u.st.regen = ab.regen; u.st.regenAmt = RoundI(caster.ma * .5f); }
 			continue;
+		}
+		if (ab.id == "prison") u.st.prison = 1;
+		if (ab.id == "detonate") u.st.burn = u.st.burnDmg = 0;
+		if (ab.id == "thermal")
+		{
+			u.st.prison = 0;
+			FieldChange change;
+			if (tiles[u.z][u.x].field == Field::Ice && Paint(u.x,u.z,Field::Fire,1,0,caster.team,&change))
+				res.fields.push_back(change);
 		}
 		u.hp = std::max(0, u.hp - h.amount);
 		if (u.hp <= 0 && u.alive)
@@ -925,7 +1034,9 @@ ActionResult Battle::Perform(Unit& caster, const Resolved& ab, int tx, int tz)
 			FieldChange c;
 			if (Paint(x, z, f, turns, power, caster.team, &c)) res.fields.push_back(c);
 		};
-		if (ElementFX(ab.id) == "fireball")
+		if (ab.id == "tempest")
+			for (const Step& s : AoeTiles(ab, tx, tz)) paint(s.x, s.z, Field::Ice, ICE_TURNS, 0);
+		else if (ElementFX(ab.id) == "fireball")
 			for (const Step& s : FieldFootprint(ab, caster, tx, tz)) paint(s.x, s.z, Field::Fire, FIRE_TURNS, std::max(2, RoundI(caster.ma * .25f)));
 		else if (ab.id == "bomb")
 			paint(tx, tz, Field::Fire, BOMB_FIRE_TURNS, std::max(2, RoundI(caster.pa * .25f)));
@@ -1018,12 +1129,33 @@ TickResult Battle::TickStatus(Unit& u)
 	return r;
 }
 
-void Battle::EndTurn(Unit& u, bool moved, bool acted)
+std::vector<Hit> Battle::EndTurn(Unit& u, bool moved, bool acted)
 {
 	if (u.alive) FaceNearestFoe(u);
 	u.ct -= (moved && acted) ? 100.f : (moved || acted) ? 80.f : 60.f;
 	u.ct = std::min(u.ct, 60.f);
 	AgeFields();
+	if (u.st.prison) --u.st.prison;
+	std::vector<Hit> bolts;
+	for (int z = 0; z < D; ++z)
+		for (int x = 0; x < W; ++x)
+		{
+			Tile& t = tiles[z][x];
+			if (t.wall && !--t.wall) t.blocked = false;
+			if (!t.beacon || --t.beacon) continue;
+			if (Unit* victim = UnitAt(x,z))
+			{
+				Hit h;
+				h.unit = victim->id;
+				h.amount = std::max(1,t.boltPower - victim->mdef / 2);
+				if (victim->st.protect) h.amount = std::max(1,RoundI(h.amount * .6f));
+				victim->hp = std::max(0,victim->hp - h.amount);
+				victim->alive = victim->hp > 0;
+				bolts.push_back(h);
+			}
+			t.boltPower = 0;
+		}
+	return bolts;
 }
 
 void Battle::FaceToward(Unit& u, int x, int z)
