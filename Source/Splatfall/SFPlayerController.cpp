@@ -36,6 +36,57 @@ void ASFPlayerController::PlayerTick(float DeltaTime)
 	if (!M) return;
 	ASFCameraPawn* Cam = Cast<ASFCameraPawn>(GetPawn());
 
+#if !UE_BUILD_SHIPPING
+	if (!M->Lab.Active && M->GetState() == ESFState::Title && WasInputKeyJustPressed(EKeys::F8))
+	{
+		M->OpenLab();
+		return;
+	}
+	if (M->Lab.Active)
+	{
+		auto& FX = M->Lab;
+		if (WasInputKeyJustPressed(EKeys::F8))
+		{
+			FX.Exit = true;
+			FX.Loop = FX.Auto = FX.Queue = false;
+			UGameplayStatics::SetGlobalTimeDilation(this, 1.f);
+			bSlowMo = false;
+		}
+		if (FX.Exit) return;
+		if (WasInputKeyJustPressed(EKeys::H)) FX.HideUI = !FX.HideUI;
+		if (WasInputKeyJustPressed(EKeys::C)) FX.Cinema = !FX.Cinema;
+		if (WasInputKeyJustPressed(EKeys::P)) FX.Capture = !FX.Capture;
+		if (WasInputKeyJustPressed(EKeys::T))
+		{
+			bSlowMo = !bSlowMo;
+			UGameplayStatics::SetGlobalTimeDilation(this, bSlowMo ? .25f : 1.f);
+		}
+		if (Cam)
+		{
+			if (WasInputKeyJustPressed(EKeys::Q)) Cam->RotateStep(-1);
+			if (WasInputKeyJustPressed(EKeys::E)) Cam->RotateStep(1);
+			if (WasInputKeyJustPressed(EKeys::MouseScrollUp)) Cam->Zoom(.9f);
+			if (WasInputKeyJustPressed(EKeys::MouseScrollDown)) Cam->Zoom(1.1f);
+		}
+		if (FX.Auto) return;
+		if (WasInputKeyJustPressed(EKeys::G)) { FX.Surface = (FX.Surface + 1) % 4; FX.Queue = true; }
+		if (WasInputKeyJustPressed(EKeys::F)) { FX.Formation = (FX.Formation + 1) % 3; FX.Queue = true; }
+		if (WasInputKeyJustPressed(EKeys::L)) FX.Loop = !FX.Loop;
+		if (WasInputKeyJustPressed(EKeys::SpaceBar)) FX.Queue = true;
+		const int32 Step = int32(WasInputKeyJustPressed(EKeys::Right)) - int32(WasInputKeyJustPressed(EKeys::Left));
+		if (Step)
+		{
+			FX.NextPick = (FX.NextPick + Step + FX.Ids.Num()) % FX.Ids.Num();
+			FX.NextRank = FMath::Min(FX.NextRank, FX.Ranks[FX.NextPick]);
+			FX.Queue = true;
+		}
+		const FKey RankKeys[] = { EKeys::One, EKeys::Two, EKeys::Three };
+		for (int32 R = 0; R < FMath::Min(3, FX.Ranks[FX.NextPick]); ++R)
+			if (WasInputKeyJustPressed(RankKeys[R])) { FX.NextRank = R + 1; FX.Queue = true; }
+		return;
+	}
+#endif
+
 	FHitResult Hit;
 	int32 X = -1, Z = -1;
 	if (GetHitResultUnderCursor(ECC_Visibility, false, Hit) && M->WorldToTile(Hit.Location, X, Z)) M->HoverTile(X, Z);

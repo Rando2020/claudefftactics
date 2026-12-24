@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Splatfall | FX Review</title>
+<style>
+*{box-sizing:border-box}body{background:#10161d;color:#eee6d1;margin:0 auto;padding:3vw;max-width:1800px;font:16px system-ui}h1{font:42px Georgia;margin:.25em 0}label,small{color:#f4cc80}small{letter-spacing:.24em}main{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:18px;margin:24px 0}section{min-width:0;background:#1a2530;padding:14px;border:1px solid #405162;border-radius:8px}figure{display:grid;place-items:center;aspect-ratio:16/9;background:#0d1115;margin:12px 0;overflow:hidden;color:#98a6b3}img{width:100%;height:100%;object-fit:contain;min-height:0}button,input::file-selector-button{font:inherit;color:#172331;background:#ebc887;border:0;border-radius:4px;padding:7px 12px;cursor:pointer}input{accent-color:#f4cc80;max-width:100%}input[type=range]{width:100%;margin:18px 0}output{font:14px monospace;display:block;overflow-wrap:anywhere}textarea{background:#18212c;color:inherit;border:1px solid #405162;width:100%;padding:12px;font:inherit}p{color:#c4ced7}nav{display:flex;align-items:center;gap:10px;flex-wrap:wrap}label{display:inline-block;margin:8px}
+</style>
+<small>SPLATFALL &nbsp; / &nbsp; FX LAB</small><h1>Compare casts</h1>
+<p>Choose one cast per side from Saved/Screenshots. Select all its numbered PNGs or one impact still. Files stay on this device.</p>
+<main></main>
+<nav><button id="prev">Previous</button><button id="play">Play</button><button id="next">Next</button><output id="pos"></output>
+<label><input type="checkbox" id="progress"> Match by percent</label>
+<label>Playback <select id="fps"><option>6</option><option selected>15</option><option>30</option></select> fps</label></nav>
+<input type="range" id="scrub" min="0" max="0" value="0" aria-label="Frame">
+<textarea id="notes" rows="3" placeholder="Review the silhouette, contact timing, tile alignment, caster visibility and cleanup."></textarea>
+<button id="save">Save review</button>
+<script>
+const el=id=>document.getElementById(id), scrub=el('scrub'), tracks=[], main=document.querySelector('main');
+let timer;
+function stop(){clearInterval(timer);timer=null;el('play').textContent='Play'}
+function draw(){
+ const frame=+scrub.value,max=+scrub.max;
+ el('pos').textContent=tracks.some(t=>t.files.length)?'Frame '+(frame+1)+' / '+(max+1):'No frames';
+ for(const t of tracks){
+  if(!t.files.length)continue;
+  const last=t.files.length-1;
+  const i=el('progress').checked?Math.round(frame*last/Math.max(1,max)):Math.min(frame,last);
+  if(i===t.i)continue;
+  t.i=i;t.image.src=t.urls[i];t.out.textContent=t.files[i].name+'   '+(i+1)+' / '+(last+1);
+ }
+}
+for(const id of ['A','B']){
+ const section=document.createElement('section');
+ section.innerHTML='<label>'+id+' &nbsp; <input type="file" multiple accept="image/png"></label><figure>Choose a sequence</figure><output>Empty</output>';
+ main.append(section);
+ const t={files:[],urls:[],image:new Image(),out:section.querySelector('output'),i:-1};
+ tracks.push(t);
+ section.querySelector('input').onchange=e=>{
+  const files=Array.from(e.target.files).filter(f=>/\.png$/i.test(f.name)).sort((a,b)=>a.name.localeCompare(b.name,'en',{numeric:true}));
+  if(!files.length)return;
+  if(new Set(files.map(f=>f.name.replace(/\d+\.png$/i,''))).size>1){alert('Select files from a single cast.');return}
+  stop();t.urls.forEach(url=>URL.revokeObjectURL(url));t.files=files;t.urls=files.map(f=>URL.createObjectURL(f));t.i=-1;
+  section.querySelector('figure').replaceChildren(t.image);
+  scrub.max=Math.max(...tracks.map(x=>x.files.length))-1;scrub.value=0;draw();
+ };
+}
+function step(n){scrub.value=Math.max(0,Math.min(+scrub.max,+scrub.value+n));draw()}
+el('prev').onclick=()=>{stop();step(-1)};el('next').onclick=()=>{stop();step(1)};
+el('play').onclick=()=>{if(timer){stop();return}if(!+scrub.max)return;el('play').textContent='Pause';timer=setInterval(()=>{scrub.value=(+scrub.value+1)%(+scrub.max+1);draw()},1000/+el('fps').value)};
+scrub.oninput=()=>{stop();draw()};el('fps').onchange=stop;el('progress').onchange=draw;
+el('save').onclick=()=>{
+ const a=document.createElement('a');a.download='Splatfall-review.txt';
+ a.href=URL.createObjectURL(new Blob([tracks.map(t=>t.out.textContent).join('\n')+'\n\n'+el('notes').value],{type:'text/plain'}));a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+};
+draw();
+</script></html>

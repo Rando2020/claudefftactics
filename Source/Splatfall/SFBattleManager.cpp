@@ -158,6 +158,14 @@ void ASFBattleManager::BeginPlay()
 	Super::BeginPlay();
 	USFGameInstance* GI = Campaign();
 	StageIndex = GI ? FMath::Clamp(GI->StageIndex, 0, GetStageCount() - 1) : 0;
+#if !UE_BUILD_SHIPPING
+	if (FParse::Param(FCommandLine::Get(), TEXT("FXLab")) || FParse::Param(FCommandLine::Get(), TEXT("FXSuite")))
+	{
+		int32 BoardNumber = 1;
+		FParse::Value(FCommandLine::Get(), TEXT("FXBoard="), BoardNumber);
+		StageIndex = FMath::Clamp(BoardNumber, 1, GetStageCount()) - 1;
+	}
+#endif
 	if (GI) GI->PartyXpAtStart = GI->PartyXp;
 	Battle = sf::Battle::FromStage(GetStage(), static_cast<uint32_t>(FMath::Rand()), GI ? &GI->PartyXp : nullptr);
 	if (bSpawnLightingRig) SpawnLightingRig();
@@ -173,6 +181,13 @@ void ASFBattleManager::BeginPlay()
 	bool bSkillPreview = false;
 #if !UE_BUILD_SHIPPING
 	bSkillPreview = FParse::Param(FCommandLine::Get(), TEXT("SkillPreview")); // spell showcase: straight to the board
+#endif
+#if !UE_BUILD_SHIPPING
+	if (FParse::Param(FCommandLine::Get(), TEXT("FXLab")) || FParse::Param(FCommandLine::Get(), TEXT("FXSuite")))
+	{
+		OpenLab();
+		if (Lab.Active) return;
+	}
 #endif
 	if (bSkillPreview)
 	{
@@ -1869,6 +1884,9 @@ void ASFBattleManager::Tick(float DeltaSeconds)
 		F.Light->SetIntensity(F.Peak * Env);
 	}
 
+#if !UE_BUILD_SHIPPING
+	if (Lab.Active) { TickLab(DeltaSeconds); return; }
+#endif
 	WaitT -= DeltaSeconds;
 	switch (State)
 	{
@@ -1909,3 +1927,7 @@ void ASFBattleManager::Tick(float DeltaSeconds)
 		break;
 	}
 }
+
+#if !UE_BUILD_SHIPPING
+#include "SFFXLab.inl"
+#endif

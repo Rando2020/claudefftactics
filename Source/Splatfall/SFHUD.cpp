@@ -339,6 +339,32 @@ void ASFHUD::DrawHUD()
 	if (!M || !Canvas || !GEngine) return;
 	UIScale = Canvas->ClipY / 1080.f;
 	HudTime += GetWorld() ? GetWorld()->GetDeltaSeconds() : 1.f / 60.f;
+#if !UE_BUILD_SHIPPING
+	if (M->Lab.Active)
+	{
+		const auto& FX = M->Lab;
+		if (FX.HideUI) return;
+		const float WidthPx = Canvas->ClipX, HeightPx = Canvas->ClipY;
+		const float K = FMath::Min(UIScale, WidthPx / 1480.f);
+		FadeV(0, 0, WidthPx, 150*K, WithA(Ink,.96f), WithA(Ink,0.f));
+		Txt(TEXT("S P L A T F A L L    /    F X   L A B"), 42*K, 19*K, Sans(), 19*K, Gold);
+		Txt(FString::Printf(TEXT("%s    %d / %d"), *FX.Names[FX.Pick], FX.Rank, FX.Ranks[FX.Pick]), 40*K, 47*K, Serif(), 41*K, Parch);
+		FString Phase = FX.Exit ? TEXT("RETURNING") : FX.Auto ? TEXT("SUITE") : FX.Playing ? TEXT("PLAYING") : TEXT("READY");
+		if (FX.Queue && !FX.Auto) Phase = FString::Printf(TEXT("Next: %s %d"), *FX.Names[FX.NextPick], FX.NextRank);
+		TxtRight(FString::Printf(TEXT("%s     %02d / %02d     Hits %d / %d"), *Phase, FX.Pick + 1, FX.Ids.Num(), FX.Hits, FX.Expected), WidthPx-42*K, 22*K, Sans(), 23*K, Gold);
+		TxtRight(FString::Printf(TEXT("Loop %s    Camera %s    Capture %s    Runs %d"), FX.Loop ? TEXT("on") : TEXT("off"), FX.Cinema ? TEXT("III") : TEXT("fixed"), FX.Capture ? TEXT("on") : TEXT("off"), FX.Runs), WidthPx-42*K, 56*K, Sans(), 20*K, Parch);
+		const TCHAR* Grounds[] = {TEXT("Board"), TEXT("Fire"), TEXT("Ice"), TEXT("Holy")};
+		const TCHAR* Groups[] = {TEXT("Skill"), TEXT("Solo"), TEXT("Area")};
+		FadeH(0, 104*K, 560*K, 85*K, Ink, .8f, 0.f);
+		Txt(FString::Printf(TEXT("G   %s      F   %s      Peak %d splats"), Grounds[FX.Surface], Groups[FX.Formation], FX.Peak), 42*K, 114*K, Sans(), 20*K, Parch);
+		Txt(FString::Printf(TEXT("%.1f ms avg    %.1f ms max    %.2f s"), FX.SumMs / FMath::Max(FX.Frames,1), FX.MaxMs, FX.Clock), 42*K, 148*K, Sans(), 19*K, Gold);
+		DrawRect(Gold, 0, HeightPx-4*K, WidthPx*FMath::Clamp(FX.Clock / FX.Duration,0.f,1.f), 4*K);
+		FadeV(0, HeightPx-112*K, WidthPx, 112*K, WithA(Ink,0.f), WithA(Ink,.98f));
+		TxtCenter(TEXT("Left / Right   Skill       1 / 2 / 3   Rank       Space   Replay       L   Loop       T   Slow motion       C   Camera"), WidthPx*.5f, HeightPx-77*K, Sans(), 23*K, Parch);
+		TxtCenter(TEXT("Q / E   Rotate       Wheel   Zoom       P   Auto capture       H   Hide panel       F8   Title"), WidthPx*.5f, HeightPx-39*K, Sans(), 20*K, Gold);
+		return;
+	}
+#endif
 	UpdatePortraits(M);
 	if (M->InScene())
 	{
@@ -874,6 +900,9 @@ void ASFHUD::DrawTitle(ASFBattleManager* M)
 		const float Blink = .55f + .45f * FMath::Sin(HudTime * 3.f);
 		TxtCenter(TEXT("Click or press Enter to begin"), SW * .5f, SH * .68f, Sf, 32.f * s, WithA(Parch, Blink));
 	}
+#if !UE_BUILD_SHIPPING
+	TxtCenter(TEXT("F8    /    Splatfall FX Lab"), SW * .5f, SH * .79f, Sans(), 23.f * s, WithA(Gold, A));
+#endif
 	TxtCenter(TEXT("Vertical slice  \u00B7  three chapters"), SW * .5f, SH - 70.f * s, Sans(), 20.f * s, WithA(ParchDim, .8f * A));
 }
 
