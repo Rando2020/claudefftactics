@@ -78,7 +78,7 @@ bool GroundEffect(const std::string& Id, FString& Text, FString& IconId, FLinear
 {
 	if (Id == "fireball" || Id == "bomb" || Id == "firewall" || Id == "sunfall") { Text = TEXT("Sets the ground on fire"); IconId = TEXT("fx_fire"); Col = FLinearColor(1.f, .5f, .2f); return true; }
 	if (Id == "frost" || Id == "tempest" || Id == "winterhold") { Text = TEXT("Freezes the ground: units slide"); IconId = TEXT("fx_ice"); Col = FLinearColor(.6f, .88f, 1.f); return true; }
-	if (Id == "sanctuary") { Text = TEXT("Consecrates the ground: heals your side"); IconId = TEXT("fx_holy"); Col = FLinearColor(1.f, .86f, .45f); return true; }
+	if (Id == "sanctuary" || Id == "haven") { Text = TEXT("Consecrates the ground: heals your side"); IconId = TEXT("fx_holy"); Col = FLinearColor(1.f, .86f, .45f); return true; }
 	return false;
 }
 // a skill as the unit would cast it; one it hasn't learned yet is shown at rank 1
@@ -401,7 +401,10 @@ void ASFHUD::StatusSkills(ASFBattleManager* M, float X, float Y, float W)
 			Tri(FVector2D(Nx - 14.f * s, Yy + Rh * .5f - 11.f * s), FVector2D(Nx, Yy + Rh * .5f), FVector2D(Nx - 14.f * s, Yy + Rh * .5f + 11.f * s), Gold);
 		}
 		const float Pad = (bLong ? 3.f : 5.f) * s, Tx = X + Rh + 14.f * s;
-		Tex(AbilityIcon(ToStr(Id), Known), X + Pad, Yy + Pad, Rh - Pad * 2.f, Rh - Pad * 2.f, FLinearColor(1.f, 1.f, 1.f, Lit));
+		UTexture2D* Painted = AbilityIcon(ToStr(Id), Known);
+		// a plain symbol stands in until the skill has a painting
+		UTexture2D* Symbol = Painted ? Painted : ItemIcon(R.kind == sf::Kind::Buff ? TEXT("st_protect") : TEXT("slot_weapon"));
+		Tex(Symbol, X + Pad, Yy + Pad, Rh - Pad * 2.f, Rh - Pad * 2.f, WithA(Painted ? FLinearColor::White : Gold, Lit));
 		const FLinearColor MpCol = WithA(Known > 0 && U.mp < R.mp ? DownRed : FLinearColor(.6f, .8f, 1.f), Lit);
 		FString Gt, Gi;
 		FLinearColor Gc;

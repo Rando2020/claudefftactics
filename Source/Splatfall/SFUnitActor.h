@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
 #include "Core/SFCore.h"
+#include "SFModel.h"
 #include "SFPuppet.h"
 #include "SFUnitActor.generated.h"
 
@@ -11,7 +12,7 @@ class UStaticMesh;
 class UMaterialInterface;
 class UMaterialInstanceDynamic;
 
-// One unit on the board. If its class has been rigged (RawAssets/Puppets/<class>.pup) it's the painted drawing itself on a posed
+// One unit on the board. If its class has a 3D model (RawAssets/Models/<class>.mdl) that comes first. If it has been rigged (RawAssets/Puppets/<class>.pup) it's the painted drawing itself on a posed
 // 2.5D body. Otherwise, if /Game/Splatfall/Characters/SM_<class> exists (for example the
 // painterly models exported from the web demo as glTF), it is used; otherwise a primitive figure is built.
 UCLASS()
@@ -60,9 +61,12 @@ public:
 private:
 	void SetupPuppet(const sf::Unit& U);
 	void TickPuppet(float DeltaSeconds);
+	void SampleModel(ESFAct Act, float T, TArray<float>& Out) const;
 	ESFAct PickAct(float& T, float& Rate) const;
 
 	const FSFPuppetData* Rig = nullptr;
+	const FSFModelData* Solid = nullptr;
+	TArray<float> Bones, BonesTo; // the skeleton now, and where the action wants it
 	FSFPose Pose;
 	SFPuppet::FFrame Shape;
 	UPROPERTY()

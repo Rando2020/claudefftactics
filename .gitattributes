@@ -14,5 +14,7 @@
 *.ply    filter=lfs diff=lfs merge=lfs -text
 *.spz    filter=lfs diff=lfs merge=lfs -text
 
+*.mdl    filter=lfs diff=lfs merge=lfs -text
+
 # Rigged character meshes, read by the game at runtime
 *.pup binary

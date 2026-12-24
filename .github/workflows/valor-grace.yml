@@ -9,7 +9,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           persist-credentials: false
-      - run: g++ -std=c++17 -Wall -Wextra -Wshadow -O1 Tests/SFCoreTests.cpp Source/Splatfall/Core/SFCore.cpp -o /tmp/rules && /tmp/rules
+      - name: Validate indexed art
+        run: node Tests/CheckValorArt.mjs
+      - name: Build and simulate battles
+        run: g++ -std=c++17 -Wall -Wextra -Wshadow -O1 Tests/SFCoreTests.cpp Source/Splatfall/Core/SFCore.cpp -o /tmp/rules && /tmp/rules
