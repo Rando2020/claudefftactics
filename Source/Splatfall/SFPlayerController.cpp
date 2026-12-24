@@ -40,6 +40,17 @@ void ASFPlayerController::PlayerTick(float DeltaTime)
 #if !UE_BUILD_SHIPPING
 	if (USFAudioComponent* Bank = M->Audio.Get(); Bank && !M->Lab.Active && M->GetState() == ESFState::Title)
 	{
+		if (Bank->MusicPage >= 0)
+		{
+			if (WasInputKeyJustPressed(EKeys::F6) || WasInputKeyJustPressed(EKeys::Escape)) Bank->BrowseMusic(0, true);
+			else if (WasInputKeyJustPressed(EKeys::Left)) Bank->BrowseMusic(-1);
+			else if (WasInputKeyJustPressed(EKeys::Right)) Bank->BrowseMusic(1);
+			else if (WasInputKeyJustPressed(EKeys::Up)) Bank->AdjustMusic(.05f);
+			else if (WasInputKeyJustPressed(EKeys::Down)) Bank->AdjustMusic(-.05f);
+			else if (WasInputKeyJustPressed(EKeys::SpaceBar)) Bank->BrowseMusic(0);
+			return;
+		}
+		if (!Bank->bSoundLab && WasInputKeyJustPressed(EKeys::F6)) { Bank->BrowseMusic(0); return; }
 		if (WasInputKeyJustPressed(EKeys::F7)) { Bank->ToggleLab(); return; }
 		if (Bank->bSoundLab)
 		{
@@ -124,12 +135,13 @@ void ASFPlayerController::PlayerTick(float DeltaTime)
 		float Sx = 0.f, Sy = 0.f;
 		if (const ASFHUD* Hud = Cast<ASFHUD>(GetHUD()))
 			if (GetMousePosition(Sx, Sy)) Code = Hud->StatusHitAt(FVector2D(Sx, Sy));
-		if (Code != LastStatusHit && Code >= 0) M->StatusHover(Code);
-		LastStatusHit = Code;
+		// only a mouse that moves picks a row, so lists can scroll under a resting pointer
+		if (Code >= 0 && !LastStatusMouse.Equals(FVector2D(Sx, Sy), 1.)) M->StatusHover(Code);
+		LastStatusMouse = FVector2D(Sx, Sy);
 		if (WasInputKeyJustPressed(EKeys::LeftMouseButton)) M->StatusClick(Code);
 		if (WasInputKeyJustPressed(EKeys::RightMouseButton) || WasInputKeyJustPressed(EKeys::Escape) || WasInputKeyJustPressed(EKeys::BackSpace)) M->StatusCancel();
-		if (WasInputKeyJustPressed(EKeys::Up)) M->StatusMove(-1);
-		if (WasInputKeyJustPressed(EKeys::Down)) M->StatusMove(1);
+		if (WasInputKeyJustPressed(EKeys::Up) || WasInputKeyJustPressed(EKeys::MouseScrollUp)) M->StatusMove(-1);
+		if (WasInputKeyJustPressed(EKeys::Down) || WasInputKeyJustPressed(EKeys::MouseScrollDown)) M->StatusMove(1);
 		if (WasInputKeyJustPressed(EKeys::Q) || WasInputKeyJustPressed(EKeys::Left)) M->StatusTurn(-1);
 		if (WasInputKeyJustPressed(EKeys::E) || WasInputKeyJustPressed(EKeys::Right)) M->StatusTurn(1);
 		if (WasInputKeyJustPressed(EKeys::Enter) || WasInputKeyJustPressed(EKeys::SpaceBar)) M->StatusConfirm();

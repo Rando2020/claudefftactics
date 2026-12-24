@@ -36,6 +36,8 @@ struct Tile
 	int x = 0, z = 0, h = 0;
 	bool water = false;
 	bool blocked = false;
+	bool grass = true;
+	int wall = 0, beacon = 0, boltPower = 0;
 	bool tree = false;
 	bool crystal = false;
 	Field field = Field::None;
@@ -54,6 +56,7 @@ struct FieldChange
 struct Status
 {
 	int burn = 0, burnDmg = 0;   // turns left, damage per tick
+	int prison = 0;
 	int slow = 0;                // turns left; halves speed
 	int protect = 0;             // turns left; damage taken x0.6
 	int regen = 0, regenAmt = 0; // turns left, heal per tick
@@ -95,6 +98,7 @@ struct Resolved
 	float power = 1.f;
 	int burn = 0, slow = 0, protect = 0, regen = 0, pierce = 0, chain = 0;
 	int lv = 1, maxLv = 1;
+	int originX = 0, originZ = 0;
 	std::string desc;
 };
 
@@ -121,6 +125,12 @@ struct Item
 const std::map<std::string, Item>& Items();
 const Item* FindItem(const std::string& id); // null for an empty slot
 
+struct JobProgress
+{
+	int jp = 0;
+	std::map<std::string, int> learned;
+};
+
 struct Unit
 {
 	int id = 0;
@@ -135,10 +145,10 @@ struct Unit
 	bool alive = true;
 	int fx = 0, fz = 1; // facing (cardinal)
 	Status st;
-	std::map<std::string, int> xp;
 	Stats base;             // the unit without its equipment; the numbers above include it
 	std::string gear[SLOTS]; // item ids, empty = nothing worn
 	bool fireproof = false, sureFooted = false; // from equipment
+	JobProgress job;
 };
 
 struct Calc
@@ -163,8 +173,7 @@ struct ActionResult
 	std::vector<int> deaths;
 	std::vector<int> burned, slowed; // units that picked up a status
 	std::vector<FieldChange> fields;  // splat terrain painted, melted or put out
-	bool leveledUp = false;
-	int newLevel = 1;
+	int jpEarned = 0;
 };
 
 struct TickResult
@@ -237,8 +246,8 @@ struct Stage
 };
 const std::vector<Stage>& Stages();
 
-// Spell experience the party carries from one battle to the next: unit name -> ability id -> uses.
-using PartyXP = std::map<std::string, std::map<std::string, int>>;
+// Job points and learned ranks the party carries from one battle to the next, by unit name.
+using PartyXP = std::map<std::string, JobProgress>;
 // What the party is wearing (unit name -> four item ids) and what's in the bag.
 struct PartyGear
 {
@@ -248,7 +257,8 @@ struct PartyGear
 PartyGear StartingGear(); // the bag a new run begins with; worn is empty, so everyone keeps their class outfit
 
 const std::map<std::string, Ability>& Abilities();
-extern const int LV_AT[3];
+bool Battlefield(const std::string& id);
+std::string ElementFX(const std::string& id);
 
 class Battle
 {
@@ -260,7 +270,7 @@ public:
 	static Battle Demo(uint32_t seed = 1234);
 	// A campaign battle. Party spell levels carry over through Xp when given.
 	static Battle FromStage(const Stage& s, uint32_t seed, const PartyXP* xp = nullptr, const PartyGear* gear = nullptr);
-	PartyXP CollectXP() const; // the player side's spell experience, to carry into the next battle
+	PartyXP CollectXP() const; // the player side's job points and learned ranks, to carry into the next battle
 
 	// queries
 	static bool InBounds(int x, int z) { return x >= 0 && z >= 0 && x < W && z < D; }
@@ -294,7 +304,9 @@ public:
 
 	// abilities
 	int SpellLv(const Unit& u, const std::string& id) const;
-	Resolved AbFor(const Unit& u, const std::string& id) const;
+	int LearnCost(const Unit& u, const std::string& id) const;
+	bool Learn(Unit& u, const std::string& id);
+	Resolved AbFor(const Unit& u, const std::string& id, int rank = 0) const;
 	std::vector<Step> RangeTiles(const Resolved& ab, int fromX, int fromZ) const;
 	std::vector<Step> AoeTiles(const Resolved& ab, int tx, int tz) const;
 	std::vector<int> Affected(const Resolved& ab, const Unit& caster, int tx, int tz) const;
@@ -310,7 +322,7 @@ public:
 	std::vector<int> PredictOrder(int activeIdx, int n) const;
 	void BeginTurn(Unit& u);                          // mp regen
 	TickResult TickStatus(Unit& u);                   // burn / regen / countdowns
-	void EndTurn(Unit& u, bool moved, bool acted);
+	std::vector<Hit> EndTurn(Unit& u, bool moved, bool acted);
 	void FaceToward(Unit& u, int x, int z);
 	void FaceNearestFoe(Unit& u);
 	bool Over(Team* winner = nullptr) const;

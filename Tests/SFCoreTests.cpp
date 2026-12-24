@@ -89,9 +89,21 @@ static void TestAbilities()
 	Battle b = Battle::Demo();
 	Unit& m = U(b, "Seren");
 	EXPECT(b.AbFor(m, "fireball").lv == 1, "starts at Lv1");
-	m.xp["fireball"] = 1;
-	EXPECT(b.AbFor(m, "fireball").lv == 2 && b.AbFor(m, "fireball").burn == 2, "Lv2 after one use, adds burn");
-	m.xp["fireball"] = 3;
+	EXPECT(!b.Learn(m, "fireball"), "no free upgrade");
+	m.job.jp = 80;
+	EXPECT(!b.Learn(m, "renewal"), "wrong job");
+	EXPECT(b.Learn(m, "fireball") && m.job.jp == 50, "buy rank II");
+	EXPECT(b.AbFor(m, "fireball").lv == 2 && b.AbFor(m, "fireball").burn == 2, "Lv2 after purchase, adds burn");
+	EXPECT(b.Learn(m, "fireball") && m.job.jp == 0, "buy rank III");
+	EXPECT(b.AbFor(m, "fireball", 1).mp == 10 && b.AbFor(m, "fireball", 2).burn == 2, "lower ranks remain selectable");
+	m.job.jp = 100;
+	EXPECT(!b.Learn(m, "fireball") && m.job.jp == 100, "max rank cannot be rebought");
+	for (const char* id : {"cinder", "rime", "fulgur"})
+	{
+		EXPECT(!b.AbFor(m, id).lv && b.Learn(m, id), "unlock alternate spell");
+		EXPECT(!b.Learn(m, id) && b.AbFor(m, id).lv == 1, "buy once");
+	}
+	EXPECT(m.job.jp == 40 && b.AbFor(m,"cinder").burn == 3 && b.AbFor(m,"rime").slow == 2 && b.AbFor(m,"fulgur").range == 7, "variant costs and effects");
 	Resolved f3 = b.AbFor(m, "fireball");
 	EXPECT(f3.lv == 3 && f3.aoe == 2, "Lv3 widens the blast");
 	m.mp = 12;
@@ -109,7 +121,7 @@ static void TestAbilities()
 	EXPECT(!diag, "Shockwave only targets straight lines");
 
 	// pierce
-	m.xp["frost"] = 3;
+	m.job.learned["frost"] = 3;
 	Put(m, 4, 2);
 	const Resolved fr = b.AbFor(m, "frost");
 	EXPECT(fr.pierce == 2 && b.Affected(fr, m, 4, 6).size() == 2, "Frost Lv3 pierces");
@@ -117,6 +129,17 @@ static void TestAbilities()
 	// chain jumps to the same side only
 	const Resolved ch = b.AbFor(m, "chain");
 	for (int id : b.Affected(ch, m, 4, 6)) EXPECT(b.units[id].team == Team::Enemy, "chain stays on the target's side");
+
+	const auto arcs = b.Perform(m, ch, 4, 6);
+	EXPECT(arcs.hits.size() >= 2 && arcs.jpEarned == 10 && m.job.jp == 50, "multiple targets earn one reward");
+	EXPECT(b.AbFor(m, "fulgur").chain == 0 && b.AbFor(m, "cinder").aoe == 0, "single-target alternatives");
+
+	m.job.jp = 60;
+	EXPECT(b.Learn(m,"flare") && b.Learn(m,"whiteout") && b.Learn(m,"staticarc"), "three control spells");
+	const auto ring = b.AbFor(m,"flare");
+	EXPECT(ring.noSelf && ring.aoe == 1 && ring.burn == 1, "ring protects caster");
+	EXPECT(b.AbFor(m,"whiteout").aoe == 1 && b.AbFor(m,"whiteout").slow == 1, "area slow");
+	EXPECT(b.AbFor(m,"staticarc").chain == 1 && b.AbFor(m,"staticarc").slow == 1, "two-target slow");
 
 	// leap targets only empty tiles, never hits the caster
 	const Resolved lp = b.AbFor(k, "leap");
@@ -148,13 +171,19 @@ static void TestStatusesAndTurns()
 	EXPECT(c.units[first].cls == "goblin", "fastest unit acts first");
 	const std::vector<int> order = c.PredictOrder(first, 8);
 	EXPECT(order.size() == 8 && order[0] == first, "order prediction");
-	// level up through Perform
+	// Award JP through Perform
 	Battle d = Battle::Demo();
 	Unit& m = U(d, "Seren");
 	Put(U(d, "Snik"), 4, 3);
 	const ActionResult r = d.Perform(m, d.AbFor(m, "frost"), 4, 3);
-	EXPECT(!r.hits.empty() && r.leveledUp && r.newLevel == 2, "first use levels a spell to Lv2");
+	EXPECT(!r.hits.empty() && r.jpEarned == 10 && m.job.jp == 10 && d.SpellLv(m,"frost") == 1, "skill earns JP without leveling");
 	EXPECT(m.mp == 48 - 7, "MP spent");
+	Put(U(d, "Grub"), 4, 2);
+	Put(m, 4, 1);
+	EXPECT(!d.Perform(m, d.AbFor(m,"attack"), 4,2).hits.empty(), "basic attack connects");
+	EXPECT(m.job.jp == 10, "basic attack earns no JP");
+	EXPECT(d.Perform(m,d.AbFor(m,"rime"),4,2).hits.empty() && m.job.jp == 10, "locked cast rejected");
+	EXPECT(d.Perform(m,d.AbFor(m,"chain"),0,0).jpEarned == 0, "empty cast earns no JP");
 }
 
 // ------------------------------------------------------------------ splat terrain
@@ -284,7 +313,7 @@ static void TestFieldInteractions()
 	// Lv3 frost freezes the tiles it pierces too
 	Battle b3 = FlatBoard();
 	Unit& m3 = U(b3, "Seren");
-	m3.xp["frost"] = 3;
+	m3.job.learned["frost"] = 3;
 	Put(m3, 2, 5);
 	b3.Perform(m3, b3.AbFor(m3, "frost"), 5, 5);
 	EXPECT(b3.FieldAt(5, 5) == Field::Ice && b3.FieldAt(6, 5) == Field::Ice && b3.FieldAt(7, 5) == Field::Ice && b3.FieldAt(8, 5) == Field::None,
@@ -495,11 +524,13 @@ static void TestStages()
 
 	// spell levels carry from one battle to the next
 	Battle a = Battle::FromStage(st[0], 4);
-	U(a, "Seren").xp["fireball"] = 3;
+	U(a, "Seren").job.learned["fireball"] = 3;
+	U(a, "Seren").job.jp = 20;
 	const PartyXP xp = a.CollectXP();
-	EXPECT(xp.count("Seren") && xp.at("Seren").at("fireball") == 3, "party experience is collected");
+	EXPECT(xp.count("Seren") && xp.at("Seren").learned.at("fireball") == 3, "party experience is collected");
 	EXPECT(!xp.count("Snik"), "enemy experience is not");
 	Battle next = Battle::FromStage(st[1], 4, &xp);
+	EXPECT(U(next, "Seren").job.jp == 20, "JP carries forward");
 	EXPECT(next.SpellLv(U(next, "Seren"), "fireball") == 3, "Seren keeps Fireball Lv 3");
 	EXPECT(next.SpellLv(U(next, "Vael"), "fireball") == 1, "enemies don't get the party's levels");
 
@@ -575,12 +606,69 @@ static void TestEquipment()
 	for (const std::string& id : g.bag) EXPECT(FindItem(id), "starting bag exists");
 }
 
+static void TestBattlefield()
+{
+	Battle b = Battle::Demo();
+	for (auto& row : b.tiles) for (auto& t : row)
+	{
+		t.blocked = t.water = false;
+		t.grass = true;
+		t.field = Field::None;
+		t.h = 0;
+	}
+	Unit& m = U(b,"Seren");
+	Unit& v = U(b,"Snik");
+	for (Unit& u : b.units) if (&u != &m && &u != &v) u.alive = false;
+	Put(m,2,4); Put(v,5,4);
+	m.job.jp = 200; m.mp = 500; v.hp = 500;
+	for (const auto& id : m.spells)
+		if (Battlefield(id)) EXPECT(b.Learn(m,id), "learn battlefield art");
+	EXPECT(!m.job.jp, "six arts and two advanced arts");
+	auto spell = [&](const char* id) { return b.AbFor(m,id); };
+	auto cast = [&](const char* id) { return b.Perform(m,spell(id),5,4); };
+	EXPECT(!cast("detonate").jpEarned && !cast("thermal").jpEarned && m.mp == 500, "combos need setup");
+	v.st.burn = 3; v.st.burnDmg = 4;
+	const int blast = b.CalcHit(spell("detonate"),m,v,2,4,0).amount;
+	EXPECT(cast("detonate").hits.size() == 1 && !v.st.burn && v.hp == 500-blast, "detonation consumes burn once");
+	cast("prison");
+	EXPECT(v.st.prison && b.Reachable(v).empty(), "prison roots");
+	cast("thermal");
+	EXPECT(!v.st.prison && !b.Reachable(v).empty(), "thermal breaks prison");
+	cast("prison"); b.EndTurn(v,false,false);
+	EXPECT(!v.st.prison, "root expires after victim turn");
+	EXPECT(!cast("icewall").jpEarned, "wall cannot bury unit");
+	Put(v,6,4);
+	b.tiles[3][5].blocked = true;
+	EXPECT(cast("icewall").jpEarned && b.tiles[4][5].blocked && b.tiles[5][5].wall, "wall spans free tiles");
+	EXPECT(b.PathTo(v,5,4).empty(), "wall blocks movement");
+	for (int i=0;i<7;++i) b.EndTurn(m,false,false);
+	EXPECT(!b.tiles[4][5].blocked && b.tiles[3][5].blocked, "only temporary blockers expire");
+	b.tiles[5][5].grass = false;
+	EXPECT(cast("firewall").fields.size() == 1 && b.tiles[4][5].field == Field::Fire, "grass-only fire wall");
+	EXPECT(cast("beacon").jpEarned && !cast("beacon").jpEarned, "mark once");
+	Put(v,5,4);
+	EXPECT(b.EndTurn(m,false,true).empty() && b.EndTurn(v,false,false).empty(), "beacon waits");
+	EXPECT(b.EndTurn(m,false,false).size() == 1 && b.EndTurn(v,false,false).empty(), "beacon strikes occupant once");
+	cast("tempest");
+	EXPECT(v.st.slow && b.tiles[4][5].field == Field::None && b.tiles[5][5].field == Field::Ice, "tempest counters fire and chills ground");
+	Put(v,5,5);
+	EXPECT(b.Perform(m,spell("thermal"),5,5).jpEarned && b.tiles[5][5].field == Field::None, "shatter ice terrain");
+	for (int x=3;x<=5;++x) b.tiles[4][x].water = true;
+	b.tiles[5][6].water = true;
+	const auto area = b.AoeTiles(spell("conduction"),3,4);
+	bool leak = false;
+	for (auto p : area) if (p.x == 6 && p.z == 6) leak = true;
+	EXPECT(!leak && !b.ValidTarget(spell("conduction"),m,5,5), "no diagonal propagation or dry casts");
+	EXPECT(b.Perform(m,spell("conduction"),3,4).hits.size()==2, "connected banks include caster and foe");
+}
+
 int main()
 {
 	TestMap();
 	TestMovement();
 	TestCombatMath();
 	TestAbilities();
+	TestBattlefield();
 	TestStatusesAndTurns();
 	TestFieldsPainting();
 	TestFireDamage();

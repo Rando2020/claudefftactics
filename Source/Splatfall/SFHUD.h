@@ -70,6 +70,7 @@ private:
 	void Head(const FString& Str, float X, float Y, float W);
 	void HitBox(int32 Code, float X, float Y, float W, float H);
 	TArray<TPair<int32, FBox2D>> StatusHits;
+	int32 SkillTop = 0; // first skill shown when the list is long enough to scroll
 	void Quad(float X, float Y, float W, float H, const FLinearColor& TL, const FLinearColor& TR, const FLinearColor& BR, const FLinearColor& BL);
 	// campaign scenes
 	void DrawTitle(ASFBattleManager* M);

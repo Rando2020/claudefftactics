@@ -291,6 +291,35 @@ void ASFHUD::DrawHUD()
 	UIScale = Canvas->ClipY / 1080.f;
 	HudTime += GetWorld() ? GetWorld()->GetDeltaSeconds() : 1.f / 60.f;
 #if !UE_BUILD_SHIPPING
+	if (const USFAudioComponent* Music = M->Audio.Get(); Music && Music->MusicPage >= 0)
+	{
+		const float W = Canvas->ClipX, H = Canvas->ClipY, K = FMath::Min(UIScale, W / 1480.f);
+		const float Center = W*.5f, Top = H*.5f - 370*K;
+		const FLinearColor Crystal(.38f,.88f,.97f);
+		const int32 Page = Music->MusicPage;
+		const TCHAR* Names[] = {TEXT("Title"), TEXT("Battle"), TEXT("Fire"), TEXT("Ice"), TEXT("Holy ground"),
+			TEXT("Fallen ally"), TEXT("Final enemy"), TEXT("Victory"), TEXT("Defeat")};
+		FadeV(0,0,W,H,WithA(Ink,.97f),FLinearColor(.01f,.025f,.05f,.98f));
+		TxtCenter(TEXT("S P L A T F A L L     /     M U S I C   R O O M"), Center, Top, Sans(), 24*K, Gold);
+		Hair(Center-580*K, Top+72*K, 1160*K, .65f, .65f, Gold);
+		for (int32 I = 0; I < UE_ARRAY_COUNT(Names); ++I)
+		{
+			const float Y = Top+(125+I*54)*K;
+			if (I == Page) Diamond(Center-559*K, Y+16*K, 7*K, Crystal);
+			Txt(Names[I], Center-530*K, Y, Sans(), 27*K, I == Page ? Crystal : ParchDim);
+		}
+		const bool bWav = Music->HasTrack(Page);
+		const TCHAR* Title = Page >= 7 ? Names[Page] : !bWav ? TEXT("Built-in score")
+			: Page == 0 ? TEXT("Where the Light Fractures") : TEXT("The Weight of an Oath");
+		const float L = Center-160*K;
+		Txt(Title, L, Top+201*K, Serif(), 47*K, Parch);
+		Txt(FString::Printf(TEXT("%s    /    %s"), Names[Page], bWav ? TEXT("WAV") : TEXT("BUILT IN")), L, Top+292*K, Sans(), 24*K, Crystal);
+		Txt(FString::Printf(TEXT("MUSIC VOLUME    %d%%"), FMath::RoundToInt(Music->MusicVolume*100)), L, Top+415*K, Sans(), 21*K, Gold);
+		Bar(L, Top+461*K, 620*K, 10*K, FMath::Min(Music->MusicVolume,1.f), Ally, Crystal);
+		Hair(Center-580*K, Top+660*K, 1160*K, .65f, .65f, Gold);
+		TxtCenter(TEXT("Left / Right   Compare      Space   Replay      Up / Down   Volume      Esc   Return"), Center, Top+702*K, Sans(), 24*K, Parch);
+		return;
+	}
 	if (const USFAudioComponent* Bank = M->Audio.Get(); Bank && Bank->bSoundLab && Bank->CueList.IsValidIndex(Bank->CueIndex))
 	{
 		const float W = Canvas->ClipX, H = Canvas->ClipY;
@@ -437,6 +466,27 @@ void ASFHUD::DrawWorldOverlays(ASFBattleManager* M)
 {
 	const sf::Battle& B = M->GetBattle();
 	const float s = UIScale;
+	for (int32 Z = 0; Z < sf::D; ++Z)
+		for (int32 X = 0; X < sf::W; ++X)
+		{
+			const auto& Cell = B.tiles[Z][X];
+			if (!Cell.wall && !Cell.beacon) continue;
+			const FVector P = Project(M->TileTop(X,Z) + FVector(0,0,10));
+			if (P.Z <= 0) continue;
+			const FLinearColor Tint = Cell.wall ? FLinearColor(.32f,.82f,1.f) : FLinearColor(.9f,.56f,1.f);
+			if (Cell.wall)
+			{
+				for (int32 K = -1; K <= 1; ++K)
+				{
+					const float Cx = P.X + K * 18.f*s;
+					Tri({Cx-13*s,P.Y},{Cx+13*s,P.Y},{Cx+K*6*s,P.Y-(K ? 40 : 64)*s},Tint);
+					Tri({Cx,P.Y},{Cx+13*s,P.Y},{Cx+K*6*s,P.Y-(K ? 40 : 64)*s},FLinearColor(.07f,.32f,.65f));
+				}
+			}
+			else Diamond(P.X,P.Y,23*s,Tint);
+			Diamond(P.X,P.Y,17*s,Ink);
+			TxtCenter(FString::FromInt(Cell.wall ? Cell.wall : Cell.beacon),P.X,P.Y-11*s,Sans(),19*s,Tint);
+		}
 	for (int32 i = 0; i < static_cast<int32>(B.units.size()); ++i)
 	{
 		const sf::Unit& U = B.units[i];
@@ -450,6 +500,7 @@ void ASFHUD::DrawWorldOverlays(ASFBattleManager* M)
 			TxtRight(FString::FromInt(*Num), BarX - 4.f * s, BarY - 15.f * s, Sans(), 26.f * s, Team);
 		Bar(BarX, BarY, BarW, 7.f * s, static_cast<float>(U.hp) / FMath::Max(1, U.hpMax), TeamDeep, Team);
 		FString StatusTags;
+		if (U.st.prison) StatusTags += TEXT("Frozen ");
 		if (U.st.burn > 0) StatusTags += TEXT("Burn ");
 		if (U.st.slow > 0) StatusTags += TEXT("Slow ");
 		if (U.st.protect > 0) StatusTags += TEXT("Protect ");
@@ -674,7 +725,7 @@ void ASFHUD::DrawCommandMenu(ASFBattleManager* M)
 	UFont* Sf = Serif();
 	const int32 Depth = M->GetMenuDepth();
 	const bool bAbilities = Depth == 2;
-	const float W = (bAbilities ? 500.f : 320.f) * s, RowH = 54.f * s;
+	const float W = (bAbilities ? 600.f : 320.f) * s, RowH = 54.f * s;
 	const float X = (190.f + Depth * 36.f) * s, Y = 300.f * s + Depth * 26.f * s;
 
 	// title, on a gold hairline
@@ -700,7 +751,7 @@ void ASFHUD::DrawCommandMenu(ASFBattleManager* M)
 		const FLinearColor C = E.bEnabled ? Parch : Grey;
 		// the ability's icon, when its art exists
 		float LabelX = X + 30.f * s;
-		const FString IconId = E.Action.StartsWith(TEXT("ab:")) ? E.Action.Mid(3) : E.Action == TEXT("attack") ? FString(TEXT("attack")) : FString();
+		const FString IconId = E.Action.StartsWith(TEXT("ab:")) ? HudStr(sf::ElementFX(TCHAR_TO_UTF8(*E.Action.Mid(3)))) : E.Action == TEXT("attack") ? FString(TEXT("attack")) : FString();
 		if (!IconId.IsEmpty())
 		{
 			if (UTexture2D* Ic = SFArt::Icon(IconId))
@@ -716,7 +767,7 @@ void ASFHUD::DrawCommandMenu(ASFBattleManager* M)
 			for (int32 p = 0; p < 3; ++p)
 				Diamond(X + W - 175.f * s + p * 20.f * s, Ry + RowH * .5f, 7.f * s,
 					p < E.Lv ? Gold : p < E.MaxLv ? FLinearColor(.5f, .48f, .42f, 1.f) : FLinearColor(.25f, .24f, .22f, .6f));
-			TxtRight(E.Mp > 0 ? FString::Printf(TEXT("%d MP"), E.Mp) : TEXT("-"), X + W - 20.f * s, Ry + 13.f * s, Sans(), 22.f * s, E.bEnabled ? MpB : Grey);
+			TxtRight(E.Mp > 0 ? FString::Printf(TEXT("%d %s"), E.Mp, E.Action.StartsWith(TEXT("buy:")) ? TEXT("JP") : TEXT("MP")) : TEXT("-"), X + W - 20.f * s, Ry + 13.f * s, Sans(), 22.f * s, E.bEnabled ? MpB : Grey);
 		}
 		else if (E.Action == TEXT("act") || E.Action == TEXT("skills"))
 			TxtRight(TEXT("\u203A"), X + W - 24.f * s, Ry + 6.f * s, Sf, 34.f * s, C);
@@ -858,7 +909,7 @@ void ASFHUD::DrawTitle(ASFBattleManager* M)
 		TxtCenter(TEXT("Click or press Enter to begin"), SW * .5f, SH * .68f, Sf, 32.f * s, WithA(Parch, Blink));
 	}
 #if !UE_BUILD_SHIPPING
-	TxtCenter(TEXT("F7    Sound Lab           F8    FX Lab"), SW * .5f, SH * .79f, Sans(), 23.f * s, WithA(Gold, A));
+	TxtCenter(TEXT("F6    Music Room        F7    Sound Lab        F8    FX Lab"), SW * .5f, SH * .79f, Sans(), 23.f * s, WithA(Gold, A));
 #endif
 	TxtCenter(TEXT("Vertical slice  \u00B7  three chapters"), SW * .5f, SH - 70.f * s, Sans(), 20.f * s, WithA(ParchDim, .8f * A));
 }

@@ -21,5 +21,5 @@ private:
 	ASFBattleManager* Manager();
 	TWeakObjectPtr<ASFBattleManager> CachedManager;
 	bool bSlowMo = false;
-	int32 LastStatusHit = -1; // the mouse only moves the status cursor when it reaches a new row
+	FVector2D LastStatusMouse = FVector2D::ZeroVector; // a resting mouse leaves the status cursor alone
 };

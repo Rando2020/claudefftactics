@@ -76,10 +76,18 @@ const TCHAR* KindName(const sf::Resolved& R)
 // what a skill leaves on the ground
 bool GroundEffect(const std::string& Id, FString& Text, FString& IconId, FLinearColor& Col)
 {
-	if (Id == "fireball" || Id == "bomb") { Text = TEXT("Sets the ground on fire"); IconId = TEXT("fx_fire"); Col = FLinearColor(1.f, .5f, .2f); return true; }
-	if (Id == "frost") { Text = TEXT("Freezes the ground: units slide"); IconId = TEXT("fx_ice"); Col = FLinearColor(.6f, .88f, 1.f); return true; }
+	if (Id == "fireball" || Id == "bomb" || Id == "firewall") { Text = TEXT("Sets the ground on fire"); IconId = TEXT("fx_fire"); Col = FLinearColor(1.f, .5f, .2f); return true; }
+	if (Id == "frost" || Id == "tempest") { Text = TEXT("Freezes the ground: units slide"); IconId = TEXT("fx_ice"); Col = FLinearColor(.6f, .88f, 1.f); return true; }
 	if (Id == "sanctuary") { Text = TEXT("Consecrates the ground: heals your side"); IconId = TEXT("fx_holy"); Col = FLinearColor(1.f, .86f, .45f); return true; }
 	return false;
+}
+// a skill as the unit would cast it; one it hasn't learned yet is shown at rank 1
+sf::Resolved SkillView(const sf::Battle& B, const sf::Unit& U, const std::string& Id)
+{
+	if (B.SpellLv(U, Id) > 0) return B.AbFor(U, Id);
+	sf::Unit Taught = U;
+	Taught.job.learned[Id] = 1;
+	return B.AbFor(Taught, Id);
 }
 float Ease(float T) { T = FMath::Clamp(T, 0.f, 1.f); return 1.f - FMath::Pow(1.f - T, 3.f); }
 } // namespace
@@ -287,6 +295,7 @@ void ASFHUD::StatusStats(ASFBattleManager* M, float X, float Y, float W)
 	struct FCond { FString Name; const TCHAR* Icon; FLinearColor Col; };
 	TArray<FCond> Conds;
 	auto Turns = [](const TCHAR* Name, int32 T) { return FString::Printf(TEXT("%s, %d turn%s"), Name, T, T == 1 ? TEXT("") : TEXT("s")); };
+	if (U.st.prison > 0) Conds.Add({TEXT("Frozen in place"), TEXT("fx_ice"), FLinearColor(.65f, .9f, 1.f)});
 	if (U.st.burn > 0) Conds.Add({Turns(TEXT("Burn"), U.st.burn), TEXT("fx_fire"), FLinearColor(1.f, .5f, .25f)});
 	if (U.st.slow > 0) Conds.Add({Turns(TEXT("Slow"), U.st.slow), TEXT("st_slow"), FLinearColor(.7f, .75f, .9f)});
 	if (U.st.protect > 0) Conds.Add({Turns(TEXT("Protect"), U.st.protect), TEXT("st_protect"), FLinearColor(1.f, .85f, .45f)});
@@ -354,50 +363,78 @@ void ASFHUD::StatusSkills(ASFBattleManager* M, float X, float Y, float W)
 	const sf::Battle& B = M->GetBattle();
 	const FSFStatusScreen& St = M->GetStatus();
 	const sf::Unit& U = B.units[St.Unit];
-	const float s = UIScale, Rh = 78.f * s;
+	const float s = UIScale;
+	const int32 N = static_cast<int32>(U.spells.size());
+	const bool bAlly = U.team == sf::Team::Player, bLong = N > 3;
+	// a few skills get a tall row each; a long spell book gets slim rows that scroll
+	const int32 Shown = bLong ? 5 : N;
+	const float Rh = (bLong ? 46.f : 78.f) * s, Step = Rh + (bLong ? 4.f : 6.f) * s, List = W - (bLong ? 16.f * s : 0.f);
 	UFont* Sf = Serif();
-	Head(M->SkillsetName(U.cls), X, Y, W);
-	for (int32 k = 0; k < static_cast<int32>(U.spells.size()); ++k)
+	const FString Jp = FString::Printf(TEXT("%d JP"), U.job.jp);
+	const float JpW = bAlly ? Measure(Jp, Sf, 28.f * s).X + 14.f * s : 0.f;
+	Head(M->SkillsetName(U.cls), X, Y, W - JpW);
+	if (bAlly) TxtRight(Jp, X + W, Y, Sf, 28.f * s, Gold);
+	const int32 Sk = St.Sel - sf::SLOTS;
+	if (St.Sel < sf::SLOTS) SkillTop = 0;
+	else if (Sk < N) SkillTop = FMath::Clamp(SkillTop, Sk - Shown + 1, Sk);
+	SkillTop = FMath::Clamp(SkillTop, 0, FMath::Max(0, N - Shown));
+	if (bLong)
+	{
+		const float Tall = Shown * Step - 4.f * s, Ty = Y + 46.f * s;
+		DrawRect(FLinearColor(1.f, 1.f, 1.f, .08f), X + W - 6.f * s, Ty, 6.f * s, Tall);
+		DrawRect(WithA(Gold, .8f), X + W - 6.f * s, Ty + Tall * SkillTop / N, 6.f * s, Tall * Shown / N);
+	}
+	for (int32 k = SkillTop; k < FMath::Min(N, SkillTop + Shown); ++k)
 	{
 		const std::string& Id = U.spells[k];
-		const sf::Resolved R = B.AbFor(U, Id);
-		const int32 Levels = static_cast<int32>(R.base->levels.size());
-		const float Yy = Y + 46.f * s + k * (Rh + 6.f * s);
-		const float In = Ease((St.UnitAge - .1f - k * .04f) / .25f);
+		const sf::Resolved R = SkillView(B, U, Id);
+		const int32 Levels = static_cast<int32>(R.base->levels.size()), Known = FMath::Min(B.SpellLv(U, Id), Levels), Cost = B.LearnCost(U, Id);
+		const float Yy = Y + 46.f * s + (k - SkillTop) * Step;
+		const float In = Ease((St.UnitAge - .1f - (k - SkillTop) * .04f) / .25f), Lit = In * (Known > 0 ? 1.f : .5f);
 		const bool bSel = St.Sel == sf::SLOTS + k;
-		FadeH(X, Yy, W, Rh, bSel ? FMath::Lerp(Ink, GoldDeep, .75f) : FLinearColor(.07f, .072f, .085f), .92f * In, bSel ? .25f * In : .3f * In);
+		FadeH(X, Yy, List, Rh, bSel ? FMath::Lerp(Ink, GoldDeep, .75f) : FLinearColor(.07f, .072f, .085f), .92f * In, bSel ? .25f * In : .3f * In);
 		if (bSel)
 		{
-			Hair(X, Yy, W, 1.f, .1f, Gold);
-			Hair(X, Yy + Rh, W, 1.f, .1f, Gold);
+			Hair(X, Yy, List, 1.f, .1f, Gold);
+			Hair(X, Yy + Rh, List, 1.f, .1f, Gold);
 			const float Nx = X - 16.f * s + FMath::Sin(HudTime * 5.f) * 3.f * s;
 			Tri(FVector2D(Nx - 14.f * s, Yy + Rh * .5f - 11.f * s), FVector2D(Nx, Yy + Rh * .5f), FVector2D(Nx - 14.f * s, Yy + Rh * .5f + 11.f * s), Gold);
 		}
-		Tex(SFArt::Icon(ToStr(Id)), X + 5.f * s, Yy + 5.f * s, Rh - 10.f * s, Rh - 10.f * s, FLinearColor(1.f, 1.f, 1.f, In));
-		const float Tx = X + Rh + 14.f * s;
-		Txt(ToStr(R.name), Tx, Yy + 6.f * s, Sf, 32.f * s, WithA(Parch, In));
-		if (Levels > 1)
-		{
-			// level marks, and how close the next one is
-			const auto Xp = U.xp.find(Id);
-			const int32 Uses = Xp == U.xp.end() ? 0 : Xp->second;
-			for (int32 p = 0; p < Levels; ++p) Diamond(Tx + 10.f * s + p * 25.f * s, Yy + 58.f * s, 9.f * s, p < R.maxLv ? WithA(Gold, In) : FLinearColor(.22f, .21f, .2f, In));
-			const float Bx = Tx + 88.f * s;
-			if (R.maxLv < Levels)
-			{
-				const int32 From = sf::LV_AT[R.maxLv - 1], To = sf::LV_AT[R.maxLv];
-				Bar(Bx, Yy + 54.f * s, 130.f * s, 7.f * s, static_cast<float>(Uses - From) / FMath::Max(1, To - From), CtA, CtB);
-				Txt(FString::Printf(TEXT("%d more use%s to Lv %d"), To - Uses, To - Uses == 1 ? TEXT("") : TEXT("s"), R.maxLv + 1), Bx + 146.f * s, Yy + 43.f * s, Sf, 21.f * s, WithA(ParchDim, In));
-			}
-			else Txt(TEXT("Mastered"), Bx, Yy + 43.f * s, Sf, 22.f * s, WithA(Gold, In));
-		}
-		else Txt(KindName(R), Tx, Yy + 43.f * s, Sf, 22.f * s, WithA(ParchDim, In));
-		const bool bPoor = U.mp < R.mp;
-		TxtRight(FString::Printf(TEXT("%d MP"), R.mp), X + W - 14.f * s, Yy + 8.f * s, Sf, 28.f * s, WithA(bPoor ? DownRed : FLinearColor(.6f, .8f, 1.f), In));
+		const float Pad = (bLong ? 3.f : 5.f) * s, Tx = X + Rh + 14.f * s;
+		Tex(SFArt::Icon(ToStr(sf::ElementFX(Id))), X + Pad, Yy + Pad, Rh - Pad * 2.f, Rh - Pad * 2.f, FLinearColor(1.f, 1.f, 1.f, Lit));
+		const FLinearColor MpCol = WithA(Known > 0 && U.mp < R.mp ? DownRed : FLinearColor(.6f, .8f, 1.f), Lit);
 		FString Gt, Gi;
 		FLinearColor Gc;
-		if (GroundEffect(Id, Gt, Gi, Gc)) Tex(ItemIcon(Gi), X + W - 44.f * s, Yy + 43.f * s, 28.f * s, 28.f * s, WithA(Gc, In));
-		HitBox(sf::SLOTS + k, X, Yy, W, Rh);
+		const bool bGround = GroundEffect(Id, Gt, Gi, Gc);
+		HitBox(sf::SLOTS + k, X, Yy, List, Rh);
+		if (bLong)
+		{
+			Txt(ToStr(R.name), Tx, Yy + 7.f * s, Sf, 27.f * s, WithA(Parch, Lit));
+			if (bGround) Tex(ItemIcon(Gi), X + 316.f * s, Yy + 11.f * s, 24.f * s, 24.f * s, WithA(Gc, Lit));
+			if (Known > 0)
+			{
+				if (Levels > 1) for (int32 p = 0; p < Levels; ++p) Diamond(X + 370.f * s + p * 23.f * s, Yy + Rh * .5f, 8.f * s, p < Known ? WithA(Gold, In) : FLinearColor(.22f, .21f, .2f, In));
+				TxtRight(FString::Printf(TEXT("%d MP"), R.mp), X + List - 14.f * s, Yy + 9.f * s, Sf, 25.f * s, MpCol);
+			}
+			else if (Cost > 0) TxtRight(FString::Printf(TEXT("Learn for %d JP"), Cost), X + List - 14.f * s, Yy + 10.f * s, Sf, 23.f * s, WithA(U.job.jp >= Cost ? UpGreen : ParchDim, In));
+			continue;
+		}
+		Txt(ToStr(R.name), Tx, Yy + 6.f * s, Sf, 32.f * s, WithA(Parch, Lit));
+		if (Levels > 1)
+		{
+			// rank marks, and how close the job points are to the next one
+			for (int32 p = 0; p < Levels; ++p) Diamond(Tx + 10.f * s + p * 25.f * s, Yy + 58.f * s, 9.f * s, p < Known ? WithA(Gold, In) : FLinearColor(.22f, .21f, .2f, In));
+			const float Bx = Tx + 88.f * s;
+			if (Cost > 0)
+			{
+				Bar(Bx, Yy + 54.f * s, 130.f * s, 7.f * s, FMath::Min(1.f, static_cast<float>(U.job.jp) / Cost), CtA, CtB);
+				Txt(FString::Printf(TEXT("Rank %d: %d JP"), Known + 1, Cost), Bx + 146.f * s, Yy + 43.f * s, Sf, 21.f * s, WithA(U.job.jp >= Cost ? UpGreen : ParchDim, In));
+			}
+			else if (Known >= Levels) Txt(TEXT("Mastered"), Bx, Yy + 43.f * s, Sf, 22.f * s, WithA(Gold, In));
+		}
+		else Txt(KindName(R), Tx, Yy + 43.f * s, Sf, 22.f * s, WithA(ParchDim, In));
+		TxtRight(FString::Printf(TEXT("%d MP"), R.mp), X + W - 14.f * s, Yy + 8.f * s, Sf, 28.f * s, MpCol);
+		if (bGround) Tex(ItemIcon(Gi), X + W - 44.f * s, Yy + 43.f * s, 28.f * s, 28.f * s, WithA(Gc, In));
 	}
 }
 
@@ -447,7 +484,8 @@ void ASFHUD::StatusDetail(ASFBattleManager* M, float X, float Y, float W, float 
 		return;
 	}
 	const std::string& Id = U.spells[Sk];
-	const sf::Resolved R = B.AbFor(U, Id);
+	const sf::Resolved R = SkillView(B, U, Id);
+	const int32 Known = B.SpellLv(U, Id), Cost = B.LearnCost(U, Id);
 	Txt(ToStr(R.name), Tx, Y + 12.f * s, Sf, 34.f * s, Gold);
 	const float Nw = Measure(ToStr(R.name), Sf, 34.f * s).X;
 	const FString Facts = FString::Printf(TEXT("%s   \u00B7   Power x%.2f   \u00B7   %s"), KindName(R), R.power,
@@ -463,9 +501,10 @@ void ASFHUD::StatusDetail(ASFBattleManager* M, float X, float Y, float W, float 
 		Txt(Gt, Bx + 40.f * s, Y + 101.f * s, Sf, 26.f * s, Gc);
 		Bx += 40.f * s + Measure(Gt, Sf, 26.f * s).X + 40.f * s;
 	}
-	if (R.maxLv < static_cast<int32>(R.base->levels.size()))
+	if (Cost > 0 && Known < static_cast<int32>(R.base->levels.size()))
 	{
-		const FString Next = FString::Printf(TEXT("Lv %d: %s"), R.maxLv + 1, *ToStr(R.base->levels[R.maxLv].desc));
+		const FString Next = Known > 0 ? FString::Printf(TEXT("Rank %d: %s"), Known + 1, *ToStr(R.base->levels[Known].desc))
+			: FString::Printf(TEXT("Learn it in battle from the Act menu, for %d JP"), Cost);
 		if (Bx + Measure(Next, Sf, 24.f * s).X < X + W - 190.f * s) Txt(Next, Bx, Y + 102.f * s, Sf, 24.f * s, ParchDim);
 	}
 
