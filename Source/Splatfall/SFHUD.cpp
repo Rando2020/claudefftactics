@@ -467,6 +467,15 @@ void ASFHUD::DrawHUD()
 
 	DrawKeys(M);
 	DrawBanner(M);
+	if (M->ReactionAge<1.5f && !M->IsStatusOpen())
+	{
+		const float Opacity=FMath::Clamp((1.5f-M->ReactionAge)*4.f,0.f,1.f);
+		const float RX=SW*.5f-200*s, RY=SH*.68f;
+		DrawRect(WithA(Ink,.89f*Opacity),RX,RY,400*s,58*s);
+		if (UTexture2D* Emblem=Icon(M->ReactionIcon))
+			DrawTexture(Emblem,RX+5*s,RY+5*s,48*s,48*s,0,0,1,1,WithA(FLinearColor::White,Opacity));
+		TxtCenter(M->ReactionName,RX+225*s,RY+13*s,Serif(),24*s,WithA(Gold,Opacity));
+	}
 	if (M->CutInAge < .76f && !M->IsStatusOpen())
 	{
 		if (UTexture2D* Strip = Panel(TEXT("CutIns/") + M->CutInUnit))
@@ -494,6 +503,11 @@ void ASFHUD::DrawWorldOverlays(ASFBattleManager* M)
 		for (int32 X = 0; X < sf::W; ++X)
 		{
 			const auto& Cell = B.tiles[Z][X];
+			if (Cell.rubble && !Cell.wall && !Cell.beacon)
+			{
+				const FVector Mark=Project(M->TileTop(X,Z)+FVector(0,0,6));
+				if (Mark.Z>0) TxtCenter(TEXT("+1"),Mark.X,Mark.Y,Sans(),17*s,Gold);
+			}
 			if (!Cell.wall && !Cell.beacon) continue;
 			const FVector P = Project(M->TileTop(X,Z) + FVector(0,0,10));
 			if (P.Z <= 0) continue;
@@ -524,6 +538,12 @@ void ASFHUD::DrawWorldOverlays(ASFBattleManager* M)
 			TxtRight(FString::FromInt(*Num), BarX - 4.f * s, BarY - 15.f * s, Sans(), 26.f * s, Team);
 		Bar(BarX, BarY, BarW, 7.f * s, static_cast<float>(U.hp) / FMath::Max(1, U.hpMax), TeamDeep, Team);
 		FString StatusTags;
+		if (U.st.shell) StatusTags+=TEXT("Shell ");
+		if (U.st.barrier) StatusTags+=FString::Printf(TEXT("Veil %d "),U.st.barrier);
+		if (U.st.broken) StatusTags+=TEXT("Broken ");
+		if (U.st.iron) StatusTags+=TEXT("Iron ");
+		if (U.st.sentinel) StatusTags+=TEXT("Sentinel ");
+		if (U.st.charged) StatusTags+=TEXT("Charged ");
 		if (U.st.cover) StatusTags += FString::Printf(TEXT("Cover %d "),U.st.cover);
 		if (U.st.prison) StatusTags += TEXT("Frozen ");
 		if (U.st.burn > 0) StatusTags += TEXT("Burn ");
@@ -664,6 +684,16 @@ void ASFHUD::DrawUnitPanel(ASFBattleManager* M, int32 UnitIdx, float X, float Y,
 	Hair(X, Y, W, bMirror ? 0.f : .6f, bMirror ? .6f : 0.f, Parch);
 
 	const float PortX = bMirror ? X + W - PortW : X;
+	if (U.team==sf::Team::Player)
+	{
+		const bool IsKnight=U.cls=="knight", IsCleric=U.cls=="cleric";
+		const float MX=bMirror ? X : X+PortW;
+		DrawRect(WithA(Ink,.85f),MX,Y-38*s,240*s,36*s);
+		if (UTexture2D* Sigil=Icon(IsKnight ? TEXT("valor") : IsCleric ? TEXT("mercy") : TEXT("chain")))
+			DrawTexture(Sigil,MX+4*s,Y-35*s,28*s,28*s,0,0,1,1);
+		Txt(IsKnight ? TEXT("Valor") : IsCleric ? TEXT("Grace") : TEXT("Arcana"),MX+41*s,Y-33*s,Serif(),21*s,Parch);
+		for (int32 J=0;J<3;++J) Diamond(MX+(149+31*J)*s,Y-20*s,9*s,J<U.focus ? Gold : Grey);
+	}
 	GFlipPortrait = bMirror;
 	Portrait(UnitIdx, PortX, Y - 22.f * s, PortW, H + 22.f * s);
 	GFlipPortrait = false;
@@ -787,6 +817,9 @@ void ASFHUD::DrawCommandMenu(ASFBattleManager* M)
 		const TCHAR* Partners[] = {TEXT("Fire + Ice"),TEXT("Ice + Lightning"),TEXT("Lightning + Fire")};
 		DrawRect(FLinearColor(.005f,.007f,.018f,.73f),0,0,Canvas->ClipX,Canvas->ClipY);
 		DrawRect(FLinearColor(.018f,.024f,.045f,.99f),Left,Top,1280*K,780*K);
+		if (Knight || White)
+			if (UTexture2D* BannerArt=Panel(Knight ? TEXT("CutIns/knight") : TEXT("CutIns/cleric")))
+				DrawTexture(BannerArt,Left,Top,1280*K,148*K,0,0,1,1,WithA(FLinearColor::White,.32f));
 		Hair(Left,Top,1280*K,1.f,1.f,Gold);
 		Hair(Left,Top+780*K,1280*K,1.f,1.f,Gold);
 		Txt(M->GetMenuTitle(),Left+44*K,Top+21*K,Sf,38*K,Gold);
@@ -843,16 +876,20 @@ void ASFHUD::DrawCommandMenu(ASFBattleManager* M)
 	}
 	const bool bAbilities = Depth == 2;
 	const float W = (bAbilities ? 600.f : 320.f) * s, RowH = (Menu.Num()>9 ? 42.f : 54.f) * s;
-	const float X = (190.f + Depth * 36.f) * s, Y = 300.f * s + Depth * 26.f * s;
+	const bool SplitMenu=Menu.Num()>10;
+	const int32 Rows=SplitMenu ? (Menu.Num()+1)/2 : Menu.Num();
+	const float LeftEdge=SplitMenu ? Canvas->ClipX*.5f-W-12*s : (190.f + Depth * 36.f)*s;
+	const float Y = (Rows>7 ? 232.f : 300.f + Depth * 26.f)*s;
 
 	// title, on a gold hairline
-	Txt(M->GetMenuTitle(), X + 30.f * s, Y - 42.f * s, Sf, 28.f * s, Gold);
-	Hair(X, Y - 6.f * s, W, .7f, 0.f, Gold);
+	Txt(M->GetMenuTitle(), LeftEdge + 30.f * s, Y - 42.f * s, Sf, 28.f * s, Gold);
+	Hair(LeftEdge, Y - 6.f * s, W, .7f, 0.f, Gold);
 
 	for (int32 i = 0; i < Menu.Num(); ++i)
 	{
 		const FSFMenuEntry& E = Menu[i];
-		const float Ry = Y + i * RowH;
+		const float X=LeftEdge+(i/Rows)*(W+24*s);
+		const float Ry = Y + (i%Rows) * RowH;
 		const bool bSel = i == M->GetMenuSel() && !M->IsStatusOpen();
 		MenuRows.Add(FBox2D(FVector2D(X, Ry), FVector2D(X + W, Ry + RowH)));
 		FadeH(X, Ry + 2.f * s, W, RowH - 4.f * s, Ink, .82f, .15f);
@@ -894,7 +931,8 @@ void ASFHUD::DrawCommandMenu(ASFBattleManager* M)
 	if (bAbilities && Menu.IsValidIndex(M->GetMenuSel()) && !Menu[M->GetMenuSel()].Desc.IsEmpty())
 	{
 		const FString& Desc = Menu[M->GetMenuSel()].Desc;
-		const float DY = Y + Menu.Num() * RowH + 14.f * s;
+		const float X=LeftEdge;
+		const float DY = Y + Rows * RowH + 14.f * s;
 		const FVector2D Sz = Measure(Desc, Sf, 24.f * s);
 		FadeH(X, DY, FMath::Max(W, Sz.X + 60.f * s), Sz.Y + 20.f * s, Ink, .85f, .1f);
 		Hair(X, DY, W, .5f, 0.f, Parch);

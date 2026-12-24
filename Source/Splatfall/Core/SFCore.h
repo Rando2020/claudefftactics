@@ -38,6 +38,7 @@ struct Tile
 	bool bridge = false;
 	bool blocked = false;
 	bool grass = true;
+	int rubble = 0;
 	int wall = 0, beacon = 0, boltPower = 0;
 	bool tree = false;
 	bool crystal = false;
@@ -59,7 +60,8 @@ struct Status
 	int burn = 0, burnDmg = 0;   // turns left, damage per tick
 	int prison = 0;
 	int cover = 0; // remaining interceptions until the knight's next turn
-	int coverRange = 0;
+	int coverRange = 0, wardTarget = -1;
+	int shell = 0, barrier = 0, broken = 0, iron = 0, sentinel = 0, charged = 0;
 	int slow = 0;                // turns left; halves speed
 	int protect = 0;             // turns left; damage taken x0.6
 	int regen = 0, regenAmt = 0; // turns left, heal per tick
@@ -148,6 +150,7 @@ struct Unit
 	bool alive = true;
 	int fx = 0, fz = 1; // facing (cardinal)
 	Status st;
+	int focus = 0; // encounter-only Valor, Grace or Arcana (0..3)
 	Stats base;             // the unit without its equipment; the numbers above include it
 	std::string gear[SLOTS]; // item ids, empty = nothing worn
 	bool fireproof = false, sureFooted = false; // from equipment
@@ -177,6 +180,7 @@ struct ActionResult
 	std::vector<int> burned, slowed; // units that picked up a status
 	std::vector<FieldChange> fields;  // splat terrain painted, melted or put out
 	int jpEarned = 0, mpReturned = 0;
+	std::string combo;
 	int intercepted = -1;
 	std::vector<int> pushed;
 };
@@ -193,6 +197,7 @@ struct Step { int x, z; };
 
 struct MoveResult
 {
+	int counter = 0;
 	int fireDamage = 0; // walking through fire burns once per move
 	bool slid = false;  // crossed ice
 	bool died = false;
@@ -262,6 +267,7 @@ struct PartyGear
 PartyGear StartingGear(); // the bag a new run begins with; worn is empty, so everyone keeps their class outfit
 
 const std::map<std::string, Ability>& Abilities();
+int FocusCost(const std::string& id);
 bool Ultimate(const std::string& id);
 bool Mastery(const std::string& id);
 bool Battlefield(const std::string& id);
@@ -320,6 +326,7 @@ public:
 	const Tile* BladeSource(const Unit& u) const;
 	bool Concord(const Unit& u, const std::string& school) const;
 	bool Linked(const Unit& u, const std::string& element) const;
+	bool ReadyFocus(const Unit& u, const std::string& id) const;
 	bool Prerequisite(const Unit& u, const std::string& id) const;
 	int LearnCost(const Unit& u, const std::string& id) const;
 	bool Learn(Unit& u, const std::string& id);

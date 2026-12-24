@@ -1167,6 +1167,15 @@ void ASFBattleManager::MoveWithTerrain(int32 Idx, const std::vector<sf::Step>& P
 	UnitActors[Idx]->PlayPath(PathWorld(Path), Slides);
 	const sf::MoveResult R = Battle.MoveUnit(U, Path);
 	bMoved = true;
+	if (R.counter)
+	{
+		(U.team==sf::Team::Player ? Results.Taken : Results.Dealt)+=R.counter;
+		After(Travel,[this,Idx,Dmg=R.counter,Fell=R.died && !R.fireDamage] {
+			AddFloater(Idx,FString::FromInt(Dmg),DmgColor,TEXT("SENTINEL"));
+			Sfx(TEXT("hit"));
+			if (Fell) DissolveUnit(Idx);
+		});
+	}
 	if (R.slid) After(FMath::Max(.1f, Travel * .5f), [this, Idx]() { AddFloater(Idx, TEXT("SLIDE"), IceTint); Sfx(TEXT("ice"), .45f); });
 	if (R.fireDamage > 0) (U.team == sf::Team::Player ? Results.Taken : Results.Dealt) += R.fireDamage;
 	if (R.fireDamage > 0)
@@ -1507,7 +1516,7 @@ void ASFBattleManager::OpenAct()
 	for (const auto& Id : U.spells)
 		if (!sf::Ultimate(Id) && !sf::Battlefield(Id) && sf::ElementFX(Id) != Id && Battle.SpellLv(U, Id)) { Menu.Add({TEXT("Variants"), TEXT(""), TEXT("variants"), !bActed}); break; }
 	for (const auto& Id : U.spells)
-		if (!sf::Ultimate(Id) && !sf::Battlefield(Id) && Battle.LearnCost(U, Id)) { Menu.Add({TEXT("Learn"), TEXT(""), TEXT("learn"), !bActed}); break; }
+		if ((!sf::Ultimate(Id) || sf::FocusCost(Id)==3) && !sf::Battlefield(Id) && Battle.LearnCost(U, Id)) { Menu.Add({TEXT("Learn"), TEXT(""), TEXT("learn"), !bActed}); break; }
 	for (const auto& Id : U.spells)
 		if (sf::Battlefield(Id) && Battle.SpellLv(U, Id)) { Menu.Add({TEXT("Field Arts"), TEXT(""), TEXT("arts"), !bActed}); break; }
 	for (const auto& Id : U.spells)
@@ -1594,7 +1603,7 @@ void ASFBattleManager::OpenMagic(bool Learn, bool Variants, bool Arts, bool Ulti
 		const auto& Ability = sf::Abilities().at(Id);
 		const int32 Known = Battle.SpellLv(U, Id);
 		const int32 Cost = Battle.LearnCost(U, Id);
-		if (Ultimates != sf::Ultimate(Id)) continue;
+		if (Ultimates != sf::Ultimate(Id) && !(Learn && sf::FocusCost(Id)==3)) continue;
 		if (Arts != sf::Battlefield(Id) || (Learn && !Cost)) continue;
 		if (!Ultimates && !Learn && !Arts && Variants != (sf::ElementFX(Id) != Id)) continue;
 		for (int32 Rank = Learn ? Known + 1 : 1; Rank <= (Learn ? Known + 1 : Known); ++Rank)
@@ -1603,13 +1612,18 @@ void ASFBattleManager::OpenMagic(bool Learn, bool Variants, bool Arts, bool Ulti
 			FString Label = ToF(Ability.name);
 			if (Ability.levels.size() > 1) Label += Rank == 3 ? TEXT(" III") : Rank == 2 ? TEXT(" II") : TEXT(" I");
 			FSFMenuEntry E{Label, TEXT(""), FString(Learn ? TEXT("buy:") : TEXT("ab:")) + ToF(Id),
-				Learn ? U.job.jp >= Cost : U.mp >= Level.mp && !(Ability.leap && U.st.prison)};
+				Learn ? U.job.jp >= Cost && Battle.Prerequisite(U,Id) : U.mp >= Level.mp && Battle.ReadyFocus(U,Id) && !(Ability.leap && U.st.prison)};
 			E.Lv = Rank;
 			E.MaxLv = static_cast<int32>(Ability.levels.size());
 			E.Mp = Learn ? Cost : Level.mp;
 			E.Desc = Learn ? FString::Printf(TEXT("%d MP   %s"), Level.mp, *ToF(Level.desc)) : ToF(Level.desc);
+			if (Learn && !Battle.Prerequisite(U,Id))
+				E.Desc = Id=="trinity" ? TEXT("Learn Prismatic Execution or Judgment first.") :
+					FString::Printf(TEXT("Requires %s III or II with a mastery link."),*ToF(sf::Abilities().at(sf::ElementFX(Id)).name));
+			else if (sf::FocusCost(Id)==3)
+				E.Desc = (Id=="trinity" ? FString(TEXT("All meters full. ")) : FString(TEXT("3 charges. "))) + E.Desc;
 			const auto School = sf::ElementFX(Id);
-			if (!Learn && School=="runeblade") E.Desc = ToF(Battle.AbFor(U,Id,Rank).desc);
+			if (!Learn && (Id=="runeblade" || Id=="prismatic")) E.Desc = ToF(Battle.AbFor(U,Id,Rank).desc);
 			if (!Learn && School=="shockwave" && (Rank>=2 || Ultimates) && Battle.Concord(U,"chain")) E.Desc += TEXT("   Stormfront slows foes.");
 			if (!Learn && School=="guard" && Battle.Concord(U,"sanctuary")) E.Desc += TEXT("   Lys adds Regen and longer Protect.");
 			if (!Learn && Battle.Concord(U,School))
@@ -1706,7 +1720,8 @@ void ASFBattleManager::BeginTarget(const std::string& AbilityId, int32 Rank)
 	State = ESFState::SelectTarget;
 	RangeSet.Reset();
 	AoeSet.Reset();
-	for (const sf::Step& St : Battle.RangeTiles(Targeting, U.x, U.z)) RangeSet.Add(sf::Battle::Key(St.x, St.z));
+	for (const sf::Step& St : Battle.RangeTiles(Targeting, U.x, U.z))
+		if (AbilityId!="rebirth" || Battle.ValidTarget(Targeting,U,St.x,St.z)) RangeSet.Add(sf::Battle::Key(St.x, St.z));
 	Hint = FString::Printf(TEXT("%s: %s"), *ToF(Targeting.name), *ToF(Targeting.desc));
 	RefreshHighlights();
 }
@@ -1850,7 +1865,7 @@ void ASFBattleManager::Execute(int32 CasterIdx, const sf::Resolved& Ab, int32 Tx
 	if (Fx.Lv >= 3 || Ab.id == "leap" || Ab.id == "chain" || Ab.id == "sanctuary" ||
 		Ab.id == "bomb" || Ab.id == "slam" || Ab.id == "hex")
 	{
-		CutInUnit = ToF(C.name);
+		CutInUnit = sf::FocusCost(Ab.id)==3 && Ab.id!="trinity" ? ToF(Ab.id) : ToF(C.name);
 		CutInAge = 0.f;
 	}
 	Fx.CasterFeet = FVector3f(CA->GetActorLocation() / 100.f);
@@ -1901,6 +1916,20 @@ void ASFBattleManager::Execute(int32 CasterIdx, const sf::Resolved& Ab, int32 Tx
 	if (Fx.Id==TEXT("runeblade"))
 		Fx.Art = Ab.burn ? TEXT("flameedge") : Ab.slow ? TEXT("frostedge") : TEXT("edge");
 	const sf::ActionResult R = Battle.Perform(C, Ab, Tx, Tz);
+	if (!R.combo.empty())
+	{
+		ReactionIcon=ToF(R.combo);
+		ReactionName=ReactionIcon.ToUpper();
+		if (R.combo=="impact") ReactionName=TEXT("HOLY IMPACT");
+		if (R.combo=="sacred") ReactionName=TEXT("SACRED FLAME");
+		if (R.combo=="cathedral") ReactionName=TEXT("CRYSTAL CATHEDRAL");
+		if (R.combo=="execution") ReactionName=TEXT("DIVINE EXECUTION");
+		if (R.combo=="trinity") ReactionName=TEXT("TRINITY ASCENSION");
+		ReactionAge=0.f;
+		AddLog(ReactionName);
+		Sfx(TEXT("levelup"),.6f);
+	}
+	if (Ab.id=="rebirth" && !R.hits.empty()) UnitActors[R.hits.front().unit]->Revive();
 	if (R.intercepted >= 0)
 	{
 		AddFloater(R.intercepted,TEXT("COVERED"),BuffColor);
@@ -1921,7 +1950,8 @@ void ASFBattleManager::Execute(int32 CasterIdx, const sf::Resolved& Ab, int32 Tx
 	}
 
 	// caster body language, timed to the splat timelines
-	if (Ab.leap) CA->Leap(Target);
+	if (Ab.id=="rush") CA->Leap(TileTop(C.x,C.z),.32f,24.f);
+	else if (Ab.leap) CA->Leap(Target);
 	else if (Ab.id == "slam") CA->Leap(CA->GetActorLocation(), .35f, 55.f);
 	else if (Ab.kind == sf::Kind::Phys || Ab.kind == sf::Kind::Thrown) CA->Lunge(Target);
 	else CA->Cast(.8f, Fx.Lv >= 3);
@@ -1947,7 +1977,8 @@ void ASFBattleManager::Execute(int32 CasterIdx, const sf::Resolved& Ab, int32 Tx
 	for (int Id : R.deaths) Deaths.Add(Id);
 	TSharedPtr<TSet<int32>> LandedHits = MakeShared<TSet<int32>>();
 	const auto Pushed = R.pushed;
-	auto Land = [this, Hits, Deaths, LandedHits, Impact, bImpactPlayed, Pushed](int32 I) {
+	const FString BuffLabel = ToF(Ab.name).ToUpper();
+	auto Land = [this, Hits, Deaths, LandedHits, Impact, bImpactPlayed, Pushed, BuffLabel](int32 I) {
 		if (!Hits.IsValidIndex(I) || LandedHits->Contains(I)) return;
 		LandedHits->Add(I);
 		if (!*bImpactPlayed && !Impact.IsNone()) { *bImpactPlayed = true; Sfx(Impact); }
@@ -1959,7 +1990,7 @@ void ASFBattleManager::Execute(int32 CasterIdx, const sf::Resolved& Ab, int32 Tx
 			else (bAlly ? Results.Taken : Results.Dealt) += H.amount;
 		}
 		if (H.miss) { UnitActors[H.unit]->Dodge(); AddFloater(H.unit, TEXT("MISS"), MissColor); Sfx(TEXT("miss"), .8f); }
-		else if (H.buff) { AddFloater(H.unit, TEXT("PROTECT"), BuffColor); Sfx(TEXT("buff")); }
+		else if (H.buff) { AddFloater(H.unit, BuffLabel, BuffColor); Sfx(TEXT("buff")); }
 		else if (H.heal) { AddFloater(H.unit, FString::Printf(TEXT("+%d"), H.amount), HealColor); Sfx(TEXT("heal")); }
 		else
 		{
@@ -2143,14 +2174,14 @@ void ASFBattleManager::MenuMove(int32 Delta)
 	for (int32 n = 0; n < Menu.Num(); ++n)
 	{
 		MenuSel = (MenuSel + Delta + Menu.Num()) % Menu.Num();
-		if (MenuDepth == 3 || Menu[MenuSel].bEnabled) break;
+		if (MenuDepth >= 2 || Menu[MenuSel].bEnabled) break;
 	}
 	if (MenuSel != Was) Sfx(TEXT("menu_move"));
 }
 
 void ASFBattleManager::MenuHover(int32 Index)
 {
-	if (State == ESFState::Menu && !Status.bOpen && Menu.IsValidIndex(Index) && (MenuDepth == 3 || Menu[Index].bEnabled) && Index != MenuSel)
+	if (State == ESFState::Menu && !Status.bOpen && Menu.IsValidIndex(Index) && (MenuDepth >= 2 || Menu[Index].bEnabled) && Index != MenuSel)
 	{
 		MenuSel = Index;
 		Sfx(TEXT("menu_move"));
@@ -2251,6 +2282,7 @@ void ASFBattleManager::RefreshHighlights()
 void ASFBattleManager::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
+	ReactionAge += DeltaSeconds;
 	CutInAge += DeltaSeconds;
 	BannerAge += DeltaSeconds;
 	SpellFX.Tick(DeltaSeconds);
