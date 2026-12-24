@@ -98,7 +98,7 @@ Claude Code picks up Epic's `unreal-engine-skills-for-claude-code` plugin from `
 - **Characters are rigged drawings.** To change one, change its turnaround sheet (front, side, back on white, arms a little
   away from the body, empty hands), then run `python Tools/build_puppets.py <class>`. A new class needs an entry in `RIGS`:
   its joints, in pixels of the front view. Animations are poses in `SFPuppet::Pose` (joint angles), so every class shares them.
-- **Ink pass:** scenery with custom depth stencil value 1 gets an ink outline (`PP_InkScenery1`). Characters carry their own
+- **Ink pass:** scenery with custom depth stencil value 1 gets an ink outline (`PP_InkScenery2`). Characters carry their own
   outline in the mesh; tiles have none.
 - **Equipment** lives in the rules (`Items()` in `SFCore.cpp`). Class stats in the table include the starting outfit. Each item
   needs `RawAssets/Icons/Items/<item id>.png` (white on transparent; the HUD tints it).

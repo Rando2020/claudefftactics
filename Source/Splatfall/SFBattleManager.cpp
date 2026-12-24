@@ -3,6 +3,8 @@
 #include "SFArt.h"
 #include "Engine/Texture2D.h"
 #include "UnrealClient.h"
+#include "DynamicRHI.h"
+#include "RenderTimer.h"
 #include "ProceduralMeshComponent.h"
 
 #include "Components/DirectionalLightComponent.h"
@@ -201,6 +203,11 @@ void ASFBattleManager::BeginPlay()
 	{
 		StartStory(false);
 		RunTour();
+	}
+	if (FParse::Param(FCommandLine::Get(), TEXT("SFPerf")))
+	{
+		BeginBattle();
+		RunPerf();
 	}
 	if (State == ESFState::Title && Audio && FParse::Param(FCommandLine::Get(), TEXT("SoundLab"))) Audio->ToggleLab();
 #endif
@@ -537,6 +544,102 @@ void ASFBattleManager::UpdateMoods()
 	}
 }
 
+// Dev only: -SFPerf (with -SFChapter=1..3) logs the frame's cost, then again with one feature switched off at a time.
+void ASFBattleManager::RunPerf()
+{
+#if !UE_BUILD_SHIPPING
+	struct FCase { const TCHAR* Name; const TCHAR* Off; const TCHAR* On; };
+	static const FCase Cases[] = {
+		{TEXT("battle opening"), TEXT(""), TEXT("")},
+		{TEXT("first turns"), TEXT(""), TEXT("")},
+		{TEXT("first turns, later"), TEXT(""), TEXT("")},
+		{TEXT("everything on"), TEXT(""), TEXT("")},
+		{TEXT("everything on, repeat"), TEXT(""), TEXT("")},
+		{TEXT("fast light refresh"), TEXT("r.LumenScene.SurfaceCache.CardCaptureRefreshFraction 0.125"), TEXT("r.LumenScene.SurfaceCache.CardCaptureRefreshFraction 0.02")},
+		{TEXT("no characters"), TEXT("SF.Units 0"), TEXT("SF.Units 1")},
+		{TEXT("no trees or rocks"), TEXT("SF.Props 0"), TEXT("SF.Props 1")},
+		{TEXT("no spells or fire"), TEXT("SF.Fields 0"), TEXT("SF.Fields 1")},
+		{TEXT("no HUD"), TEXT("showflag.HUD 0"), TEXT("showflag.HUD 1")},
+		{TEXT("no shadows"), TEXT("showflag.DynamicShadows 0"), TEXT("showflag.DynamicShadows 1")},
+		{TEXT("no virtual shadow maps"), TEXT("r.Shadow.Virtual.Enable 0"), TEXT("r.Shadow.Virtual.Enable 1")},
+		{TEXT("no bounce light"), TEXT("r.DynamicGlobalIlluminationMethod 0"), TEXT("r.DynamicGlobalIlluminationMethod 1")},
+		{TEXT("software bounce light"), TEXT("r.Lumen.HardwareRayTracing 0"), TEXT("r.Lumen.HardwareRayTracing 1")},
+		{TEXT("bounce light quality 1"), TEXT("SF.Gather 1"), TEXT("SF.Gather 2")},
+		{TEXT("no reflections"), TEXT("r.ReflectionMethod 0"), TEXT("r.ReflectionMethod 1")},
+		{TEXT("no ray tracing scene"), TEXT("r.RayTracing.Enable 0"), TEXT("r.RayTracing.Enable 1")},
+		{TEXT("no depth of field"), TEXT("r.DepthOfFieldQuality 0"), TEXT("r.DepthOfFieldQuality 2")},
+		{TEXT("no post materials"), TEXT("showflag.PostProcessMaterial 0"), TEXT("showflag.PostProcessMaterial 1")},
+		{TEXT("no live sky capture"), TEXT("SF.Sky 0"), TEXT("SF.Sky 1")},
+		{TEXT("75% resolution"), TEXT("r.ScreenPercentage 75"), TEXT("r.ScreenPercentage 0")},
+		{TEXT("67% resolution"), TEXT("r.ScreenPercentage 67"), TEXT("r.ScreenPercentage 0")},
+		{TEXT("50% resolution"), TEXT("r.ScreenPercentage 50"), TEXT("r.ScreenPercentage 0")},
+		{TEXT("everything on again"), TEXT(""), TEXT("")},
+	};
+	auto Run = [this](const TCHAR* Line) {
+		FString Cmd(Line), Key, Val;
+		if (Cmd.IsEmpty()) return;
+		if (!Cmd.StartsWith(TEXT("SF.")) || !Cmd.Split(TEXT(" "), &Key, &Val)) { GEngine->Exec(GetWorld(), *Cmd); return; }
+		const bool bOn = Val != TEXT("0");
+		if (Key == TEXT("SF.Units")) { for (ASFUnitActor* A : UnitActors) { A->SetActorHiddenInGame(!bOn); A->SetActorTickEnabled(bOn); } }
+		else if (Key == TEXT("SF.Gather")) { if (PostVolume) PostVolume->Settings.LumenFinalGatherQuality = FCString::Atof(*Val); }
+		else if (Key == TEXT("SF.Sky"))
+		{
+			for (TActorIterator<ASkyLight> It(GetWorld()); It; ++It)
+				if (USkyLightComponent* L = It->GetLightComponent()) { L->bRealTimeCapture = bOn; L->MarkRenderStateDirty(); }
+		}
+		else
+		{
+			const bool bFields = Key == TEXT("SF.Fields");
+			TInlineComponentArray<UPrimitiveComponent*> All(this);
+			for (UPrimitiveComponent* C : All)
+			{
+				const UInstancedStaticMeshComponent* Ism = Cast<UInstancedStaticMeshComponent>(C);
+				const bool bField = C == FieldDetail || C == Splats || FieldISMs.Contains(Ism);
+				if (bField ? bFields : !bFields && !Ism) C->SetVisibility(bOn);
+			}
+		}
+	};
+	struct FSums { double Wall = 0., Worst = 0., Last = 0., Game = 0., Render = 0., Rhi = 0., Gpu = 0.; int32 N = 0; };
+	for (const TCHAR* Var : {TEXT("t.MaxFPS"), TEXT("r.VSync"), TEXT("r.VSyncEditor"), TEXT("rhi.SyncInterval"), TEXT("t.IdleWhenNotForeground"), TEXT("sg.GlobalIlluminationQuality"), TEXT("sg.ShadowQuality"), TEXT("sg.PostProcessQuality"), TEXT("r.ScreenPercentage")})
+		if (const IConsoleVariable* C = IConsoleManager::Get().FindConsoleVariable(Var)) { UE_LOG(LogTemp, Display, TEXT("Perf: setting %s = %s"), Var, *C->GetString()); }
+	UE_LOG(LogTemp, Display, TEXT("Perf: setting tick limit = %.1f, smoothing %d"), GEngine->GetMaxTickRate(.01f, false), GEngine->bSmoothFrameRate ? 1 : 0);
+	// The battle runs as normal and stops at the player's first menu. -SFPerfQuick keeps only the plain readings.
+	const bool bQuick = FParse::Param(FCommandLine::Get(), TEXT("SFPerfQuick"));
+	float At = 1.f;
+	int32 Done = 0;
+	for (const FCase& Case : Cases)
+	{
+		if (bQuick && ++Done > 5) break;
+		const TCHAR *Name = Case.Name, *Off = Case.Off, *On = Case.On;
+		After(At, [Run, Off] { Run(Off); });
+		TSharedRef<FSums> Sum = MakeShared<FSums>();
+		After(At + 1.2f, [this, Sum] {
+			Sum->Wall = FPlatformTime::Seconds();
+			PerfSample = [Sum] {
+				Sum->Game += FPlatformTime::ToMilliseconds(GGameThreadTime);
+				Sum->Render += FPlatformTime::ToMilliseconds(GRenderThreadTime);
+				Sum->Rhi += FPlatformTime::ToMilliseconds(GRHIThreadTime);
+				Sum->Gpu += FPlatformTime::ToMilliseconds(RHIGetGPUFrameCycles());
+				const double Now = FPlatformTime::Seconds();
+				if (Sum->Last > 0.) Sum->Worst = FMath::Max(Sum->Worst, (Now - Sum->Last) * 1000.);
+				Sum->Last = Now;
+				++Sum->N;
+			};
+		});
+		After(At + 3.2f, [this, Sum, Name, Run, On] {
+			PerfSample = nullptr;
+			const double N = FMath::Max(1, Sum->N), Ms = (FPlatformTime::Seconds() - Sum->Wall) * 1000. / N;
+			UE_LOG(LogTemp, Display, TEXT("Perf: %-24s %5.1f fps  frame %5.2f  game %5.2f  render %5.2f  rhi %5.2f  gpu %5.2f ms"), Name, 1000. / Ms, Ms, Sum->Game / N, Sum->Render / N, Sum->Rhi / N, Sum->Gpu / N);
+			UE_LOG(LogTemp, Display, TEXT("Perf:   slowest frame %.1f ms, screen %d"), Sum->Worst, static_cast<int32>(State));
+			Run(On);
+		});
+		At += 3.6f;
+	}
+	After(At, [this] { UE_LOG(LogTemp, Display, TEXT("Perf: gpu passes follow")); GEngine->Exec(GetWorld(), TEXT("r.ProfileGPU.ShowUI 0")); GEngine->Exec(GetWorld(), TEXT("ProfileGPU")); });
+	After(At + 3.f, [] { UE_LOG(LogTemp, Display, TEXT("Perf: done")); FPlatformMisc::RequestExit(false); });
+#endif
+}
+
 // Dev only: -SFTour (with -SFChapter=1..3) walks through the screens on its own and saves a screenshot of each to Saved/Screenshots.
 void ASFBattleManager::RunTour()
 {
@@ -760,25 +863,34 @@ void ASFBattleManager::BuildBoard()
 	SFEnvironment::FKit Kit(bFrost, bAbbey);
 	// Author scenery in 100-unit cells, scale XY once on the finished mesh.
 	const FVector KitScale(TileSize / 100.f, TileSize / 100.f, 1.f);
-	auto Prop = [this](UStaticMesh* Mesh, const FVector& At, const FRotator& Rot, const FVector& Scale, const FLinearColor& Color, bool bShadow = true) {
-		UStaticMeshComponent* C = NewObject<UStaticMeshComponent>(this);
-		C->SetStaticMesh(Mesh);
-		C->SetupAttachment(RootComponent);
-		C->SetRelativeLocation(At);
-		C->SetRelativeRotation(Rot);
-		C->SetRelativeScale3D(Scale);
-		C->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-		C->SetCastShadow(bShadow);
-		C->SetRenderCustomDepth(bShadow); // pixel-sprite pass; grass tufts and pebbles are too small for an outline
-		C->SetCustomDepthStencilValue(1);
-		if (BaseMaterial)
+	// Grass blades and flowers: one instanced component per mesh and colour. As separate objects they cost more than the board.
+	TArray<TPair<uint32, UInstancedStaticMeshComponent*>> Tufts;
+	auto Prop = [this, &Tufts](UStaticMesh* Mesh, const FVector& At, const FRotator& Rot, const FVector& Scale, const FLinearColor& Color) {
+		const uint32 Key = HashCombine(GetTypeHash(Mesh), GetTypeHash(Color));
+		UInstancedStaticMeshComponent* C = nullptr;
+		for (const TPair<uint32, UInstancedStaticMeshComponent*>& Pair : Tufts)
+			if (Pair.Key == Key) C = Pair.Value;
+		if (!C)
 		{
-			UMaterialInstanceDynamic* M = UMaterialInstanceDynamic::Create(BaseMaterial, this);
-			M->SetVectorParameterValue(TEXT("Color"), Color);
-			C->SetMaterial(0, M);
+			C = NewObject<UInstancedStaticMeshComponent>(this);
+			C->SetStaticMesh(Mesh);
+			C->SetupAttachment(RootComponent);
+			C->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+			C->SetCastShadow(false);
+			C->SetCanEverAffectNavigation(false);
+			C->bAffectDynamicIndirectLighting = false; // too small to bounce light anyone would notice
+			C->SetVisibleInRayTracing(false);
+			if (BaseMaterial)
+			{
+				UMaterialInstanceDynamic* M = UMaterialInstanceDynamic::Create(BaseMaterial, this);
+				M->SetVectorParameterValue(TEXT("Color"), Color);
+				C->SetMaterial(0, M);
+			}
+			C->RegisterComponent();
+			AddInstanceComponent(C);
+			Tufts.Emplace(Key, C);
 		}
-		C->RegisterComponent();
-		AddInstanceComponent(C);
+		C->AddInstance(FTransform(Rot, At, Scale), false);
 	};
 
 	const float Base = 700.f; // tall cliff walls, so the board reads as a diorama floating in the haze
@@ -846,12 +958,12 @@ void ASFBattleManager::BuildBoard()
 						const FVector P = Center + KitScale * FVector(R.FRandRange(-38, 38), R.FRandRange(-38, 38), 6);
 						for (int32 b = 0; b < 3; ++b)
 							Prop(ConeMesh, P + FVector(b * 4 - 4, (b % 2) * 4, 0), FRotator(R.FRandRange(-18, 18), 0, R.FRandRange(-18, 18)), FVector(.05f, .05f, .16f),
-								bFrost ? FLinearColor(.18f, .23f, .25f) : FLinearColor(.12f, .4f + b * .06f, .08f), false);
+								bFrost ? FLinearColor(.18f, .23f, .25f) : FLinearColor(.12f, .4f + b * .06f, .08f));
 					}
 					if (!bFrost && K == ESFTerrain::Lush)
 						for (int32 f = 0; f < 3; ++f)
 							Prop(SphereMesh, Center + KitScale * FVector(R.FRandRange(-40, 40), R.FRandRange(-40, 40), 4), FRotator::ZeroRotator, FVector(.06f),
-								f % 2 ? FLinearColor(1.f, .92f, .45f) : FLinearColor(1.f, .55f, .7f), false);
+								f % 2 ? FLinearColor(1.f, .92f, .45f) : FLinearColor(1.f, .55f, .7f));
 				}
 				else
 				{
@@ -2315,6 +2427,7 @@ void ASFBattleManager::RefreshHighlights()
 void ASFBattleManager::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
+	if (PerfSample) PerfSample();
 	ReactionAge += DeltaSeconds;
 	CutInAge += DeltaSeconds;
 	BannerAge += DeltaSeconds;
