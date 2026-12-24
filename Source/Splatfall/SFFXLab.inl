@@ -115,9 +115,9 @@ void ASFBattleManager::CastLab()
 	const auto& Ability = sf::Abilities().find(TCHAR_TO_UTF8(*Id))->second;
 	const auto& Level = Ability.levels[Lab.Rank - 1];
 	const FString School = ToF(sf::ElementFX(TCHAR_TO_UTF8(*Id)));
-	const bool Knight = School==TEXT("guard") || School==TEXT("runeblade");
+	const bool Knight = Id==TEXT("anchorfall") || School==TEXT("guard") || School==TEXT("runeblade");
 	const bool Friendly = School==TEXT("guard") || School == TEXT("renewal") || School == TEXT("sanctuary");
-	const bool Close = School==TEXT("runeblade") || Id == TEXT("attack") || Id == TEXT("slam");
+	const bool Close = Id==TEXT("anchorfall") || School==TEXT("runeblade") || Id == TEXT("attack") || Id == TEXT("slam");
 	const bool Enemy = Id == TEXT("hex") || Id == TEXT("voidbolt") || Id == TEXT("bomb") || Id == TEXT("slam");
 	const FString Job = Knight ? TEXT("knight") : Id == TEXT("slam") ? TEXT("brute") : Id == TEXT("bomb") ? TEXT("goblin")
 		: Enemy ? TEXT("hexer") : Friendly || School == TEXT("sunlance") ? TEXT("cleric")
@@ -129,7 +129,7 @@ void ASFBattleManager::CastLab()
 		if (ToF(Battle.units[I].cls) == Job) Source = I;
 	}
 	FSFFxCast Fx;
-	Fx.Id = ToF(sf::ElementFX(TCHAR_TO_UTF8(*Id)));
+	Fx.Id = (Id==TEXT("anchorfall") || Id==TEXT("stormdebt") || Id==TEXT("sunthread")) ? Id : School;
 	if (sf::Battlefield(TCHAR_TO_UTF8(*Id))) Fx.Art = Id;
 	const bool Grand = sf::Ultimate(TCHAR_TO_UTF8(*Id));
 	if (Grand) Fx.Art = Id;
