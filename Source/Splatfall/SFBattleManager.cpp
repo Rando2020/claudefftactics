@@ -410,8 +410,25 @@ int32 ASFBattleManager::StatusRows() const
 	return sf::SLOTS + static_cast<int32>(Battle.units[Status.Unit].spells.size()) + (Status.bEdit ? 1 : 0);
 }
 
+void ASFBattleManager::TrainingPage(int32 Page)
+{
+	if (State!=ESFState::Prepare || !Status.bEdit || Status.bPicker || Page<0 || Page>4 ||
+		Battle.units[Status.Unit].team!=sf::Team::Player) return;
+	Status.Academy=Page;
+	Status.Row=Status.Sel=0;
+	Status.Armed=-1;
+	Sfx(TEXT("menu_open"));
+}
+
 void ASFBattleManager::StatusMove(int32 Delta)
 {
+	if (Status.Academy)
+	{
+		const int32 Count=int32(sf::Training(Battle,Battle.units[Status.Unit],Status.Academy).size());
+		if (Count) Status.Row=(Status.Row+Delta+Count)%Count;
+		Status.Armed=-1;
+		return;
+	}
 	const int32 N = Status.bPicker ? Status.Picks.Num() : StatusRows();
 	if (N <= 0) return;
 	int32& S = Status.bPicker ? Status.PickSel : Status.Sel;
@@ -424,6 +441,9 @@ void ASFBattleManager::StatusShow(int32 UnitIdx)
 	const int32 N = static_cast<int32>(Battle.units.size());
 	if (UnitIdx < 0 || UnitIdx >= N || UnitIdx == Status.Unit) return;
 	const bool bOnBegin = Status.bEdit && Status.Sel == StatusRows() - 1;
+	if (Status.Academy && Battle.units[UnitIdx].team!=sf::Team::Player) return;
+	Status.Row=0;
+	Status.Armed=-1;
 	Status.Unit = UnitIdx;
 	Status.bPicker = false;
 	Status.UnitAge = 0.f;
@@ -438,13 +458,19 @@ void ASFBattleManager::StatusTurn(int32 Delta)
 	for (int32 k = 0; k < N; ++k)
 	{
 		i = (i + Delta + N) % N;
-		if (Battle.units[i].alive) break;
+		if (Battle.units[i].alive && (!Status.Academy || Battle.units[i].team==sf::Team::Player)) break;
 	}
 	StatusShow(i);
 }
 
 void ASFBattleManager::StatusHover(int32 Code)
 {
+	if (Status.Academy)
+	{
+		if (Code>=500 && Code-500!=Status.Row) { Status.Row=Code-500; Status.Armed=-1; }
+		return;
+	}
+	if (Code>=400) return;
 	if (Code >= 200)
 	{
 		if (Status.bPicker && Status.Picks.IsValidIndex(Code - 200) && Status.PickSel != Code - 200) { Status.PickSel = Code - 200; Sfx(TEXT("menu_move")); }
@@ -454,6 +480,9 @@ void ASFBattleManager::StatusHover(int32 Code)
 
 void ASFBattleManager::StatusClick(int32 Code)
 {
+	if (Code>=400 && Code<=404) { TrainingPage(Code-400); return; }
+	if (Status.Academy && Code>=500) { StatusHover(Code); StatusConfirm(); return; }
+	if (Status.Academy && (Code<100 || Code>=200)) return;
 	if (Code >= 200) { StatusHover(Code); StatusConfirm(); }
 	else if (Code >= 100) StatusShow(Code - 100);
 	else if (Status.bPicker) { Status.bPicker = false; Sfx(TEXT("menu_cancel")); }
@@ -462,6 +491,21 @@ void ASFBattleManager::StatusClick(int32 Code)
 
 void ASFBattleManager::StatusConfirm()
 {
+	if (Status.Academy && State==ESFState::Prepare && Status.bEdit)
+	{
+		auto& Hero=Battle.units[Status.Unit];
+		const auto Rows=sf::Training(Battle,Hero,Status.Academy);
+		if (Status.Row<0 || Status.Row>=int32(Rows.size()) || !Rows[Status.Row].enabled) { Sfx(TEXT("menu_denied")); return; }
+		if (Status.Academy<=2 && Status.Armed!=Status.Row) { Status.Armed=Status.Row; return; }
+		Status.Armed=-1;
+		if (sf::Train(Battle,Hero,Gear,Status.Academy,Status.Row))
+		{
+			SaveGear();
+			if (auto* GI=Campaign()) GI->PartyXpAtStart=GI->PartyXp=Battle.CollectXP();
+			Sfx(TEXT("levelup"));
+		}
+		return;
+	}
 	if (Status.bPicker) { ApplyPick(); return; }
 	if (!Status.bEdit) return; // in battle it's a page to read; Esc closes it
 	if (Status.Sel == StatusRows() - 1)
@@ -476,6 +520,7 @@ void ASFBattleManager::StatusConfirm()
 
 void ASFBattleManager::StatusCancel()
 {
+	if (Status.Academy) { if (Status.Armed>=0) Status.Armed=-1; else TrainingPage(0); return; }
 	if (Status.bPicker) { Status.bPicker = false; Sfx(TEXT("menu_cancel")); return; }
 	if (Status.bEdit) { Status.Sel = StatusRows() - 1; Sfx(TEXT("menu_move")); return; } // Esc goes to Begin, it doesn't press it
 	Status.bOpen = false;
@@ -1535,14 +1580,10 @@ void ASFBattleManager::OpenAct()
 	for (const auto& Id : U.spells)
 		if (!sf::Ultimate(Id) && !sf::Battlefield(Id) && sf::ElementFX(Id) != Id && Battle.SpellLv(U, Id)) { Menu.Add({TEXT("Variants"), TEXT(""), TEXT("variants"), !bActed}); break; }
 	for (const auto& Id : U.spells)
-		if ((!sf::Ultimate(Id) || sf::FocusCost(Id)==3) && !sf::Battlefield(Id) && Battle.LearnCost(U, Id)) { Menu.Add({TEXT("Learn"), TEXT(""), TEXT("learn"), !bActed}); break; }
-	for (const auto& Id : U.spells)
 		if (sf::Battlefield(Id) && Battle.SpellLv(U, Id)) { Menu.Add({TEXT("Field Arts"), TEXT(""), TEXT("arts"), !bActed}); break; }
-	for (const auto& Id : U.spells)
-		if (sf::Battlefield(Id) && Battle.LearnCost(U, Id)) { Menu.Add({TEXT("Learn Arts"), TEXT(""), TEXT("learnarts"), !bActed}); break; }
 	if (U.cls == "mage" || U.cls == "cleric" || U.cls == "knight")
 	{
-		Menu.Add({TEXT("Skill Tree"), TEXT(""), TEXT("tree"), !bActed});
+
 		for (const auto& Id : U.spells)
 			if (sf::Ultimate(Id) && Battle.SpellLv(U,Id)) { Menu.Add({TEXT("Ultimates"), TEXT(""), TEXT("ultimate"), !bActed}); break; }
 	}
@@ -1897,6 +1938,7 @@ void ASFBattleManager::ExecuteAttack(int32 CasterIdx, const sf::Resolved& Ab, in
 	// the spell's view of the board, taken before the rules move anyone (Skybreaker relocates the caster)
 	FSFFxCast Fx;
 	Fx.Id = ToF(sf::ElementFX(Ab.id));
+	if (Ab.id=="anchorfall" || Ab.id=="stormdebt" || Ab.id=="sunthread") Fx.Id=ToF(Ab.id);
 	if (sf::Battlefield(Ab.id) || sf::Ultimate(Ab.id)) Fx.Art = ToF(Ab.id);
 	Fx.Lv = sf::Ultimate(Ab.id) ? 3 : Ab.lv;
 	Fx.Aoe = Ab.aoe;
