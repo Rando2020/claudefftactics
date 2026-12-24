@@ -1,0 +1,15 @@
+name: Splatfall rules
+on:
+  push:
+    branches: [codex/valor-grace]
+permissions:
+  contents: read
+jobs:
+  rules:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: g++ -std=c++17 -Wall -Wextra -Wshadow -O1 Tests/SFCoreTests.cpp Source/Splatfall/Core/SFCore.cpp -o /tmp/rules && /tmp/rules
