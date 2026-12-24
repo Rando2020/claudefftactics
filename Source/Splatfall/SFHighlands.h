@@ -70,7 +70,33 @@ struct Sheet
             Dab(X, Y, A, B, Tone(Base, Roll(31) - 15), Turf ? -4 : 1);
         }
 
-        if (Masonry || (Wall && Kind != Sand))
+        if (Wall && Kind <= Earth)
+        {
+            // Broken strata and branching roots under the turf.
+            for (int I = 0; I < 85; ++I)
+            {
+                int X = Roll(Width), Y = Roll(Height), Len = 6 + Roll(17);
+                Dab(X, Y, Len, 1, Tone(Base, -19), 3);
+                Dab(X, Y + 2, Len - 3, 1, Tone(Base, 12), 3);
+            }
+            for (int I = 0; I < 55; ++I)
+            {
+                int X = Roll(Width), Y = Roll(Height), A = 2 + Roll(6);
+                Slab(X, Y, A, A / 2, Tone(Base, Roll(36) - 5), false);
+            }
+            if (Kind != Earth)
+                for (int I = 0; I < 20; ++I)
+                {
+                    int X = Roll(Width), Y = Roll(Height);
+                    for (int J = 0; J < 12; ++J)
+                    {
+                        X += Roll(3) - 1;
+                        Dab(X, Y + J * 2, J < 5 ? 1 : 0, 1, Tone(Base, -31));
+                        if (J == 5) Dab(X + 3, Y + 14, 0, 4, Tone(Base, -29), 3);
+                    }
+                }
+        }
+        else if (Masonry || (Wall && Kind == Water))
         {
             int Pitch = Masonry ? 16 : 8;
             for (int Y = 0; Y < Height; Y += Pitch)
@@ -85,7 +111,7 @@ struct Sheet
         {
             for (int I = 0; I < 245; ++I)
             {
-                int X = Roll(Width), Y = Roll(Height), A = 4 + Roll(11);
+                int X = Roll(Width), Y = Roll(Height), A = 4 + Roll(Wall ? 16 : 11);
                 Slab(X, Y, A, A / 2, Tone(Base, Roll(48) - 18), false);
             }
         }
