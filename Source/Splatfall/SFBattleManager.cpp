@@ -200,6 +200,9 @@ void ASFBattleManager::BeginPlay()
 		SceneAge = 0.f;
 	}
 	else StartStory(false);
+#if !UE_BUILD_SHIPPING
+	if (State == ESFState::Title && Audio && FParse::Param(FCommandLine::Get(), TEXT("SoundLab"))) Audio->ToggleLab();
+#endif
 }
 
 // ------------------------------------------------------------------ campaign flow
@@ -1578,9 +1581,9 @@ void ASFBattleManager::Execute(int32 CasterIdx, const sf::Resolved& Ab, int32 Tx
 	else if (Ab.kind == sf::Kind::Phys || Ab.kind == sf::Kind::Thrown) CA->Lunge(Target);
 	else CA->Cast(.8f, Ab.lv >= 3);
 
-	// cast sound: a whoosh for weapons and throws, a rising charge for magic
-	if (Ab.leap || Ab.kind == sf::Kind::Phys || Ab.kind == sf::Kind::Thrown) Sfx(TEXT("whoosh"), .8f);
-	else Sfx(Ab.kind == sf::Kind::Heal || Ab.kind == sf::Kind::Buff ? FName(TEXT("charge_holy")) : FName(TEXT("charge")), .8f);
+	// Each family keeps its attack as higher ranks gain glass and weight.
+	if (Audio) Audio->CastCue(Ab.lv, Ab.leap || Ab.kind == sf::Kind::Phys || Ab.kind == sf::Kind::Thrown,
+		Ab.kind == sf::Kind::Heal || Ab.kind == sf::Kind::Buff);
 
 	// the element's impact sound, played once when the first hit connects
 	FName Impact = NAME_None;
@@ -1615,7 +1618,10 @@ void ASFBattleManager::Execute(int32 CasterIdx, const sf::Resolved& Ab, int32 Tx
 		{
 			AddFloater(H.unit, FString::FromInt(H.amount), DmgColor, H.dir == "front" || H.dir.empty() ? FString() : ToF(H.dir).ToUpper());
 			UnitActors[H.unit]->Flash();
-			Sfx(H.amount >= 14 || Deaths.Contains(H.unit) ? FName(TEXT("hit_heavy")) : FName(TEXT("hit")));
+			const sf::Unit& Struck = Battle.units[H.unit];
+			const FName MaterialCue = Struck.st.protect > 0 ? TEXT("shield") : Struck.cls == "knight" ? TEXT("armor") : TEXT("flesh");
+			Sfx(MaterialCue, Impact.IsNone() ? 1.f : .68f);
+			if (H.amount >= 14 || Deaths.Contains(H.unit)) Sfx(TEXT("hit_heavy"), .46f);
 		}
 		if (Deaths.Contains(H.unit)) After(.12f, [this, U = H.unit]() { DissolveUnit(U); });
 	};
@@ -1624,7 +1630,11 @@ void ASFBattleManager::Execute(int32 CasterIdx, const sf::Resolved& Ab, int32 Tx
 		if (ASFCameraPawn* Cam = CameraPawn())
 			Cam->FrameSkill(FVector(Fx.CasterChest()) * 100., FVector(Fx.Target) * 100. + FVector(0,0,55), Duration);
 	// the ground takes the paint as the spell lands
-	if (!R.fields.empty()) After(Duration * .5f, [this]() { SyncFields(true); });
+	if (!R.fields.empty()) After(Duration * .5f, [this, Impact, bGroundOnly = Hits.IsEmpty()]() {
+		SyncFields(true);
+		Sfx(TEXT("terrain"), bGroundOnly ? .85f : .44f);
+		if (bGroundOnly && !Impact.IsNone()) Sfx(Impact, .78f);
+	});
 	// safety net: anything a timeline didn't land, lands at the end
 	After(Duration, [Land, N = Hits.Num()]() { for (int32 i = 0; i < N; ++i) Land(i); });
 	for (int Id : R.deaths) if (!Hits.ContainsByPredicate([Id](const sf::Hit& H) { return H.unit == Id; })) After(Duration * .6f, [this, Id]() { DissolveUnit(Id); });
