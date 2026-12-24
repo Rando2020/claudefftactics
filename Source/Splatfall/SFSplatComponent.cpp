@@ -13,6 +13,7 @@
 #include "SceneManagement.h"
 #include "SceneView.h"
 #include "Splatfall.h"
+#include "UObject/StrongObjectPtr.h"
 
 #if WITH_EDITOR
 #include "AssetRegistry/AssetRegistryModule.h"
@@ -30,6 +31,7 @@
 #include "Materials/MaterialExpressionTime.h"
 #include "Materials/MaterialExpressionVectorParameter.h"
 #include "Materials/MaterialExpressionVertexNormalWS.h"
+#include "Materials/MaterialExpressionVertexColor.h"
 #include "Materials/MaterialExpressionWorldPosition.h"
 #include "Engine/Texture.h"
 #include "Engine/FontFace.h"
@@ -346,13 +348,19 @@ static TWeakObjectPtr<UMaterialInterface> CachedGlow;
 static const TCHAR* FieldPackage = TEXT("/Game/Splatfall/Materials/M_TileField2");
 static const TCHAR* FieldObject = TEXT("/Game/Splatfall/Materials/M_TileField2.M_TileField2");
 static TWeakObjectPtr<UMaterialInterface> CachedField;
-static const TCHAR* PixelPackage = TEXT("/Game/Splatfall/Materials/PP_PixelUnits2");
-static const TCHAR* PixelObject = TEXT("/Game/Splatfall/Materials/PP_PixelUnits2.PP_PixelUnits2");
+static const TCHAR* PuppetPackage = TEXT("/Game/Splatfall/Materials/M_Puppet3");
+static const TCHAR* PuppetObject = TEXT("/Game/Splatfall/Materials/M_Puppet3.M_Puppet3");
+static TWeakObjectPtr<UMaterialInterface> CachedPuppet;
+static const TCHAR* RingPackage = TEXT("/Game/Splatfall/Materials/M_UnitRing1");
+static const TCHAR* RingObject = TEXT("/Game/Splatfall/Materials/M_UnitRing1.M_UnitRing1");
+static TWeakObjectPtr<UMaterialInterface> CachedRing;
+static const TCHAR* PixelPackage = TEXT("/Game/Splatfall/Materials/PP_InkScenery1");
+static const TCHAR* PixelObject = TEXT("/Game/Splatfall/Materials/PP_InkScenery1.PP_InkScenery1");
 static TWeakObjectPtr<UMaterialInterface> CachedPixel;
 static const TCHAR* FacePackage = TEXT("/Game/Splatfall/UI/FF_Marcellus");
 static const TCHAR* FontPackage = TEXT("/Game/Splatfall/UI/F_Marcellus");
 static const TCHAR* FontObject = TEXT("/Game/Splatfall/UI/F_Marcellus.F_Marcellus");
-static TWeakObjectPtr<UFont> CachedFont;
+static TStrongObjectPtr<UFont> CachedFont;
 static bool bFontLooked = false;
 
 #if WITH_EDITOR
@@ -866,14 +874,123 @@ static UMaterial* BuildField(UObject* Outer, FName Name, EObjectFlags Flags)
 	return M;
 }
 
-// HD-2D characters: anything in custom stencil 1 (the units) is redrawn as chunky sprite pixels with a one-pixel ink outline,
+// A character: the drawing at full resolution on its rounded body. The art keeps its own colours: unlit apart from a soft
+// shade in the vertex colour, and divided by the eye adaptation so it doesn't change with the scene's exposure.
+// Vertex alpha 0 is a plain colour (the weapon, and the ink outline).
+static const TCHAR* PuppetHLSL = TEXT(R"HLSL(
+float3 art = Texture2DSampleBias(Sheet, SheetSampler, UV, -0.6).rgb;
+float3 c = lerp(VC, art * VC, VA);
+// the scene's bloom and film curve lift everything; push the art back to the contrast it was drawn with
+float l = dot(c, float3(0.299, 0.587, 0.114));
+c = pow(max(lerp(l.xxx, c, 1.12), 0.0), 1.08) * 1.06;
+c = lerp(c, Flash.rgb, Flash.a);
+return float4(c * Tint.rgb, 1.0);
+)HLSL");
+
+// Under every unit: a soft contact shadow, and a thin ring in the team's colour that brightens on its turn.
+static const TCHAR* RingHLSL = TEXT(R"HLSL(
+float r = length(UV - 0.5) * 2.0;
+float shadow = pow(saturate(1.0 - r / 0.72), 0.8) * 0.62;
+float aa = max(fwidth(r), 0.01);
+float ring = smoothstep(0.80 - aa, 0.82, r) * (1.0 - smoothstep(0.90, 0.92 + aa, r));
+float a = atan2(UV.y - 0.5, UV.x - 0.5);
+float dash = lerp(1.0, smoothstep(-0.2, 0.1, cos(a * 8.0 + Time * 2.0)), Active);
+float ra = ring * lerp(0.6, 1.0, Active) * dash;
+float3 c = Color.rgb * lerp(0.8, 1.7 + 0.4 * sin(Time * 5.0), Active);
+return float4(c * ra, max(shadow, ra) * Show);
+)HLSL");
+
+static UMaterial* BuildUnitMaterial(UObject* Outer, FName Name, EObjectFlags Flags, bool bRing)
+{
+	UMaterial* M = NewObject<UMaterial>(Outer, Name, Flags);
+	M->MaterialDomain = MD_Surface;
+	M->BlendMode = bRing ? BLEND_Translucent : BLEND_Opaque;
+	M->TwoSided = true;
+	M->SetShadingModel(MSM_Unlit);
+
+	// the mesh is reposed every frame without motion vectors: ask temporal upscaling not to smear it
+	if (!bRing)
+		if (const FBoolProperty* Anim = CastField<FBoolProperty>(UMaterial::StaticClass()->FindPropertyByName(TEXT("bHasPixelAnimation")))) Anim->SetPropertyValue_InContainer(M, true);
+
+	auto* Cu = AddExpr<UMaterialExpressionCustom>(M);
+	Cu->Description = bRing ? TEXT("UnitRing") : TEXT("Puppet");
+	Cu->OutputType = CMOT_Float4;
+	Cu->Code = bRing ? RingHLSL : PuppetHLSL;
+	Cu->Inputs.Reset();
+	auto AddIn = [Cu](const TCHAR* InName, UMaterialExpression* E, int32 Out = 0) {
+		FCustomInput In;
+		In.InputName = InName;
+		In.Input.Expression = E;
+		In.Input.OutputIndex = Out;
+		Cu->Inputs.Add(In);
+	};
+	auto Vec = [M, &AddIn](const TCHAR* InName, const FLinearColor& Def) {
+		auto* V = AddExpr<UMaterialExpressionVectorParameter>(M);
+		V->ParameterName = InName;
+		V->DefaultValue = Def;
+		AddIn(InName, V, 5); // RGBA
+	};
+	auto Scalar = [M, &AddIn](const TCHAR* InName, float Def) {
+		auto* V = AddExpr<UMaterialExpressionScalarParameter>(M);
+		V->ParameterName = InName;
+		V->DefaultValue = Def;
+		AddIn(InName, V);
+	};
+	auto* UV0 = AddExpr<UMaterialExpressionTextureCoordinate>(M);
+	UV0->CoordinateIndex = 0;
+	AddIn(TEXT("UV"), UV0);
+	if (bRing)
+	{
+		Vec(TEXT("Color"), FLinearColor(.3f, .7f, 1.f));
+		Scalar(TEXT("Active"), 0.f);
+		Scalar(TEXT("Show"), 1.f);
+		AddIn(TEXT("Time"), AddExpr<UMaterialExpressionTime>(M));
+	}
+	else
+	{
+		Vec(TEXT("Flash"), FLinearColor(1.f, 1.f, 1.f, 0.f));
+		Vec(TEXT("Tint"), FLinearColor(1.f, 1.f, 1.f, 1.f));
+		auto* Vc = AddExpr<UMaterialExpressionVertexColor>(M);
+		AddIn(TEXT("VC"), Vc, 0);
+		AddIn(TEXT("VA"), Vc, 4);
+		auto* T = AddExpr<UMaterialExpressionTextureObjectParameter>(M);
+		T->ParameterName = TEXT("Sheet");
+		T->Texture = LoadObject<UTexture>(nullptr, TEXT("/Engine/EngineResources/WhiteSquareTexture.WhiteSquareTexture"));
+		AddIn(TEXT("Sheet"), T);
+	}
+	auto Mask = [M, Cu](bool bAlpha) {
+		auto* E = AddExpr<UMaterialExpressionComponentMask>(M);
+		E->Input.Expression = Cu;
+		E->R = E->G = E->B = bAlpha ? 0 : 1;
+		E->A = bAlpha ? 1 : 0;
+		return E;
+	};
+	UMaterialExpression* Emissive = Mask(false);
+	if (UClass* EyeClass = FindObject<UClass>(nullptr, TEXT("/Script/Engine.MaterialExpressionEyeAdaptation")))
+	{
+		UMaterialExpression* Eye = NewObject<UMaterialExpression>(M, EyeClass);
+		Eye->Material = M;
+		M->GetExpressionCollection().AddExpression(Eye);
+		auto* Div = AddExpr<UMaterialExpressionDivide>(M);
+		Div->A.Expression = Emissive;
+		Div->B.Expression = Eye;
+		Emissive = Div;
+	}
+	UMaterialEditorOnlyData* ED = M->GetEditorOnlyData();
+	ED->EmissiveColor.Expression = Emissive;
+	if (bRing) ED->Opacity.Expression = Mask(true);
+	M->PreEditChange(nullptr);
+	M->PostEditChange();
+	return M;
+}
+
+// HD-2D scenery: anything in custom stencil 1 (the units) is redrawn as chunky sprite pixels with a one-pixel ink outline,
 // the way Final Fantasy Resonance turns its 3D models into pixel art. Runs after tonemapping so the pixels stay crisp.
 static const TCHAR* PixelHLSL = TEXT(R"HLSL(
-// Sprite pass after a pixel-art diorama recipe: grade, then a gated ordered dither, then a snap to the unit's own
-// palette (taken from its portrait, one row per unit in PaletteTex, stencil 2 + unit index), then interior ink lines
-// where the sprite's light changes sharply, and a one-pixel outline around the silhouette.
+// Scenery as pixel art, after a pixel-art diorama recipe: grade, a gated ordered dither, a limited palette, interior
+// ink lines where the light changes sharply, and a one-pixel outline around the silhouette.
 float2 vs = View.ViewSizeAndInvSize.xy;
-float B = max(2.0, round(Block * vs.y / 1080.0));
+float B = max(1.0, round(Block * vs.y / 1080.0));
 float2 p = UV * vs;
 float2 cell = (floor(p / B) + 0.5) * B;
 float3 here = SceneTextureLookup(ViewportUVToSceneTextureUV(UV, 14), 14, false).rgb;
@@ -902,38 +1019,21 @@ if (SF_UNIT(cell))
 	float d = bay[q.y * 4 + q.x] / 16.0 - 0.47;
 	col += d * Dither * (0.012 + 0.05 * smoothstep(0.004, 0.055, e));
 
-	int row = int(SF_STENCIL(cell) + 0.5) - 2;
-	float3 snapped = floor(col * Levels + 0.5) / Levels;
-	if (PaletteOn > 0.5 && row >= 0 && row < 16)
-	{
-		float v = (row + 0.5) / 16.0;
-		if (Texture2DSampleLevel(PaletteTex, PaletteTexSampler, float2(0.5 / 16.0, v), 0).a > 0.5)
-		{
-			// nearest palette entry, green weighted down so it never beats skin; near ties go to the lighter one
-			float best = 1e9, second = 1e9;
-			float3 bc = col, sc = col;
-			for (int i = 0; i < 16; ++i)
-			{
-				float4 pc = Texture2DSampleLevel(PaletteTex, PaletteTexSampler, float2((i + 0.5) / 16.0, v), 0);
-				if (pc.a < 0.5) continue;
-				pc.rgb = pow(max(pc.rgb, 0.0), 1.0 / 2.2); // the palette texture is sRGB; the scene here is display-encoded
-				float3 dd = (pc.rgb - col) * float3(1.0, 1.12, 0.93);
-				float dist = dot(dd, dd);
-				if (dist < best) { second = best; sc = bc; best = dist; bc = pc.rgb; }
-				else if (dist < second) { second = dist; sc = pc.rgb; }
-			}
-			if (second - best < 0.0015 && SF_LUMA(sc) > SF_LUMA(bc)) bc = sc;
-			// a tone the palette can't reach (a spell's glow on the body) keeps the plain quantised colour
-			snapped = lerp(snapped, bc, PaletteMix * (1.0 - smoothstep(0.05, 0.12, best)));
-		}
-	}
-	col = snapped;
-	float ink = smoothstep(0.13, 0.34, pow(e, 0.4545)) * InkAmt;
+	col = floor(col * Levels + 0.5) / Levels;
+	float ink = smoothstep(0.2, 0.42, pow(e, 0.4545)) * InkAmt;
 	return lerp(col, float3(0.085, 0.082, 0.076), 0.62 * ink);
 }
-// one sprite pixel of dark ink around every sprite
-if (Outline > 0.5 && (SF_UNIT(cell + float2(B, 0)) || SF_UNIT(cell - float2(B, 0)) || SF_UNIT(cell + float2(0, B)) || SF_UNIT(cell - float2(0, B))))
-	return here * 0.12 + float3(0.02, 0.015, 0.03);
+// a soft ink line around the silhouette, about as thick as the characters' outline
+if (Outline > 0.5)
+{
+	float R = max(1.0, vs.y / 720.0), hit = 0.0;
+	for (int a = 0; a < 8; ++a)
+	{
+		float t = a * 0.7853982;
+		if (SF_UNIT(cell + float2(cos(t), sin(t)) * R)) hit += 1.0;
+	}
+	if (hit > 0.0) return lerp(here, here * 0.12 + float3(0.02, 0.015, 0.02), saturate(hit / 3.0));
+}
 return here;
 )HLSL");
 
@@ -963,19 +1063,11 @@ static UMaterial* BuildPixelUnits(UObject* Outer, FName Name, EObjectFlags Flags
 	};
 	auto* Screen = AddExpr<UMaterialExpressionScreenPosition>(M);
 	AddIn(TEXT("UV"), Screen, 0);
-	AddIn(TEXT("Block"), Scalar(TEXT("Block"), 3.f));
-	AddIn(TEXT("Levels"), Scalar(TEXT("Levels"), 24.f));
+	AddIn(TEXT("Block"), Scalar(TEXT("Block"), 1.f));
+	AddIn(TEXT("Levels"), Scalar(TEXT("Levels"), 64.f));
 	AddIn(TEXT("Outline"), Scalar(TEXT("Outline"), 1.f));
 	AddIn(TEXT("Dither"), Scalar(TEXT("Dither"), 1.f));
 	AddIn(TEXT("InkAmt"), Scalar(TEXT("InkAmt"), 1.f));
-	AddIn(TEXT("PaletteOn"), Scalar(TEXT("PaletteOn"), 0.f));
-	AddIn(TEXT("PaletteMix"), Scalar(TEXT("PaletteMix"), .85f));
-	{
-		auto* T = AddExpr<UMaterialExpressionTextureObjectParameter>(M);
-		T->ParameterName = TEXT("PaletteTex");
-		T->Texture = LoadObject<UTexture>(nullptr, TEXT("/Engine/EngineResources/WhiteSquareTexture.WhiteSquareTexture"));
-		AddIn(TEXT("PaletteTex"), T);
-	}
 	// reference each scene texture once so the material binds them for the lookups above
 	const ESceneTextureId Ids[4] = {PPI_PostProcessInput0, PPI_CustomStencil, PPI_CustomDepth, PPI_SceneDepth};
 	const TCHAR* Names[4] = {TEXT("Bind0"), TEXT("Bind1"), TEXT("Bind2"), TEXT("Bind3")};
@@ -1057,12 +1149,34 @@ UMaterialInterface* TileField()
 	return M;
 }
 
+UMaterialInterface* Puppet()
+{
+	if (CachedPuppet.IsValid()) return CachedPuppet.Get();
+	UMaterialInterface* M = LoadObject<UMaterialInterface>(nullptr, PuppetObject, nullptr, LOAD_NoWarn | LOAD_Quiet);
+#if WITH_EDITOR
+	if (!M) M = BuildUnitMaterial(GetTransientPackage(), TEXT("M_Puppet_Transient"), RF_Transient, false);
+#endif
+	CachedPuppet = M;
+	return M;
+}
+
+UMaterialInterface* UnitRing()
+{
+	if (CachedRing.IsValid()) return CachedRing.Get();
+	UMaterialInterface* M = LoadObject<UMaterialInterface>(nullptr, RingObject, nullptr, LOAD_NoWarn | LOAD_Quiet);
+#if WITH_EDITOR
+	if (!M) M = BuildUnitMaterial(GetTransientPackage(), TEXT("M_UnitRing_Transient"), RF_Transient, true);
+#endif
+	CachedRing = M;
+	return M;
+}
+
 UMaterialInterface* PixelUnits()
 {
 	if (CachedPixel.IsValid()) return CachedPixel.Get();
 	UMaterialInterface* M = LoadObject<UMaterialInterface>(nullptr, PixelObject, nullptr, LOAD_NoWarn | LOAD_Quiet);
 #if WITH_EDITOR
-	if (!M) M = BuildPixelUnits(GetTransientPackage(), TEXT("PP_PixelUnits2_Transient"), RF_Transient);
+	if (!M) M = BuildPixelUnits(GetTransientPackage(), TEXT("PP_InkScenery1_Transient"), RF_Transient);
 #endif
 	CachedPixel = M;
 	return M;
@@ -1073,7 +1187,7 @@ UFont* SerifFont()
 	if (CachedFont.IsValid()) return CachedFont.Get();
 	if (bFontLooked) return nullptr;
 	bFontLooked = true;
-	CachedFont = LoadObject<UFont>(nullptr, FontObject, nullptr, LOAD_NoWarn | LOAD_Quiet);
+	CachedFont.Reset(LoadObject<UFont>(nullptr, FontObject, nullptr, LOAD_NoWarn | LOAD_Quiet));
 	return CachedFont.Get();
 }
 
@@ -1109,11 +1223,25 @@ void EnsureAssets()
 		UMaterial* M = BuildField(Pkg, TEXT("M_TileField2"), RF_Public | RF_Standalone);
 		SaveAsset(Pkg, M);
 	}
+	if (!LoadObject<UMaterialInterface>(nullptr, PuppetObject, nullptr, LOAD_NoWarn | LOAD_Quiet))
+	{
+		UPackage* Pkg = CreatePackage(PuppetPackage);
+		Pkg->FullyLoad();
+		UMaterial* M = BuildUnitMaterial(Pkg, TEXT("M_Puppet3"), RF_Public | RF_Standalone, false);
+		SaveAsset(Pkg, M);
+	}
+	if (!LoadObject<UMaterialInterface>(nullptr, RingObject, nullptr, LOAD_NoWarn | LOAD_Quiet))
+	{
+		UPackage* Pkg = CreatePackage(RingPackage);
+		Pkg->FullyLoad();
+		UMaterial* M = BuildUnitMaterial(Pkg, TEXT("M_UnitRing1"), RF_Public | RF_Standalone, true);
+		SaveAsset(Pkg, M);
+	}
 	if (!LoadObject<UMaterialInterface>(nullptr, PixelObject, nullptr, LOAD_NoWarn | LOAD_Quiet))
 	{
 		UPackage* Pkg = CreatePackage(PixelPackage);
 		Pkg->FullyLoad();
-		UMaterial* M = BuildPixelUnits(Pkg, TEXT("PP_PixelUnits2"), RF_Public | RF_Standalone);
+		UMaterial* M = BuildPixelUnits(Pkg, TEXT("PP_InkScenery1"), RF_Public | RF_Standalone);
 		SaveAsset(Pkg, M);
 	}
 	// the UI serif: built from RawAssets/Fonts/Marcellus-Regular.ttf (SIL Open Font License) when it's there
@@ -1139,7 +1267,7 @@ void EnsureAssets()
 			Entry.Font = FFontData(Face);
 			Font->CompositeFont.DefaultTypeface.Fonts.Add(Entry);
 			SaveAsset(FontPkg, Font);
-			CachedFont = Font;
+			CachedFont.Reset(Font);
 		}
 	}
 #endif

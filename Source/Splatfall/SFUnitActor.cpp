@@ -4,6 +4,9 @@
 #include "Engine/StaticMesh.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInterface.h"
+#include "Camera/PlayerCameraManager.h"
+#include "Kismet/GameplayStatics.h"
+#include "SFSplatComponent.h"
 #include "UObject/ConstructorHelpers.h"
 
 ASFUnitActor::ASFUnitActor()
@@ -24,6 +27,8 @@ ASFUnitActor::ASFUnitActor()
 	Cylinder = CylF.Object;
 	Cone = ConeF.Object;
 	BaseMaterial = MatF.Object;
+	static ConstructorHelpers::FObjectFinder<UStaticMesh> PlaneF(TEXT("/Engine/BasicShapes/Plane.Plane"));
+	Plane = PlaneF.Object;
 }
 
 UStaticMeshComponent* ASFUnitActor::AddPart(UStaticMesh* Mesh, const FVector& Loc, const FVector& Scale, const FLinearColor& Color, const FRotator& Rot)
@@ -58,6 +63,14 @@ void ASFUnitActor::Setup(const sf::Unit& U, float InHeight)
 	bFloat = U.cls == "hexer";
 	bPlayerSide = U.team == sf::Team::Player;
 	const FString Cls(U.cls.c_str());
+
+	// 0) the character's own drawing, rigged
+	Rig = FSFPuppetData::Get(U.cls);
+	if (Rig && Plane)
+	{
+		SetupPuppet(U);
+		return;
+	}
 
 	// 1) imported character mesh, if the project has one
 	const FString MeshPath = FString::Printf(TEXT("/Game/Splatfall/Characters/SM_%s.SM_%s"), *Cls, *Cls);
@@ -140,10 +153,135 @@ void ASFUnitActor::Setup(const sf::Unit& U, float InHeight)
 	P(Cylinder, {0, 0, 1}, {.75f, .75f, .02f}, bPlayer ? FLinearColor(.25f, .9f, .55f) : FLinearColor(.95f, .3f, .25f));
 }
 
-void ASFUnitActor::SetSpriteStencil(int32 Value)
+// ------------------------------------------------------------------ the rigged drawing
+namespace
 {
-	for (UStaticMeshComponent* C : PartComps)
-		if (C) C->SetCustomDepthStencilValue(FMath::Clamp(Value, 1, 255));
+constexpr float KnightCm = 154.f;    // a knight stands about a tile and a half
+constexpr float CardStretch = 1.2f;  // the camera looks down 36 degrees; upright figures are stretched to read at full height
+constexpr float InkCm = .75f;
+} // namespace
+
+void ASFUnitActor::SetupPuppet(const sf::Unit& U)
+{
+	Phase = U.id * 1.37f;
+	CmPerPx = KnightCm * Rig->Size / FMath::Max(1.f, Rig->Tall);
+	SpriteTop = (Rig->Neck.Y + (Rig->Tall - Rig->Neck.Y) * 1.2f) * CmPerPx * CardStretch - 28.f;
+	Pose = SFPuppet::Pose(*Rig, ESFAct::Idle, Phase);
+
+	Body = NewObject<UProceduralMeshComponent>(this);
+	Body->SetupAttachment(Root);
+	Body->SetUsingAbsoluteRotation(true);
+	Body->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	Body->SetCastShadow(true);
+	Body->bAffectDynamicIndirectLighting = false; // unlit art shouldn't light the grass
+	Body->RegisterComponent();
+	AddInstanceComponent(Body);
+	SFPuppet::Build(*Rig, Pose, 26.f, CmPerPx, CardStretch, InkCm, Shape);
+	Body->CreateMeshSection(0, Shape.Pos, Shape.Tris, Shape.Nrm, Shape.UV, Shape.Col, Shape.Tan, false);
+	if (UMaterialInterface* Mat = SFMaterials::Puppet())
+	{
+		BodyMid = UMaterialInstanceDynamic::Create(Mat, this);
+		BodyMid->SetTextureParameterValue(TEXT("Sheet"), Rig->Tex);
+		Body->SetMaterial(0, BodyMid);
+	}
+
+	Ring = NewObject<UStaticMeshComponent>(this);
+	Ring->SetStaticMesh(Plane);
+	Ring->SetupAttachment(Root);
+	Ring->SetUsingAbsoluteRotation(true);
+	Ring->SetRelativeLocation(FVector(0.f, 0.f, 3.4f));
+	const float RingW = .86f * FMath::Clamp(Rig->Size, .9f, 1.14f);
+	Ring->SetRelativeScale3D(FVector(RingW, RingW, 1.f));
+	Ring->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	Ring->SetCastShadow(false);
+	Ring->SetTranslucentSortPriority(2);
+	if (UMaterialInterface* Mat = SFMaterials::UnitRing())
+	{
+		RingMid = UMaterialInstanceDynamic::Create(Mat, this);
+		RingMid->SetVectorParameterValue(TEXT("Color"), bPlayerSide ? FLinearColor(.12f, .5f, 1.f) : FLinearColor(1.f, .16f, .08f));
+		Ring->SetMaterial(0, RingMid);
+	}
+	Ring->RegisterComponent();
+	AddInstanceComponent(Ring);
+}
+
+// what the body is doing, how far through it is, and how quickly it should get into the pose
+ESFAct ASFUnitActor::PickAct(float& T, float& Rate) const
+{
+	Rate = 12.f;
+	if (LeapT >= 0.f)
+	{
+		Rate = 22.f;
+		if (LeapT < .62f) return ESFAct::Leap;
+		T = FMath::GetMappedRangeValueClamped(FVector2f(.62f, 1.f), FVector2f(.32f, .6f), LeapT);
+		return ESFAct::Attack;
+	}
+	if (SwingT >= 0.f) { Rate = 34.f; T = SwingT / SwingLength; return ESFAct::Attack; }
+	if (Path.Num() > 0)
+	{
+		Rate = 20.f;
+		T = StepClock * 2.5f;
+		return PathSlide.Num() > 0 && PathSlide[0] ? ESFAct::Slide : ESFAct::Walk;
+	}
+	if (HurtT > 0.f) { Rate = 30.f; return ESFAct::Hit; }
+	if (CastT > 0.f) { Rate = 16.f; T = 1.f - CastT / CastDuration; return ESFAct::Cast; }
+	if (DodgeT > 0.f) { Rate = 26.f; return ESFAct::Guard; }
+	T = Age + Phase;
+	if (bCheer) return ESFAct::Cheer;
+	Rate = 7.f;
+	return bWeak ? ESFAct::Weak : ESFAct::Idle;
+}
+
+void ASFUnitActor::TickPuppet(float DeltaSeconds)
+{
+	StepClock = Path.Num() > 0 ? StepClock + DeltaSeconds : 0.f;
+	if (SwingT >= 0.f && (SwingT += DeltaSeconds) > SwingLength) SwingT = -1.f;
+	HurtT = FMath::Max(0.f, HurtT - DeltaSeconds);
+	DodgeT = FMath::Max(0.f, DodgeT - DeltaSeconds * 2.5f);
+	RingGlow = FMath::FInterpTo(RingGlow, bActiveTurn ? 1.f : 0.f, DeltaSeconds, 8.f);
+
+	float T = 0.f, Rate = 12.f;
+	const ESFAct Act = PickAct(T, Rate);
+	Pose.Towards(SFPuppet::Pose(*Rig, Act, T), 1.f - FMath::Exp(-Rate * DeltaSeconds));
+
+	const APlayerCameraManager* Cam = UGameplayStatics::GetPlayerCameraManager(this, 0);
+	const float CamYaw = Cam ? static_cast<float>(Cam->GetCameraRotation().Yaw) : -45.f;
+	const float C = FMath::Cos(FMath::DegreesToRadians(CamYaw)), S = FMath::Sin(FMath::DegreesToRadians(CamYaw));
+	const FVector Right(-S, C, 0.f);
+
+	// the body really turns; the angle is eased towards the drawing's front or back, where it looks its best
+	const float Rel = FMath::DegreesToRadians(FacingYaw - CamYaw);
+	const float True = FMath::RadiansToDegrees(FMath::Atan2(FMath::Sin(Rel), -FMath::Cos(Rel)));
+	const float Mag = FMath::Abs(True);
+	const float Want = FMath::Sign(True) * (Mag < 90.f ? Mag * .62f : 180.f - (180.f - Mag) * .62f);
+	if (!bYawSet) { ViewYaw = Want; bYawSet = true; }
+	ViewYaw = FRotator::NormalizeAxis(ViewYaw + FMath::FindDeltaAngleDegrees(ViewYaw, Want) * (1.f - FMath::Exp(-13.f * DeltaSeconds)));
+
+	FVector At = FVector::ZeroVector;
+	if (LungeT >= 0.f) At += LungeDir * 42.f * FMath::Sin(FMath::Min(LungeT, 1.f) * UE_PI);
+	if (HurtT > 0.f) At += Right * FMath::Sin(HurtT * 90.f) * HurtT * 14.f; // a quick shake
+	if (DodgeT > 0.f) At += Right * (ViewYaw < 0.f ? 1.f : -1.f) * 26.f * FMath::Sin(DodgeT * UE_PI);
+	if (bFloat && Path.Num() == 0 && LeapT < 0.f) At.Z += 5.f + 3.f * FMath::Sin(Age * 2.1f);
+	Body->SetRelativeLocation(At);
+	Body->SetWorldRotation(FRotationMatrix::MakeFromXZ(Right, FVector::UpVector).Rotator());
+	if (bShown)
+	{
+		SFPuppet::Build(*Rig, Pose, ViewYaw, CmPerPx, CardStretch, InkCm, Shape);
+		Body->UpdateMeshSection(0, Shape.Pos, Shape.Nrm, Shape.UV, Shape.Col, Shape.Tan);
+	}
+	if (BodyMid)
+	{
+		const float Grand = CastT > 0.f && bGrandCast ? .55f * FMath::Sin(UE_PI * (1.f - CastT / CastDuration)) : 0.f;
+		BodyMid->SetVectorParameterValue(TEXT("Flash"), FlashT > 0.f ? FLinearColor(2.2f, 1.9f, 1.5f, FlashT * .85f) : FLinearColor(1.f, 1.f, 1.f, 0.f));
+		BodyMid->SetVectorParameterValue(TEXT("Tint"), FLinearColor(1.f + Grand, 1.f + Grand * .92f, 1.f + Grand * .7f, 1.f)); // lit by its own spell
+	}
+	FlashT = FMath::Max(0.f, FlashT - DeltaSeconds * 5.f);
+	if (RingMid)
+	{
+		RingMid->SetScalarParameterValue(TEXT("Active"), RingGlow);
+		const float Lift = LeapT >= 0.f ? FMath::Sin(FMath::Min(LeapT, 1.f) * UE_PI) : 0.f;
+		RingMid->SetScalarParameterValue(TEXT("Show"), 1.f - .8f * Lift);
+	}
 }
 
 void ASFUnitActor::PlayPath(const TArray<FVector>& Points, const TArray<bool>& Slides)
@@ -165,6 +303,8 @@ void ASFUnitActor::Lunge(const FVector& Toward)
 {
 	LungeDir = (Toward - GetActorLocation()).GetSafeNormal2D();
 	LungeT = 0.f;
+	SwingT = 0.f;
+	if (!LungeDir.IsNearlyZero()) FacingYaw = static_cast<float>(LungeDir.Rotation().Yaw);
 }
 
 void ASFUnitActor::Leap(const FVector& To, float Seconds, float InHeight)
@@ -182,12 +322,33 @@ void ASFUnitActor::Die()
 	SetShown(false);
 }
 
-void ASFUnitActor::SetShown(bool bShow) { Visual->SetVisibility(bShow, true); }
+void ASFUnitActor::SetShown(bool bShow)
+{
+	bShown = bShow;
+	Visual->SetVisibility(bShow, true);
+	if (Body) Body->SetVisibility(bShow);
+	if (Ring) Ring->SetVisibility(bShow);
+}
 
 void ASFUnitActor::SplatSamples(TArray<FVector3f>& OutPts, TArray<FLinearColor>& OutCols, int32 Budget) const
 {
 	OutPts.Reset();
 	OutCols.Reset();
+	if (Rig && Body)
+	{
+		// points on the body in the drawing's own colours: characters gather out of, and fall apart into, their paint
+		const FTransform T = Body->GetComponentTransform();
+		for (int32 k = 0; k < Budget * 3 / 2; ++k)
+		{
+			const int32 i = FMath::RandHelper(Rig->Verts.Num());
+			const FVector2f Uv = Rig->Verts[i].UV;
+			const int32 X = FMath::Clamp(static_cast<int32>(Uv.X * Rig->TexSize.X), 0, Rig->TexSize.X - 1), Y = FMath::Clamp(static_cast<int32>(Uv.Y * Rig->TexSize.Y), 0, Rig->TexSize.Y - 1);
+			OutPts.Add(FVector3f(T.TransformPosition(Shape.Pos[i]) / 100.f));
+			const FLinearColor Col = FLinearColor::FromSRGBColor(Rig->Px[Y * Rig->TexSize.X + X]) * 1.5f;
+			OutCols.Add(FLinearColor(Col.R, Col.G, Col.B, 1.f));
+		}
+		return;
+	}
 	// share the budget by volume, then fill the ellipsoid inscribed in each part's bounds
 	float TotalVol = 0.f;
 	TArray<FBox> Boxes;
@@ -275,6 +436,12 @@ void ASFUnitActor::Tick(float DeltaSeconds)
 		Pitch = (bGrandCast ? 17.f : 6.f) * Lift * (1.f - 2.4f * FMath::SmoothStep(.52f, .76f, U));
 	}
 	if (FlashT > 0.f) { Pitch = -12.f * FlashT; }
+	if (Rig)
+	{
+		TickPuppet(DeltaSeconds);
+		if (DeathT >= 0.f && (DeathT += DeltaSeconds) > .05f) SetActorHiddenInGame(true);
+		return;
+	}
 	const FVector Sc(1.f, 1.f, Breath);
 	const int32 PoseStep = FMath::FloorToInt(Age * 12.f);
 	if (PoseStep != LastPoseStep)

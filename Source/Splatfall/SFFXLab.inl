@@ -129,7 +129,9 @@ void ASFBattleManager::CastLab()
 	FSFFxCast Fx;
 	Fx.Id = ToF(sf::ElementFX(TCHAR_TO_UTF8(*Id)));
 	if (sf::Battlefield(TCHAR_TO_UTF8(*Id))) Fx.Art = Id;
-	Fx.Lv = Lab.Rank;
+	const bool Grand = sf::Ultimate(TCHAR_TO_UTF8(*Id));
+	if (Grand) Fx.Art = Id;
+	Fx.Lv = Grand ? 3 : Lab.Rank;
 	Fx.Aoe = Level.aoe >= 0 ? Level.aoe : Ability.aoe;
 	Fx.Tx = sf::W / 2;
 	Fx.Tz = sf::D / 2;
@@ -213,8 +215,8 @@ void ASFBattleManager::CastLab()
 	}
 	else if (Ability.leap) CasterActor->Leap(Aim);
 	else if (Close || Ability.line || Id == TEXT("bomb")) CasterActor->Lunge(Aim);
-	else CasterActor->Cast(.8f, Lab.Rank == 3);
-	if (Audio && !Lab.Auto) Audio->CastCue(Lab.Rank, Ability.leap || Ability.kind == sf::Kind::Phys || Ability.kind == sf::Kind::Thrown,
+	else CasterActor->Cast(.8f, Fx.Lv == 3);
+	if (Audio && !Lab.Auto) Audio->CastCue(Fx.Lv, Ability.leap || Ability.kind == sf::Kind::Phys || Ability.kind == sf::Kind::Thrown,
 		Ability.kind == sf::Kind::Heal || Ability.kind == sf::Kind::Buff);
 	if (!Wanted && Lab.Capture && !Lab.Record)
 	{
@@ -241,6 +243,6 @@ void ASFBattleManager::CastLab()
 	if (auto* Cam = CameraPawn())
 	{
 		Cam->FocusOn((Origin + Aim) * .5);
-		if (Lab.Cinema && Lab.Rank == 3) Cam->FrameSkill(Origin + FVector(0,0,65), Aim + FVector(0,0,55), Length);
+		if (Lab.Cinema && Fx.Lv == 3) Cam->FrameSkill(Origin + FVector(0,0,65), Aim + FVector(0,0,55), Length);
 	}
 }
