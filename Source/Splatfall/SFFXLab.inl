@@ -127,7 +127,7 @@ void ASFBattleManager::CastLab()
 		if (ToF(Battle.units[I].cls) == Job) Source = I;
 	}
 	FSFFxCast Fx;
-	Fx.Id = Id;
+	Fx.Id = ToF(sf::ElementFX(TCHAR_TO_UTF8(*Id)));
 	Fx.Lv = Lab.Rank;
 	Fx.Aoe = Level.aoe >= 0 ? Level.aoe : Ability.aoe;
 	Fx.Tx = sf::W / 2;
