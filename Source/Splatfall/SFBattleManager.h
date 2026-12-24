@@ -277,6 +277,8 @@ private:
 	void ApplyPick();
 	void SaveGear();
 	void UpdateMoods();
+	TFunction<void()> PerfSample;
+	void RunPerf(); // -SFPerf: times the frame, then again with one feature off at a time
 	void RunTour(); // -SFTour: plays itself through the screens and saves screenshots
 	void OpenAct();
 	void OpenTree(int32 Selected = 0);

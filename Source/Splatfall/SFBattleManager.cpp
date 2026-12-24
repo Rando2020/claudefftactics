@@ -2,6 +2,8 @@
 #include "SFVariation.h"
 #include "Engine/Texture2D.h"
 #include "UnrealClient.h"
+#include "DynamicRHI.h"
+#include "RenderTimer.h"
 #include "ProceduralMeshComponent.h"
 
 #include "Components/DirectionalLightComponent.h"
@@ -200,6 +202,11 @@ void ASFBattleManager::BeginPlay()
 	{
 		StartStory(false);
 		RunTour();
+	}
+	if (FParse::Param(FCommandLine::Get(), TEXT("SFPerf")))
+	{
+		BeginBattle();
+		RunPerf();
 	}
 	if (State == ESFState::Title && Audio && FParse::Param(FCommandLine::Get(), TEXT("SoundLab"))) Audio->ToggleLab();
 #endif
@@ -523,6 +530,86 @@ void ASFBattleManager::UpdateMoods()
 		UnitActors[i]->SetMood(U.hp * 4 <= U.hpMax, bWon && U.team == Winner);
 		UnitActors[i]->SetActiveTurn(bTurn && i == Active);
 	}
+}
+
+// Dev only: -SFPerf (with -SFChapter=1..3) logs the frame's cost, then again with one feature switched off at a time.
+void ASFBattleManager::RunPerf()
+{
+#if !UE_BUILD_SHIPPING
+	struct FCase { const TCHAR* Name; const TCHAR* Off; const TCHAR* On; };
+	static const FCase Cases[] = {
+		{TEXT("warm up"), TEXT("t.MaxFPS 0"), TEXT("r.VSync 0")},
+		{TEXT("everything on"), TEXT(""), TEXT("")},
+		{TEXT("no characters"), TEXT("SF.Units 0"), TEXT("SF.Units 1")},
+		{TEXT("no scenery or grass"), TEXT("SF.Props 0"), TEXT("SF.Props 1")},
+		{TEXT("no spells or fire"), TEXT("SF.Fields 0"), TEXT("SF.Fields 1")},
+		{TEXT("no HUD"), TEXT("showflag.HUD 0"), TEXT("showflag.HUD 1")},
+		{TEXT("no shadows"), TEXT("showflag.DynamicShadows 0"), TEXT("showflag.DynamicShadows 1")},
+		{TEXT("no virtual shadow maps"), TEXT("r.Shadow.Virtual.Enable 0"), TEXT("r.Shadow.Virtual.Enable 1")},
+		{TEXT("no bounce light"), TEXT("r.DynamicGlobalIlluminationMethod 0"), TEXT("r.DynamicGlobalIlluminationMethod 1")},
+		{TEXT("software bounce light"), TEXT("r.Lumen.HardwareRayTracing 0"), TEXT("r.Lumen.HardwareRayTracing 1")},
+		{TEXT("bounce light quality 1"), TEXT("SF.Gather 1"), TEXT("SF.Gather 2")},
+		{TEXT("no reflections"), TEXT("r.ReflectionMethod 0"), TEXT("r.ReflectionMethod 1")},
+		{TEXT("no ray tracing scene"), TEXT("r.RayTracing.Enable 0"), TEXT("r.RayTracing.Enable 1")},
+		{TEXT("no depth of field"), TEXT("r.DepthOfFieldQuality 0"), TEXT("r.DepthOfFieldQuality 2")},
+		{TEXT("no post materials"), TEXT("showflag.PostProcessMaterial 0"), TEXT("showflag.PostProcessMaterial 1")},
+		{TEXT("no live sky capture"), TEXT("SF.Sky 0"), TEXT("SF.Sky 1")},
+		{TEXT("67% resolution"), TEXT("r.ScreenPercentage 67"), TEXT("r.ScreenPercentage 100")},
+		{TEXT("everything on again"), TEXT(""), TEXT("")},
+	};
+	auto Run = [this](const TCHAR* Line) {
+		FString Cmd(Line), Key, Val;
+		if (Cmd.IsEmpty()) return;
+		if (!Cmd.StartsWith(TEXT("SF.")) || !Cmd.Split(TEXT(" "), &Key, &Val)) { GEngine->Exec(GetWorld(), *Cmd); return; }
+		const bool bOn = Val != TEXT("0");
+		if (Key == TEXT("SF.Units")) { for (ASFUnitActor* A : UnitActors) { A->SetActorHiddenInGame(!bOn); A->SetActorTickEnabled(bOn); } }
+		else if (Key == TEXT("SF.Gather")) { if (PostVolume) PostVolume->Settings.LumenFinalGatherQuality = FCString::Atof(*Val); }
+		else if (Key == TEXT("SF.Sky"))
+		{
+			for (TActorIterator<ASkyLight> It(GetWorld()); It; ++It)
+				if (USkyLightComponent* L = It->GetLightComponent()) { L->bRealTimeCapture = bOn; L->MarkRenderStateDirty(); }
+		}
+		else
+		{
+			const bool bFields = Key == TEXT("SF.Fields");
+			TInlineComponentArray<UPrimitiveComponent*> All(this);
+			for (UPrimitiveComponent* C : All)
+			{
+				const UInstancedStaticMeshComponent* Ism = Cast<UInstancedStaticMeshComponent>(C);
+				const bool bField = C == FieldDetail || C == Splats || FieldISMs.Contains(Ism);
+				if (bField ? bFields : !bFields && !Ism) C->SetVisibility(bOn);
+			}
+		}
+	};
+	struct FSums { double Wall = 0., Game = 0., Render = 0., Rhi = 0., Gpu = 0.; int32 N = 0; };
+	WaitT = 1e6f; // hold the opening, so nothing moves between readings
+	float At = 8.f;
+	for (const FCase& Case : Cases)
+	{
+		const TCHAR *Name = Case.Name, *Off = Case.Off, *On = Case.On;
+		After(At, [Run, Off] { Run(Off); });
+		TSharedRef<FSums> Sum = MakeShared<FSums>();
+		After(At + 1.2f, [this, Sum] {
+			Sum->Wall = FPlatformTime::Seconds();
+			PerfSample = [Sum] {
+				Sum->Game += FPlatformTime::ToMilliseconds(GGameThreadTime);
+				Sum->Render += FPlatformTime::ToMilliseconds(GRenderThreadTime);
+				Sum->Rhi += FPlatformTime::ToMilliseconds(GRHIThreadTime);
+				Sum->Gpu += FPlatformTime::ToMilliseconds(RHIGetGPUFrameCycles());
+				++Sum->N;
+			};
+		});
+		After(At + 3.2f, [this, Sum, Name, Run, On] {
+			PerfSample = nullptr;
+			const double N = FMath::Max(1, Sum->N), Ms = (FPlatformTime::Seconds() - Sum->Wall) * 1000. / N;
+			UE_LOG(LogTemp, Display, TEXT("Perf: %-24s %5.1f fps  frame %5.2f  game %5.2f  render %5.2f  rhi %5.2f  gpu %5.2f ms"), Name, 1000. / Ms, Ms, Sum->Game / N, Sum->Render / N, Sum->Rhi / N, Sum->Gpu / N);
+			Run(On);
+		});
+		At += 3.6f;
+	}
+	After(At, [this] { UE_LOG(LogTemp, Display, TEXT("Perf: gpu passes follow")); GEngine->Exec(GetWorld(), TEXT("r.ProfileGPU.ShowUI 0")); GEngine->Exec(GetWorld(), TEXT("ProfileGPU")); });
+	After(At + 3.f, [] { UE_LOG(LogTemp, Display, TEXT("Perf: done")); FPlatformMisc::RequestExit(false); });
+#endif
 }
 
 // Dev only: -SFTour (with -SFChapter=1..3) walks through the screens on its own and saves a screenshot of each to Saved/Screenshots.
@@ -2282,6 +2369,7 @@ void ASFBattleManager::RefreshHighlights()
 void ASFBattleManager::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
+	if (PerfSample) PerfSample();
 	ReactionAge += DeltaSeconds;
 	CutInAge += DeltaSeconds;
 	BannerAge += DeltaSeconds;
