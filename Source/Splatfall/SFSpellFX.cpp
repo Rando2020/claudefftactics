@@ -863,6 +863,64 @@ float FSFSpellFX::Play(const FSFFxCast& C, TFunction<void(int32)> Land)
 		OnHit(Index);
 	};
 	// Field arts share elemental palettes, but have their own footprints and timing.
+	if (C.Id==TEXT("guard"))
+	{
+		const auto Tint = L(TEXT("#90daff"),2.3f);
+		At(.38f,[this,C,Tint] {
+			Glyph(Up(C.CasterFeet,.045f),.64f+C.Aoe,Tint,1.1f,-.9f);
+			const int32 N = C.Lv>=3 ? 12 : 6;
+			for (int32 J=0; J<N; ++J)
+			{
+				const float Angle = J*6.2831853f/N;
+				const FVector3f Out(FMath::Cos(Angle),FMath::Sin(Angle),0);
+				const auto Base = C.CasterFeet+Out*(.58f+C.Aoe);
+				for (int32 K=0; K<5; ++K)
+					Emit(FSplat(Up(Base,.12f+K*.16f)).Delay(K*.033f).Lifetime(.84f)
+						.Rad(.075f,.035f).Stretch(2.6f,2,FVector3f(-Out.Y,Out.X,0)).Color(Tint).Alpha(.76f).Fade(.05f,.45f));
+			}
+		});
+		return Sanctuary(C,Land);
+	}
+	if (C.Id==TEXT("runeblade"))
+	{
+		const auto Hue = L(C.Art==TEXT("flameedge") ? TEXT("#ff762b") :
+			C.Art==TEXT("frostedge") ? TEXT("#82ddff") : TEXT("#74ffd5"),2.8f);
+		const bool Grand = C.Lv>=3 && C.Aoe>0;
+		At(.12f,[this,C,Hue,Grand] {
+			for (const auto& H : C.Hits)
+			{
+				const auto End = H.Chest();
+				DrawBolt(BoltPts(C.Hand(End),End,7,.055f),.022f,.14f,true);
+				for (int32 K=0; K<(Grand ? 3 : 1); ++K)
+				{
+					const float A = K*2.0944f;
+					const FVector3f Axis = FVector3f(FMath::Cos(A),FMath::Sin(A),1.f).GetSafeNormal();
+					for (int32 J=-10; J<=10; ++J)
+						Emit(FSplat(End+Axis*(J*.066f)).Delay((J+10)*.005f+.04f*K).Lifetime(.32f)
+							.Rad(.052f,.008f).Stretch(2.7f,2,Axis).Color(K==0 ? Hue : L(K==1 ? TEXT("#ff9b55") : TEXT("#8cdfff"),2.3f))
+							.Alpha(.95f).Fade(.01f,.55f));
+				}
+			}
+		});
+		At(.26f,[this,C,Hue,Grand,Land] {
+			for (int32 J=0; J<C.Hits.Num(); ++J)
+			{
+				Sparks(C.Hits[J].Chest(),Hue,Grand ? 32 : 14,3.f);
+				Land(J);
+			}
+			if (Grand) { HitStop(.06f); Shake(.24f); }
+		});
+		return .92f;
+	}
+	if (C.Art==TEXT("earthbreaker"))
+	{
+		for (int32 J=0; J<C.LineTiles.Num(); ++J)
+			At(.27f+.075f*J,[this,P=C.LineTiles[J]] {
+				RockBurst(P,10,1.2f,1.4f);
+				GroundImpact(P,.75f,L(TEXT("#ffac4b"),2.2f));
+			});
+		return Shockwave(C,Land);
+	}
 	if (C.Art == TEXT("daybreak") || C.Art == TEXT("judgment") || C.Art == TEXT("haven"))
 	{
 		const bool Dawn = C.Art == TEXT("daybreak");

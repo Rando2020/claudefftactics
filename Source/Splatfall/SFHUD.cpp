@@ -524,6 +524,7 @@ void ASFHUD::DrawWorldOverlays(ASFBattleManager* M)
 			TxtRight(FString::FromInt(*Num), BarX - 4.f * s, BarY - 15.f * s, Sans(), 26.f * s, Team);
 		Bar(BarX, BarY, BarW, 7.f * s, static_cast<float>(U.hp) / FMath::Max(1, U.hpMax), TeamDeep, Team);
 		FString StatusTags;
+		if (U.st.cover) StatusTags += FString::Printf(TEXT("Cover %d "),U.st.cover);
 		if (U.st.prison) StatusTags += TEXT("Frozen ");
 		if (U.st.burn > 0) StatusTags += TEXT("Burn ");
 		if (U.st.slow > 0) StatusTags += TEXT("Slow ");
@@ -773,11 +774,15 @@ void ASFHUD::DrawCommandMenu(ASFBattleManager* M)
 		const float Left = Canvas->ClipX*.5f-640*K, Top = Canvas->ClipY*.5f-390*K;
 		const auto& Caster = M->GetBattle().units[M->GetActive()];
 		const bool White = Caster.cls == "cleric";
+		const bool Knight = Caster.cls == "knight";
+		const FLinearColor Steel[] = {FLinearColor(1.f,.41f,.18f),FLinearColor(.29f,.72f,1.f),FLinearColor(.35f,1.f,.74f)};
+		const TCHAR* Branch[] = {TEXT("VANGUARD"),TEXT("GUARDIAN"),TEXT("SPELLBLADE")};
+		const TCHAR* Pairs[] = {TEXT("Vanguard + Guard"),TEXT("Guard + Blade"),TEXT("Blade + Vanguard")};
 		const FLinearColor WhiteHues[] = {FLinearColor(.27f,1.f,.69f),FLinearColor(1.f,.76f,.25f),FLinearColor(.32f,.73f,1.f)};
 		const TCHAR* WhiteNames[] = {TEXT("RESTORATION"),TEXT("DIVINE"),TEXT("PROTECTION")};
 		const TCHAR* WhitePairs[] = {TEXT("Restore + Divine"),TEXT("Divine + Ward"),TEXT("Ward + Restore")};
 		const FLinearColor BlackHues[] = {FLinearColor(1.f,.39f,.13f),FLinearColor(.24f,.82f,1.f),FLinearColor(.76f,.47f,1.f)};
-		const auto* Hues = White ? WhiteHues : BlackHues;
+		const auto* Hues = Knight ? Steel : White ? WhiteHues : BlackHues;
 		const TCHAR* Elements[] = {TEXT("FIRE"), TEXT("ICE"), TEXT("LIGHTNING")};
 		const TCHAR* Partners[] = {TEXT("Fire + Ice"),TEXT("Ice + Lightning"),TEXT("Lightning + Fire")};
 		DrawRect(FLinearColor(.005f,.007f,.018f,.73f),0,0,Canvas->ClipX,Canvas->ClipY);
@@ -785,11 +790,11 @@ void ASFHUD::DrawCommandMenu(ASFBattleManager* M)
 		Hair(Left,Top,1280*K,1.f,1.f,Gold);
 		Hair(Left,Top+780*K,1280*K,1.f,1.f,Gold);
 		Txt(M->GetMenuTitle(),Left+44*K,Top+21*K,Sf,38*K,Gold);
-		TxtRight(White ? TEXT("SACRED MASTERY") : TEXT("ELEMENTAL MASTERY"),Left+1235*K,Top+32*K,Sans(),21*K,Parch);
+		TxtRight(Knight ? TEXT("KNIGHT MASTERY") : White ? TEXT("SACRED MASTERY") : TEXT("ELEMENTAL MASTERY"),Left+1235*K,Top+32*K,Sans(),21*K,Parch);
 		for (int32 Col=0; Col<3; ++Col)
 		{
 			const float Mid = Left+(240+400*Col)*K;
-			TxtCenter(White ? WhiteNames[Col] : Elements[Col],Mid,Top+90*K,Sans(),23*K,Hues[Col]);
+			TxtCenter(Knight ? Branch[Col] : White ? WhiteNames[Col] : Elements[Col],Mid,Top+90*K,Sans(),23*K,Hues[Col]);
 			DrawRect(WithA(Hues[Col],.6f),Mid-K,Top+120*K,2*K,446*K);
 		}
 		for (int32 I=0; I<12; ++I)
@@ -807,7 +812,7 @@ void ASFHUD::DrawCommandMenu(ASFBattleManager* M)
 			Txt(Node.Label,NX+42*K,NY+9*K,Sf,27*K,Known ? Gold : Parch);
 			if (Row == 2)
 			{
-				Txt(White ? WhitePairs[Col] : Partners[Col],NX+16*K,NY+54*K,Sans(),17*K,Tint);
+				Txt(Knight ? Pairs[Col] : White ? WhitePairs[Col] : Partners[Col],NX+16*K,NY+54*K,Sans(),17*K,Tint);
 				DrawRect(Hues[(Col+1)%3],NX+187*K,NY+89*K,187*K,3*K);
 			}
 			else if (Row == 3) Txt(TEXT("ULTIMATE"),NX+16*K,NY+54*K,Sans(),17*K,Tint);
@@ -815,6 +820,15 @@ void ASFHUD::DrawCommandMenu(ASFBattleManager* M)
 		}
 		TxtCenter(TEXT("An ultimate needs rank III or rank II with either matching mastery."),Left+640*K,Top+628*K,Sf,27*K,Gold);
 		TxtCenter(Menu[M->GetMenuSel()].Desc,Left+640*K,Top+680*K,Sans(),22*K,Parch);
+		if (Knight)
+		{
+			const auto& Board = M->GetBattle();
+			const bool Links[] = {Board.Concord(Caster,"chain"), Board.Concord(Caster,"sanctuary"),
+				Board.Concord(Caster,"fireball") || Board.Concord(Caster,"frost")};
+			const TCHAR* Combos[] = {TEXT("Chain II   /   Stormfront slows"),TEXT("Sanctuary II   /   Regen and +1 Protect"),TEXT("Fire or Frost II   /   Stronger infusion")};
+			for (int32 I=0; I<3; ++I)
+				TxtCenter(Combos[I],Left+(240+400*I)*K,Top+735*K,Sans(),17*K,Links[I] ? Hues[I] : Grey);
+		}
 		if (White)
 		{
 			const char* Schools[] = {"renewal","sunlance","sanctuary"};
@@ -828,7 +842,7 @@ void ASFHUD::DrawCommandMenu(ASFBattleManager* M)
 		return;
 	}
 	const bool bAbilities = Depth == 2;
-	const float W = (bAbilities ? 600.f : 320.f) * s, RowH = 54.f * s;
+	const float W = (bAbilities ? 600.f : 320.f) * s, RowH = (Menu.Num()>9 ? 42.f : 54.f) * s;
 	const float X = (190.f + Depth * 36.f) * s, Y = 300.f * s + Depth * 26.f * s;
 
 	// title, on a gold hairline
@@ -864,7 +878,7 @@ void ASFHUD::DrawCommandMenu(ASFBattleManager* M)
 				LabelX = X + 24.f * s + Is + 12.f * s;
 			}
 		}
-		Txt(E.Label, LabelX, Ry + 9.f * s, Sf, 32.f * s, C);
+		Txt(E.Label, LabelX, Ry + 8.f * s, Sf, (Menu.Num()>9 ? 26.f : 30.f)*s, C);
 		if (bAbilities)
 		{
 			for (int32 p = 0; p < 3; ++p)

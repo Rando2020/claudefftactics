@@ -1,5 +1,7 @@
 #include "SFBattleManager.h"
 #include "SFVariation.h"
+#include "SFHighlands.h"
+#include <algorithm>
 #include "Engine/Texture2D.h"
 #include "UnrealClient.h"
 #include "ProceduralMeshComponent.h"
@@ -158,11 +160,12 @@ void ASFBattleManager::BeginPlay()
 		if (Lab.Active) return;
 	}
 	// Isolated menu smoke test. No writes to the campaign or live combat.
+	const bool KnightPreview = FParse::Param(FCommandLine::Get(), TEXT("KnightMasteryPreview"));
 	const bool WhitePreview = FParse::Param(FCommandLine::Get(), TEXT("WhiteMasteryPreview"));
-	if (WhitePreview || FParse::Param(FCommandLine::Get(), TEXT("MasteryPreview")))
+	if (KnightPreview || WhitePreview || FParse::Param(FCommandLine::Get(), TEXT("MasteryPreview")))
 	{
 		for (int32 I=0; I<UnitActors.Num(); ++I)
-			if (Battle.units[I].cls == (WhitePreview ? "cleric" : "mage") && Battle.units[I].team == sf::Team::Player) Active = I;
+			if (Battle.units[I].cls == (KnightPreview ? "knight" : WhitePreview ? "cleric" : "mage") && Battle.units[I].team == sf::Team::Player) Active = I;
 		if (Active >= 0)
 		{
 			const auto Original = Battle.units[Active].job;
@@ -172,10 +175,10 @@ void ASFBattleManager::BeginPlay()
 			OpenAct();
 			OpenTree();
 			for (int32 Pick : {0,1,6,9}) MenuSelect(Pick);
-			const bool Passed = Mage.job.jp == 0 && Battle.Linked(Mage,WhitePreview ? "renewal" : "fireball") && Battle.SpellLv(Mage,WhitePreview ? "daybreak" : "sunfall") == 1;
+			const bool Passed = Mage.job.jp == 0 && Battle.Linked(Mage,KnightPreview ? "shockwave" : WhitePreview ? "renewal" : "fireball") && Battle.SpellLv(Mage,KnightPreview ? "earthbreaker" : WhitePreview ? "daybreak" : "sunfall") == 1;
 			UE_LOG(LogTemp, Display, TEXT("MasteryPreview purchases=%d balance=%d"), int32(Passed), Mage.job.jp);
-			Hint = WhitePreview ? TEXT("Restoration and Divine linked    /    Grace learned") : TEXT("Fire and Ice linked    /    Steam learned");
-			After(1.2f, [WhitePreview] { FScreenshotRequest::RequestScreenshot(WhitePreview ? TEXT("WhiteMastery.png") : TEXT("MasteryTree.png"),false,true); });
+			Hint = KnightPreview ? TEXT("Vanguard and Guardian linked    /    Bulwark learned") : WhitePreview ? TEXT("Restoration and Divine linked    /    Grace learned") : TEXT("Fire and Ice linked    /    Steam learned");
+			After(1.2f, [WhitePreview,KnightPreview] { FScreenshotRequest::RequestScreenshot(KnightPreview ? TEXT("KnightMastery.png") : WhitePreview ? TEXT("WhiteMastery.png") : TEXT("MasteryTree.png"),false,true); });
 			Mage.job = Original;
 			Results = FSFResults();
 			After(2.f, [] { FPlatformMisc::RequestExit(false); });
@@ -1470,7 +1473,7 @@ void ASFBattleManager::OpenAct()
 		if (sf::Battlefield(Id) && Battle.SpellLv(U, Id)) { Menu.Add({TEXT("Field Arts"), TEXT(""), TEXT("arts"), !bActed}); break; }
 	for (const auto& Id : U.spells)
 		if (sf::Battlefield(Id) && Battle.LearnCost(U, Id)) { Menu.Add({TEXT("Learn Arts"), TEXT(""), TEXT("learnarts"), !bActed}); break; }
-	if (U.cls == "mage" || U.cls == "cleric")
+	if (U.cls == "mage" || U.cls == "cleric" || U.cls == "knight")
 	{
 		Menu.Add({TEXT("Skill Tree"), TEXT(""), TEXT("tree"), !bActed});
 		for (const auto& Id : U.spells)
@@ -1488,7 +1491,12 @@ void ASFBattleManager::OpenTree(int32 Selected)
 {
 	const auto& U = Battle.units[Active];
 	MenuDepth = 3;
+	const bool Knight = U.cls == "knight";
 	const bool White = U.cls == "cleric";
+	const char* KnightIds[] = {"shockwave","guard","runeblade","shockwave","guard","runeblade",
+		"bulwark","aegis","onslaught","earthbreaker","bastion","prismatic"};
+	const TCHAR* KnightPairs[] = {TEXT("Vanguard + Guardian"),TEXT("Guardian + Spellblade"),TEXT("Spellblade + Vanguard")};
+	const TCHAR* KnightLinks[] = {TEXT("Bulwark"),TEXT("Aegis"),TEXT("Onslaught")};
 	MenuTitle = FString::Printf(TEXT("%s    /    %d JP"),*SkillsetName(U.cls),U.job.jp);
 	Menu.Reset();
 	// Columns are elements. The third row links each column to its neighbour.
@@ -1502,7 +1510,7 @@ void ASFBattleManager::OpenTree(int32 Selected)
 	const TCHAR* Links[] = {TEXT("Steam"),TEXT("Sleet"),TEXT("Plasma")};
 	for (int32 I=0; I<12; ++I)
 	{
-		const std::string Id = White ? WhiteIds[I] : Ids[I];
+		const std::string Id = Knight ? KnightIds[I] : White ? WhiteIds[I] : Ids[I];
 		const int32 Known = Battle.SpellLv(U,Id);
 		const int32 Rank = I < 3 ? 2 : I < 6 ? 3 : 1;
 		const bool Owned = Known >= Rank;
@@ -1516,8 +1524,8 @@ void ASFBattleManager::OpenTree(int32 Selected)
 		E.Detail = Owned ? TEXT("Learned") : FString::Printf(TEXT("%s%d JP"),Ready ? TEXT("") : TEXT("Locked   "),Cost);
 		if (sf::Mastery(Id))
 		{
-			E.Label = White ? WhiteLinks[I-6] : Links[I-6];
-			E.Desc = FString::Printf(TEXT("%s at II. Recover 2 MP per linked cast. Does not stack."),White ? WhitePairs[I-6] : Pairs[I-6]);
+			E.Label = Knight ? KnightLinks[I-6] : White ? WhiteLinks[I-6] : Links[I-6];
+			E.Desc = FString::Printf(TEXT("%s at II. Recover 2 MP per linked cast. Does not stack."),Knight ? KnightPairs[I-6] : White ? WhitePairs[I-6] : Pairs[I-6]);
 		}
 		else
 		{
@@ -1562,6 +1570,9 @@ void ASFBattleManager::OpenMagic(bool Learn, bool Variants, bool Arts, bool Ulti
 			E.Mp = Learn ? Cost : Level.mp;
 			E.Desc = Learn ? FString::Printf(TEXT("%d MP   %s"), Level.mp, *ToF(Level.desc)) : ToF(Level.desc);
 			const auto School = sf::ElementFX(Id);
+			if (!Learn && School=="runeblade") E.Desc = ToF(Battle.AbFor(U,Id,Rank).desc);
+			if (!Learn && School=="shockwave" && (Rank>=2 || Ultimates) && Battle.Concord(U,"chain")) E.Desc += TEXT("   Stormfront slows foes.");
+			if (!Learn && School=="guard" && Battle.Concord(U,"sanctuary")) E.Desc += TEXT("   Lys adds Regen and longer Protect.");
 			if (!Learn && Battle.Concord(U,School))
 			{
 				if (Id == "renewal") E.Desc += TEXT("   Thaw clears Slow and Prison.");
@@ -1738,6 +1749,8 @@ void ASFBattleManager::UpdateTargetHint()
 		if (Held) Line += TEXT("  ice holds until vacated");
 		if (!Painted && !Crossings && !Melts && !Held) Line += TEXT("  no terrain change");
 	}
+	if (Targeting.id=="runeblade" || Targeting.id=="prismatic")
+		Line += Targeting.burn ? TEXT("   Absorb fire") : Targeting.slow ? TEXT("   Absorb ice") : TEXT("   Uninfused");
 	Hint = Line + TEXT("   [click to confirm]");
 }
 
@@ -1846,12 +1859,24 @@ void ASFBattleManager::Execute(int32 CasterIdx, const sf::Resolved& Ab, int32 Tx
 			}
 	}
 
+	if (Fx.Id==TEXT("runeblade"))
+		Fx.Art = Ab.burn ? TEXT("flameedge") : Ab.slow ? TEXT("frostedge") : TEXT("edge");
 	const sf::ActionResult R = Battle.Perform(C, Ab, Tx, Tz);
+	if (R.intercepted >= 0)
+	{
+		AddFloater(R.intercepted,TEXT("COVERED"),BuffColor);
+		Sfx(TEXT("shield"));
+	}
 	CA->SetFacing(C.fx, C.fz);
 	bActed = true;
 	for (const sf::Hit& H : R.hits)
 	{
 		FSFFxHit Fh = FxHit(H.unit);
+		if (std::find(R.pushed.begin(),R.pushed.end(),H.unit)!=R.pushed.end())
+		{
+			Fh.Tx -= FMath::Sign(Tx-C.x);
+			Fh.Tz -= FMath::Sign(Tz-C.z);
+		}
 		Fh.bMiss = H.miss;
 		Fx.Hits.Add(Fh);
 	}
@@ -1873,7 +1898,8 @@ void ASFBattleManager::Execute(int32 CasterIdx, const sf::Resolved& Ab, int32 Tx
 	else if (Fx.Id == TEXT("chain")) Impact = TEXT("zap");
 	else if (Fx.Id == TEXT("sunlance") || Fx.Id == TEXT("sanctuary")) Impact = TEXT("holy");
 	else if (Ab.id == "voidbolt" || Ab.id == "hex") Impact = TEXT("void");
-	else if (Ab.id == "shockwave" || Ab.id == "slam" || Ab.leap) Impact = TEXT("quake");
+	else if (Fx.Id==TEXT("guard")) Impact = TEXT("shield");
+	else if (Fx.Id == TEXT("shockwave") || Ab.id == "slam" || Ab.leap) Impact = TEXT("quake");
 	TSharedPtr<bool> bImpactPlayed = MakeShared<bool>(false);
 
 	// each hit's number pops the moment its splats connect
@@ -1881,7 +1907,8 @@ void ASFBattleManager::Execute(int32 CasterIdx, const sf::Resolved& Ab, int32 Tx
 	TSet<int32> Deaths;
 	for (int Id : R.deaths) Deaths.Add(Id);
 	TSharedPtr<TSet<int32>> LandedHits = MakeShared<TSet<int32>>();
-	auto Land = [this, Hits, Deaths, LandedHits, Impact, bImpactPlayed](int32 I) {
+	const auto Pushed = R.pushed;
+	auto Land = [this, Hits, Deaths, LandedHits, Impact, bImpactPlayed, Pushed](int32 I) {
 		if (!Hits.IsValidIndex(I) || LandedHits->Contains(I)) return;
 		LandedHits->Add(I);
 		if (!*bImpactPlayed && !Impact.IsNone()) { *bImpactPlayed = true; Sfx(Impact); }
@@ -1900,6 +1927,8 @@ void ASFBattleManager::Execute(int32 CasterIdx, const sf::Resolved& Ab, int32 Tx
 			AddFloater(H.unit, FString::FromInt(H.amount), DmgColor, H.dir == "front" || H.dir.empty() ? FString() : ToF(H.dir).ToUpper());
 			UnitActors[H.unit]->Flash();
 			const sf::Unit& Struck = Battle.units[H.unit];
+			if (std::find(Pushed.begin(),Pushed.end(),H.unit)!=Pushed.end())
+				UnitActors[H.unit]->PlayPath(PathWorld({sf::Step{Struck.x,Struck.z}}), TArray<bool>{true});
 			const FName MaterialCue = Struck.st.protect > 0 ? TEXT("shield") : Struck.cls == "knight" ? TEXT("armor") : TEXT("flesh");
 			Sfx(MaterialCue, Impact.IsNone() ? 1.f : .68f);
 			if (H.amount >= 14 || Deaths.Contains(H.unit)) Sfx(TEXT("hit_heavy"), .46f);
