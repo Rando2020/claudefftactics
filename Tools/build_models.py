@@ -22,6 +22,7 @@ from PIL import Image
 ROOT = Path(__file__).resolve().parent.parent
 FPS = 30
 HEAD = 1.22  # the rest of the cast has storybook proportions, so the head and its hat grow to match
+CHIN = 13  # degrees
 # the game's actions, in the order of ESFClip in SFModel.h
 CLIPS = ["Breathe", "Run", "Guard", "Cut", "Heal", "Recoil", "Jump", "Weak", "Cheer"]
 TYPES = {5121: np.uint8, 5123: np.uint16, 5125: np.uint32, 5126: np.float32}
@@ -181,7 +182,8 @@ class Model:
                          for k in range(len(breathe))]
             else:
                 poses = self.clip(name)
-            out[name] = np.stack([self.skin(p) for p in poses]).astype(np.float32)
+            # the camera looks down from above, so the chin comes up to keep the face in view
+            out[name] = np.stack([self.skin(self.bend(p, neck=f"x-{CHIN}")) for p in poses]).astype(np.float32)
         return out
 
     def posed(self, mats):

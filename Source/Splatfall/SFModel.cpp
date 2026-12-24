@@ -142,7 +142,7 @@ void SFModel::Build(const FSFModelData& D, const TArray<float>& Bones, float Yaw
 		Out.Nrm[i] = Nn;
 		const FLinearColor& C = D.Verts[i].C;
 		const float L = static_cast<float>(FMath::Max(0., (Nn.Y < 0. ? -Nn : Nn) | Light));
-		const float S = .62f + .38f * FMath::SmoothStep(.1f, .8f, L);
+		const float S = .72f + .28f * FMath::SmoothStep(.1f, .8f, L);
 		Out.Col[i] = FLinearColor(C.R * S, C.G * S, FMath::Min(1.f, C.B * (S + .02f)), 1.f).ToFColor(false);
 		Out.Col[i].A = C.A > .5f ? 255 : 0;
 		// the outline: pushed out across the screen and tucked just behind

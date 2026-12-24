@@ -548,6 +548,10 @@ void ASFBattleManager::RunTour()
 	};
 	After(18.f, [this, Close] { for (int32 i = 0; i < UnitActors.Num(); ++i) UnitActors[i]->SetFacing(i % 2, 1 - i % 2); Close(0, .42f); });
 	Shot(19.5f, TEXT("08_close"));
+	After(15.f, [this] {
+		const uint64 Frames = GFrameCounter;
+		After(2.f, [Frames] { UE_LOG(LogTemp, Display, TEXT("Tour: %.0f frames a second"), (GFrameCounter - Frames) / 2.); });
+	});
 	After(20.f, [this] { UnitActors[0]->Lunge(UnitActors[0]->GetActorLocation() + FVector(0, 100, 0)); UnitActors[1]->Cast(1.f, true); UnitActors[2]->Cast(1.f, false); });
 	Shot(20.2f, TEXT("09_action_a"));
 	Shot(20.42f, TEXT("09_action_b"));
@@ -556,9 +560,9 @@ void ASFBattleManager::RunTour()
 	After(22.3f, [this] { CutInUnit = TEXT("Aldric"); CutInAge = 0.f; });
 	Shot(22.6f, TEXT("09_cutin"));
 	Shot(23.5f, TEXT("10_enemy"));
-	After(23.6f, [this, Close] { UnitActors[0]->SetMood(true, false); Close(0, 1.f); });
+	After(23.6f, [this, Close] { Battle.units[0].hp = 5; Close(0, 1.f); });
 	Shot(24.8f, TEXT("10_kneel"));
-	After(24.9f, [this, Close] { UnitActors[0]->SetMood(true, false); Close(0, 1.f); if (ASFCameraPawn* Cam = CameraPawn()) Cam->RotateStep(2); });
+	After(24.9f, [this, Close] { Close(0, 1.f); if (ASFCameraPawn* Cam = CameraPawn()) Cam->RotateStep(2); });
 	Shot(26.f, TEXT("10_behind"));
 	After(26.5f, [this] { ShowResults(true); });
 	Shot(29.f, TEXT("11_results"));
