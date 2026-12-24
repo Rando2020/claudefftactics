@@ -114,11 +114,12 @@ void ASFBattleManager::CastLab()
 	const FString& Id = Lab.Ids[Lab.Pick];
 	const auto& Ability = sf::Abilities().find(TCHAR_TO_UTF8(*Id))->second;
 	const auto& Level = Ability.levels[Lab.Rank - 1];
-	const bool Friendly = Id == TEXT("renewal") || Id == TEXT("sanctuary");
+	const FString School = ToF(sf::ElementFX(TCHAR_TO_UTF8(*Id)));
+	const bool Friendly = School == TEXT("renewal") || School == TEXT("sanctuary");
 	const bool Close = Id == TEXT("attack") || Id == TEXT("slam");
 	const bool Enemy = Id == TEXT("hex") || Id == TEXT("voidbolt") || Id == TEXT("bomb") || Id == TEXT("slam");
 	const FString Job = Id == TEXT("slam") ? TEXT("brute") : Id == TEXT("bomb") ? TEXT("goblin")
-		: Enemy ? TEXT("hexer") : Friendly || Id == TEXT("sunlance") ? TEXT("cleric")
+		: Enemy ? TEXT("hexer") : Friendly || School == TEXT("sunlance") ? TEXT("cleric")
 		: Close || Ability.line || Ability.leap ? TEXT("knight") : TEXT("mage");
 	int32 Source = 0;
 	for (int32 I = 0; I < UnitActors.Num(); ++I)
