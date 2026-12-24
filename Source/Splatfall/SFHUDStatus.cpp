@@ -401,7 +401,10 @@ void ASFHUD::StatusSkills(ASFBattleManager* M, float X, float Y, float W)
 			Tri(FVector2D(Nx - 14.f * s, Yy + Rh * .5f - 11.f * s), FVector2D(Nx, Yy + Rh * .5f), FVector2D(Nx - 14.f * s, Yy + Rh * .5f + 11.f * s), Gold);
 		}
 		const float Pad = (bLong ? 3.f : 5.f) * s, Tx = X + Rh + 14.f * s;
-		Tex(AbilityIcon(ToStr(Id), Known), X + Pad, Yy + Pad, Rh - Pad * 2.f, Rh - Pad * 2.f, FLinearColor(1.f, 1.f, 1.f, Lit));
+		UTexture2D* Painted = AbilityIcon(ToStr(Id), Known);
+		// a plain symbol stands in until the skill has a painting
+		UTexture2D* Symbol = Painted ? Painted : ItemIcon(R.kind == sf::Kind::Buff ? TEXT("st_protect") : TEXT("slot_weapon"));
+		Tex(Symbol, X + Pad, Yy + Pad, Rh - Pad * 2.f, Rh - Pad * 2.f, WithA(Painted ? FLinearColor::White : Gold, Lit));
 		const FLinearColor MpCol = WithA(Known > 0 && U.mp < R.mp ? DownRed : FLinearColor(.6f, .8f, 1.f), Lit);
 		FString Gt, Gi;
 		FLinearColor Gc;
