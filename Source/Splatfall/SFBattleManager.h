@@ -303,11 +303,11 @@ private:
 
 	// splat terrain on the board: painted slabs plus living splats (embers, frost glints, holy motes)
 	void BuildFieldLayers();
-	void SyncFields(bool bFromSpell);
+	void SyncFields(bool bFromSpell, int32 HitX = -1, int32 HitZ = -1);
 	void TickFields(float Dt);
 	void RebuildFieldInstances();
 	void EmitFieldSplats(int32 Layer, int32 X, int32 Z, float Str, float Dt);
-	void FieldBurst(int32 X, int32 Z, int32 Layer);
+	void FieldBurst(int32 X, int32 Z, int32 Layer, bool bSteam);
 
 	sf::Battle Battle;
 	ESFState State = ESFState::Intro;
@@ -332,6 +332,8 @@ private:
 	FSFResults Results;
 	TArray<int32> PathKeys, PathFireKeys; // move preview dots
 	TArray<float> FieldStr, FieldTarget;   // 3 layers (fire, ice, holy) x W x D, what the board shows
+	// XY is the tile offset from the impact. Z is radius in tiles, negative when idle.
+	TArray<FVector3f> FieldWaves;
 	bool bFieldsDirty = false;
 	TArray<ESFTerrain> Terrain;
 	sf::Resolved Targeting;
