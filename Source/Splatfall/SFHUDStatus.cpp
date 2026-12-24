@@ -148,7 +148,9 @@ void ASFHUD::DrawStatus(ASFBattleManager* M)
 		Tex(Art, Px, Py, Pw, Ph, FLinearColor(1.f, 1.f, 1.f, Page));
 		const FLinearColor Edge = FMath::Lerp(Cc * .12f, FLinearColor(.01f, .01f, .014f), .4f);
 		FadeV(Px - 4.f, Py + Ph * .68f, Pw + 8.f, Ph * .32f + 3.f, WithA(Edge, 0.f), WithA(Edge, 1.f));
-		FadeH(Px + Pw * .72f, Py, Pw * .28f + 6.f, Ph, Edge, 0.f, .96f);
+		const float Rx = Px + Pw * .72f, Rw = Pw * .28f + 6.f;
+		Quad(Rx, Py, Rw, Ph * .3f, WithA(Edge, 0.f), WithA(Edge, 0.f), WithA(Edge, .9f), WithA(Edge, 0.f));
+		FadeH(Rx, Py + Ph * .3f, Rw, Ph * .7f, Edge, 0.f, .9f);
 	}
 
 	// name plate over the portrait's foot
@@ -247,7 +249,7 @@ void ASFHUD::StatusStats(ASFBattleManager* M, float X, float Y, float W)
 		Bar(X, Yy + 44.f * s, W, 11.f * s, Grow * Cur / FMath::Max(1, Max), A, Bc);
 	};
 	Vital(TEXT("HP"), U.hp, U.hpMax, Then.hp, Y, HpA, HpB);
-	Vital(TEXT("MP"), U.mp, U.mpMax, Then.mp, Y + 74.f * s, FLinearColor(.16f, .34f, .72f), FLinearColor(.42f, .72f, 1.f));
+	Vital(TEXT("MP"), U.mp, U.mpMax, Then.mp, Y + 74.f * s, MpA, MpB);
 
 	float Yy = Y + 162.f * s;
 	for (const FStatRow& R : StatTable)

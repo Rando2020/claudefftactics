@@ -347,8 +347,8 @@ static TWeakObjectPtr<UMaterialInterface> CachedGlow;
 static const TCHAR* FieldPackage = TEXT("/Game/Splatfall/Materials/M_TileField2");
 static const TCHAR* FieldObject = TEXT("/Game/Splatfall/Materials/M_TileField2.M_TileField2");
 static TWeakObjectPtr<UMaterialInterface> CachedField;
-static const TCHAR* SpritePackage = TEXT("/Game/Splatfall/Materials/M_UnitSprite1");
-static const TCHAR* SpriteObject = TEXT("/Game/Splatfall/Materials/M_UnitSprite1.M_UnitSprite1");
+static const TCHAR* SpritePackage = TEXT("/Game/Splatfall/Materials/M_UnitSprite2");
+static const TCHAR* SpriteObject = TEXT("/Game/Splatfall/Materials/M_UnitSprite2.M_UnitSprite2");
 static TWeakObjectPtr<UMaterialInterface> CachedSprite;
 static const TCHAR* RingPackage = TEXT("/Game/Splatfall/Materials/M_UnitRing1");
 static const TCHAR* RingObject = TEXT("/Game/Splatfall/Materials/M_UnitRing1.M_UnitRing1");
@@ -885,6 +885,9 @@ p = clamp(seam + clamp((p - seam) / w, -0.5, 0.5), 0.5, 143.5);
 float4 t = Texture2DSampleLevel(Sheet, View.MaterialTextureBilinearClampedSampler, (Cell.xy * 144.0 + p) / float2(1152.0, 864.0), 0);
 float3 c = t.rgb / max(t.a, 0.05);
 c = lerp(c, Flash.rgb, Flash.a);
+// the scene's bloom and film curve lift everything; push the art back to the contrast it was drawn with
+float l = dot(c, float3(0.299, 0.587, 0.114));
+c = pow(max(lerp(l.xxx, c, 1.16), 0.0), 1.22) * 0.98;
 return float4(c * Tint.rgb, t.a);
 )HLSL");
 
@@ -1216,7 +1219,7 @@ void EnsureAssets()
 	{
 		UPackage* Pkg = CreatePackage(SpritePackage);
 		Pkg->FullyLoad();
-		UMaterial* M = BuildSpriteCard(Pkg, TEXT("M_UnitSprite1"), RF_Public | RF_Standalone, false);
+		UMaterial* M = BuildSpriteCard(Pkg, TEXT("M_UnitSprite2"), RF_Public | RF_Standalone, false);
 		SaveAsset(Pkg, M);
 	}
 	if (!LoadObject<UMaterialInterface>(nullptr, RingObject, nullptr, LOAD_NoWarn | LOAD_Quiet))

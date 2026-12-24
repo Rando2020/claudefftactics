@@ -43,8 +43,8 @@ public:
 private:
 	float Yaw = 45.f;
 	float TargetYaw = 45.f;
-	float ArmLength = 3600.f;
-	float TargetArmLength = 3600.f;
+	float ArmLength = 4100.f;
+	float TargetArmLength = 4100.f;
 	FVector TargetLocation = FVector::ZeroVector;
 	FVector ShotFrom = FVector::ZeroVector, ShotTo = FVector::ZeroVector;
 	float ShotTime = 0.f, ShotLength = 0.f;

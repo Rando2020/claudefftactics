@@ -102,6 +102,10 @@ void ASFBattleManager::BeginPlay()
 		StageIndex = FMath::Clamp(BoardNumber, 1, GetStageCount()) - 1;
 	}
 #endif
+#if !UE_BUILD_SHIPPING
+	int32 TourChapter = 0;
+	if (FParse::Value(FCommandLine::Get(), TEXT("SFChapter="), TourChapter)) StageIndex = FMath::Clamp(TourChapter, 1, GetStageCount()) - 1;
+#endif
 	if (GI) GI->PartyXpAtStart = GI->PartyXp;
 	Gear = GI ? GI->Gear : sf::StartingGear();
 	Battle = sf::Battle::FromStage(GetStage(), static_cast<uint32_t>(FMath::Rand()), GI ? &GI->PartyXp : nullptr, GI ? &GI->Gear : nullptr);
@@ -463,7 +467,7 @@ void ASFBattleManager::UpdateMoods()
 	}
 }
 
-// Dev only: -SFTour walks through the screens on its own and saves a screenshot of each to Saved/Screenshots.
+// Dev only: -SFTour (with -SFChapter=1..3) walks through the screens on its own and saves a screenshot of each to Saved/Screenshots.
 void ASFBattleManager::RunTour()
 {
 #if !UE_BUILD_SHIPPING

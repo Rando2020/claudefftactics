@@ -171,7 +171,7 @@ void ASFUnitActor::SetupSprite(const sf::Unit& U)
 	for (int32 y = 0; y < SFArt::SheetCell && TopRow == SFArt::SheetCell; ++y)
 		for (int32 x = 0; x < SFArt::SheetCell; ++x)
 			if (Sheet->Px[y * SFArt::SheetCell * SFArt::SheetCols + x].A > 128) { TopRow = y; break; }
-	SpriteTop = (SFArt::SheetCell - SFArt::SheetFoot - TopRow) * CmPerPx * CardStretch + 14.f;
+	SpriteTop = (SFArt::SheetCell - SFArt::SheetFoot - TopRow) * CmPerPx * CardStretch - 8.f;
 
 	Card = NewObject<UStaticMeshComponent>(this);
 	Card->SetStaticMesh(Plane);

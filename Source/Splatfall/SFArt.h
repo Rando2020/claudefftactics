@@ -16,7 +16,7 @@ inline const FLinearColor Parch(.93f, .9f, .82f), ParchDim(.66f, .64f, .58f), Gr
 inline const FLinearColor Gold(.95f, .76f, .3f), GoldDeep(.55f, .4f, .12f);
 inline const FLinearColor Ally(.38f, .72f, 1.f), Foe(1.f, .36f, .3f);
 inline const FLinearColor HpA(.36f, .62f, .16f), HpB(.62f, .86f, .3f);
-inline const FLinearColor MpA(.78f, .38f, .32f), MpB(.95f, .66f, .52f);
+inline const FLinearColor MpA(.16f, .34f, .72f), MpB(.42f, .72f, 1.f);
 inline const FLinearColor CtA(.62f, .46f, .12f), CtB(.95f, .78f, .3f);
 inline const FLinearColor HeightGreen(.2f, .72f, .45f);
 
