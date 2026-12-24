@@ -36,6 +36,8 @@ struct Tile
 	int x = 0, z = 0, h = 0;
 	bool water = false;
 	bool blocked = false;
+	bool grass = true;
+	int wall = 0, beacon = 0, boltPower = 0;
 	bool tree = false;
 	bool crystal = false;
 	Field field = Field::None;
@@ -54,6 +56,7 @@ struct FieldChange
 struct Status
 {
 	int burn = 0, burnDmg = 0;   // turns left, damage per tick
+	int prison = 0;
 	int slow = 0;                // turns left; halves speed
 	int protect = 0;             // turns left; damage taken x0.6
 	int regen = 0, regenAmt = 0; // turns left, heal per tick
@@ -95,6 +98,7 @@ struct Resolved
 	float power = 1.f;
 	int burn = 0, slow = 0, protect = 0, regen = 0, pierce = 0, chain = 0;
 	int lv = 1, maxLv = 1;
+	int originX = 0, originZ = 0;
 	std::string desc;
 };
 
@@ -218,6 +222,7 @@ const std::vector<Stage>& Stages();
 using PartyXP = std::map<std::string, JobProgress>;
 
 const std::map<std::string, Ability>& Abilities();
+bool Battlefield(const std::string& id);
 std::string ElementFX(const std::string& id);
 
 class Battle
@@ -275,7 +280,7 @@ public:
 	std::vector<int> PredictOrder(int activeIdx, int n) const;
 	void BeginTurn(Unit& u);                          // mp regen
 	TickResult TickStatus(Unit& u);                   // burn / regen / countdowns
-	void EndTurn(Unit& u, bool moved, bool acted);
+	std::vector<Hit> EndTurn(Unit& u, bool moved, bool acted);
 	void FaceToward(Unit& u, int x, int z);
 	void FaceNearestFoe(Unit& u);
 	bool Over(Team* winner = nullptr) const;
