@@ -511,6 +511,27 @@ void ASFHUD::DrawWorldOverlays(ASFBattleManager* M)
 {
 	const sf::Battle& B = M->GetBattle();
 	const float s = UIScale;
+	for (int32 Z = 0; Z < sf::D; ++Z)
+		for (int32 X = 0; X < sf::W; ++X)
+		{
+			const auto& Cell = B.tiles[Z][X];
+			if (!Cell.wall && !Cell.beacon) continue;
+			const FVector P = Project(M->TileTop(X,Z) + FVector(0,0,10));
+			if (P.Z <= 0) continue;
+			const FLinearColor Tint = Cell.wall ? FLinearColor(.32f,.82f,1.f) : FLinearColor(.9f,.56f,1.f);
+			if (Cell.wall)
+			{
+				for (int32 K = -1; K <= 1; ++K)
+				{
+					const float Cx = P.X + K * 18.f*s;
+					Tri({Cx-13*s,P.Y},{Cx+13*s,P.Y},{Cx+K*6*s,P.Y-(K ? 40 : 64)*s},Tint);
+					Tri({Cx,P.Y},{Cx+13*s,P.Y},{Cx+K*6*s,P.Y-(K ? 40 : 64)*s},FLinearColor(.07f,.32f,.65f));
+				}
+			}
+			else Diamond(P.X,P.Y,23*s,Tint);
+			Diamond(P.X,P.Y,17*s,Ink);
+			TxtCenter(FString::FromInt(Cell.wall ? Cell.wall : Cell.beacon),P.X,P.Y-11*s,Sans(),19*s,Tint);
+		}
 	for (int32 i = 0; i < static_cast<int32>(B.units.size()); ++i)
 	{
 		const sf::Unit& U = B.units[i];
@@ -524,6 +545,7 @@ void ASFHUD::DrawWorldOverlays(ASFBattleManager* M)
 			TxtRight(FString::FromInt(*Num), BarX - 4.f * s, BarY - 15.f * s, Sans(), 26.f * s, Team);
 		Bar(BarX, BarY, BarW, 7.f * s, static_cast<float>(U.hp) / FMath::Max(1, U.hpMax), TeamDeep, Team);
 		FString StatusTags;
+		if (U.st.prison) StatusTags += TEXT("Frozen ");
 		if (U.st.burn > 0) StatusTags += TEXT("Burn ");
 		if (U.st.slow > 0) StatusTags += TEXT("Slow ");
 		if (U.st.protect > 0) StatusTags += TEXT("Protect ");
@@ -837,8 +859,10 @@ void ASFHUD::DrawStatus(ASFBattleManager* M)
 	Hair(X + 30.f * s, Y + 280.f * s, W - 60.f * s, .5f, 0.f, Parch);
 	Txt(FString::Printf(TEXT("Abilities    %d JP"), U.job.jp), X + 30.f * s, Y + 292.f * s, Sf, 26.f * s, Gold);
 	float Ry = Y + 330.f * s;
+	int32 ArtCount = 0;
 	for (const std::string& Id : U.spells)
 	{
+		if (sf::Battlefield(Id)) { if (B.SpellLv(U,Id)) ++ArtCount; continue; }
 		const sf::Resolved R = B.AbFor(U, Id);
 		if (!R.lv) continue;
 		if (UTexture2D* Ic = PaintedIcon(HudStr(sf::ElementFX(Id)))) DrawTexture(Ic, X + 40.f * s, Ry, 28.f * s, 28.f * s, 0.f, 0.f, 1.f, 1.f, FLinearColor::White, BLEND_Translucent);
@@ -846,8 +870,10 @@ void ASFHUD::DrawStatus(ASFBattleManager* M)
 		for (int32 p = 0; p < 3; ++p) Diamond(X + 300.f * s + p * 18.f * s, Ry + 13.f * s, 6.f * s, p < R.lv ? Gold : p < R.maxLv ? FLinearColor(.5f, .48f, .42f, 1.f) : FLinearColor(.25f, .24f, .22f, .6f));
 		Ry += (U.spells.size() > 3 ? 27.f : 32.f) * s;
 	}
+	if (ArtCount) Txt(FString::Printf(TEXT("Field Arts    %d / 8"),ArtCount), X + 420.f*s,Y+250.f*s,Sf,22.f*s,Gold);
 	Txt(TEXT("Status"), X + 420.f * s, Y + 292.f * s, Sf, 26.f * s, Gold);
 	FString St;
+	if (U.st.prison) St += TEXT("Frozen  ");
 	if (U.st.burn > 0) St += FString::Printf(TEXT("Burn (%d)  "), U.st.burn);
 	if (U.st.slow > 0) St += FString::Printf(TEXT("Slow (%d)  "), U.st.slow);
 	if (U.st.protect > 0) St += FString::Printf(TEXT("Protect (%d)  "), U.st.protect);

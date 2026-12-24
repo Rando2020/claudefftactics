@@ -128,6 +128,7 @@ void ASFBattleManager::CastLab()
 	}
 	FSFFxCast Fx;
 	Fx.Id = ToF(sf::ElementFX(TCHAR_TO_UTF8(*Id)));
+	if (sf::Battlefield(TCHAR_TO_UTF8(*Id))) Fx.Art = Id;
 	Fx.Lv = Lab.Rank;
 	Fx.Aoe = Level.aoe >= 0 ? Level.aoe : Ability.aoe;
 	Fx.Tx = sf::W / 2;
@@ -151,6 +152,8 @@ void ASFBattleManager::CastLab()
 			if (Dist > 0 && Dist <= Fx.Aoe) Fx.AoeTiles.Add(FVector3f(TileTop(X,Z) / 100.));
 			if (Level.pillars && Dist == 1 && !Battle.tiles[Z][X].water) Fx.PillarTiles.Add(FVector3f(TileTop(X,Z) / 100.));
 		}
+	if (Id == TEXT("icewall") || Id == TEXT("firewall") || Id == TEXT("conduction"))
+		for (int32 Offset : {-1,1}) Fx.AoeTiles.Add(FVector3f(TileTop(Fx.Tx,Fx.Tz+Offset) / 100.));
 	if (Ability.line)
 		for (int32 X = Fx.Cx + 1; X <= Fx.Tx; ++X)
 		{
@@ -170,7 +173,7 @@ void ASFBattleManager::CastLab()
 	bFieldsDirty = true;
 	const bool Cluster = Lab.Formation == 2 && Fx.Aoe > 0 && !Ability.leap && Id != TEXT("slam");
 	const int32 CountWanted = Lab.Formation == 1 ? 1 : Cluster ? 4 : 1 + Level.chain + Level.pierce;
-	const int32 Wanted = FMath::Min(UnitActors.Num() - 1, CountWanted);
+	const int32 Wanted = (Id == TEXT("icewall") || Id == TEXT("beacon")) ? 0 : FMath::Min(UnitActors.Num() - 1, CountWanted);
 	for (int32 Pass = 0; Pass < 2 && Fx.Hits.Num() < Wanted; ++Pass)
 		for (int32 I = 0; I < UnitActors.Num() && Fx.Hits.Num() < Wanted; ++I)
 		{
@@ -213,6 +216,11 @@ void ASFBattleManager::CastLab()
 	else CasterActor->Cast(.8f, Lab.Rank == 3);
 	if (Audio && !Lab.Auto) Audio->CastCue(Lab.Rank, Ability.leap || Ability.kind == sf::Kind::Phys || Ability.kind == sf::Kind::Thrown,
 		Ability.kind == sf::Kind::Heal || Ability.kind == sf::Kind::Buff);
+	if (!Wanted && Lab.Capture && !Lab.Record)
+	{
+		const FString File = FString::Printf(TEXT("Lab_%s_R%d_"), *Id, Lab.Rank);
+		After(.6f,[File]{ FScreenshotRequest::RequestScreenshot(File + TEXT(".png"),false,true); });
+	}
 	const float Length = SpellFX.Play(Fx, [this](int32 Index)
 	{
 		if (Index < 0 || Index >= Lab.Expected || Lab.Landed.Contains(Index)) ++Lab.Failures;

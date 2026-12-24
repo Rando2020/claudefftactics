@@ -862,6 +862,77 @@ float FSFSpellFX::Play(const FSFFxCast& C, TFunction<void(int32)> Land)
 		}
 		OnHit(Index);
 	};
+	// Field arts share elemental palettes, but have their own footprints and timing.
+	if (!C.Art.IsEmpty())
+	{
+		const bool FireArt = C.Id == TEXT("fireball");
+		const bool IceArt = C.Id == TEXT("frost");
+		const auto Hue = L(FireArt ? TEXT("#ff7324") : IceArt ? TEXT("#87ebff") : TEXT("#c69aff"), 2.f);
+		if (C.Art == TEXT("strike"))
+		{
+			DrawBolt(BoltPts(Up(C.Target,4.5f), C.Target, 13,.22f),.058f,.25f,true);
+			Flash(Up(C.Target,.4f),.72f,Hue);
+			return .4f;
+		}
+		const auto& Palette = Ramps();
+		const float Start = Charge(0.f,C,FireArt ? Palette.Fire : IceArt ? Palette.Ice : Palette.Bolt,Hue,.4f);
+		At(Start,[this,C,Hue,Land] {
+			const auto& Ramp = Ramps();
+			if (C.Art == TEXT("beacon"))
+			{
+				Glyph(Up(C.Target,.05f),.47f,Hue,1.25f,3.f);
+				Glyph(Up(C.Target,1.7f),.23f,Hue,.85f,-5.f);
+			}
+			if (C.Art == TEXT("detonate") || C.Art == TEXT("thermal"))
+			{
+				const auto Center = Up(C.Target,.65f);
+				Glyph(Center,.55f,Hue,.34f,7.f);
+				Flash(Center,.58f,Hue);
+				for (int32 I = 0; I < 42; ++I)
+				{
+					const FVector3f Dir = Sph();
+					if (C.Art == TEXT("thermal"))
+						Emit(FSplat(Center).Vel(Dir*2.3f).Lifetime(.55f).Rad(.047f,.01f)
+							.Stretch(3.f,2,Dir).WithRamp(Ramp.Ice).Fade(.02f,.55f));
+					Emit(FSplat(Center+Dir*.6f).Vel(Dir*-2.8f).Lifetime(.23f).Rad(.03f,.065f)
+						.WithRamp(Ramp.Fire).Fade(.04f,.3f));
+				}
+			}
+			for (const auto& P : C.AoeTiles)
+			{
+				if (C.Art == TEXT("firewall"))
+					for (int32 I=0; I<30; ++I)
+						Emit(FSplat(P+FVector3f(Rn(.36f),Rn(.36f),.08f)).Delay(.018f*I)
+							.Vel(FVector3f(Rn(.25f),Rn(.25f),Rand(.85f,2.1f))).Lifetime(.68f)
+							.Rad(.095f,.015f).Stretch(2.3f,1).WithRamp(Ramp.Fire).Fade(.04f,.45f));
+				if (C.Art == TEXT("icewall") || C.Art == TEXT("prison") || C.Art == TEXT("tempest"))
+				{
+					const bool Storm = C.Art == TEXT("tempest");
+					const float Height = C.Art == TEXT("icewall") ? 1.25f : .76f;
+					for (int32 I=0; I<10; ++I)
+					{
+						const float A = I*.6283185f;
+						const FVector3f D(FMath::Cos(A),FMath::Sin(A),0);
+						const FVector3f Axis = (D*.19f+FVector3f(0,0,1)).GetSafeNormal();
+						Emit(FSplat(P+D*.34f+FVector3f(0,0,Storm ? 1.6f : .16f)).Delay(.018f*I)
+							.Vel(Axis*(Storm ? -3.4f : Height*.62f)).Lifetime(Storm ? .46f : .93f)
+							.Rad(.055f,.035f).Stretch(Storm ? 4.f : 8.f*Height,2,Axis)
+							.WithRamp(Ramp.Ice).Alpha(.89f).Fade(.08f,.37f));
+					}
+					if (Storm) DrawBolt(BoltPts(Up(P,2.9f),P,8,.2f),.025f,.17f,true);
+				}
+				if (C.Art == TEXT("conduction"))
+					Glyph(Up(P,.05f),.28f,Hue,.49f,4.f);
+			}
+			for (int32 I=0; I<C.Hits.Num(); ++I)
+			{
+				if (C.Art == TEXT("conduction"))
+					DrawBolt(BoltPts(Up(C.Target,.07f),C.Hits[I].Chest(),9,.16f),.026f,.22f,true);
+				Land(I);
+			}
+		});
+		return Start + 1.05f;
+	}
 	const FString& Id = C.Id;
 	if (Id == TEXT("fireball")) return Fireball(C, Land);
 	if (Id == TEXT("frost")) return Frost(C, Land);
