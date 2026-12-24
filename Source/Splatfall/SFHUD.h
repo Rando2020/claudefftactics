@@ -2,10 +2,12 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/HUD.h"
+#include <string>
 #include "SFHUD.generated.h"
 
 class ASFBattleManager;
 class UFont;
+class UTexture2D;
 class USceneCaptureComponent2D;
 class UTextureRenderTarget2D;
 
@@ -21,6 +23,8 @@ public:
 	virtual void DrawHUD() override;
 	// Which command-menu row is under this screen point (-1 if none), so the mouse can drive the menu.
 	int32 MenuRowAt(const FVector2D& ScreenPos) const;
+	// What the mouse is on in the status screen: a row, 100 + unit, 200 + item, or -1.
+	int32 StatusHitAt(const FVector2D& ScreenPos) const;
 
 private:
 	// type
@@ -54,6 +58,19 @@ private:
 	void DrawBubble(ASFBattleManager* M);
 	void DrawKeys(ASFBattleManager* M);
 	void DrawBanner(ASFBattleManager* M);
+	// status screen (SFHUDStatus.cpp)
+	void StatusStats(ASFBattleManager* M, float X, float Y, float W);
+	void StatusGear(ASFBattleManager* M, float X, float Y, float W);
+	void StatusSkills(ASFBattleManager* M, float X, float Y, float W);
+	void StatusDetail(ASFBattleManager* M, float X, float Y, float W, float H);
+	void StatusPicker(ASFBattleManager* M, float X, float Y, float W);
+	void StatusTabs(ASFBattleManager* M, float RightX, float Y);
+	void DrawSprite(const std::string& Cls, int32 Frame, float X, float Y, float Scale, bool bFlip, const FLinearColor& Tint = FLinearColor::White);
+	void Tex(UTexture2D* T, float X, float Y, float W, float H, const FLinearColor& Tint = FLinearColor::White);
+	void Head(const FString& Str, float X, float Y, float W);
+	void HitBox(int32 Code, float X, float Y, float W, float H);
+	TArray<TPair<int32, FBox2D>> StatusHits;
+	void Quad(float X, float Y, float W, float H, const FLinearColor& TL, const FLinearColor& TR, const FLinearColor& BR, const FLinearColor& BL);
 	// campaign scenes
 	void DrawTitle(ASFBattleManager* M);
 	void DrawStory(ASFBattleManager* M);

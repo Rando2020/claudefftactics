@@ -158,6 +158,134 @@ const std::map<std::string, Ability>& Abilities()
 	return A;
 }
 
+// ------------------------------------------------------------------ equipment
+const std::map<std::string, Item>& Items()
+{
+	static const std::map<std::string, Item> M = [] {
+		std::map<std::string, Item> m;
+		//                                                                                   hp mp pa ma df md sp mv jp
+		auto add = [&m](const char* id, const char* name, Slot slot, const char* cls, Stats st, const char* desc) -> Item& {
+			Item it;
+			it.id = id; it.name = name; it.slot = slot; it.classes = cls; it.add = st; it.desc = desc;
+			return m[id] = it;
+		};
+		// what everyone sets out in
+		add("squire_sword", "Squire's Longsword", Slot::Weapon, "knight",                    {0, 0, 3, 0, 0, 0, 0, 0, 0}, "Plain steel, well kept.");
+		add("visored_helm", "Visored Helm", Slot::Head, "knight",                            {4, 0, 0, 0, 2, 0, 0, 0, 0}, "The plume was Seren's idea.");
+		add("lion_tabard", "Lion Tabard", Slot::Body, "knight",                              {8, 0, 0, 0, 3, 1, 0, 0, 0}, "Plate under the colours of the Hollow.");
+		add("squire_belt", "Squire's Belt", Slot::Accessory, "",                             {3, 0, 0, 0, 0, 0, 0, 0, 0}, "Sturdy. Holds everything up.");
+		add("oak_staff", "Oak Staff", Slot::Weapon, "mage hexer",                            {0, 4, 0, 3, 0, 0, 0, 0, 0}, "A river stone set in old oak.");
+		add("star_hat", "Starfall Hat", Slot::Head, "mage hexer",                            {0, 6, 0, 1, 0, 1, 0, 0, 0}, "Wide enough to keep the ash off.");
+		add("star_robe", "Starfall Robe", Slot::Body, "mage hexer",                          {4, 6, 0, 0, 1, 3, 0, 0, 0}, "Stitched with the summer constellations.");
+		add("focus_ring", "Focus Ring", Slot::Accessory, "",                                 {0, 4, 0, 0, 0, 0, 0, 0, 0}, "Warm to the touch after a cast.");
+		add("sun_mace", "Sun Mace", Slot::Weapon, "cleric",                                  {0, 0, 2, 2, 0, 0, 0, 0, 0}, "Blessed at the chapel, before it sank.");
+		add("pilgrim_veil", "Pilgrim's Veil", Slot::Head, "cleric",                          {2, 4, 0, 0, 0, 2, 0, 0, 0}, "White linen and a blue stone.");
+		add("sun_vestments", "Sun Vestments", Slot::Body, "cleric",                          {6, 2, 0, 0, 2, 2, 0, 0, 0}, "Heavier than they look.");
+		add("prayer_bell", "Prayer Bell", Slot::Accessory, "",                               {0, 4, 0, 0, 0, 1, 0, 0, 0}, "Rings once at dawn on its own.");
+		// what the enemy carries
+		add("rusty_dagger", "Rusty Dagger", Slot::Weapon, "goblin",                          {0, 0, 3, 0, 0, 0, 0, 0, 0}, "Mostly rust.");
+		add("raider_cap", "Raider's Cap", Slot::Head, "goblin",                              {3, 0, 0, 0, 1, 0, 0, 0, 0}, "The feather is stolen too.");
+		add("raider_leathers", "Raider's Leathers", Slot::Body, "goblin",                    {5, 0, 0, 0, 1, 0, 0, 0, 0}, "Pockets full of flasks.");
+		add("red_scarf", "Red Scarf", Slot::Accessory, "goblin",                             {0, 0, 0, 0, 0, 0, 1, 0, 0}, "Goes faster.");
+		add("spiked_club", "Spiked Club", Slot::Weapon, "brute",                             {0, 0, 5, 0, 0, 0, 0, 0, 0}, "A tree, more or less.");
+		add("horned_helm", "Horned Helm", Slot::Head, "brute",                               {6, 0, 0, 0, 2, 0, 0, 0, 0}, "The horns are his.");
+		add("fur_harness", "Fur Harness", Slot::Body, "brute",                               {10, 0, 0, 0, 3, 0, 0, 0, 0}, "Spiked where it counts.");
+		add("war_belt", "War Belt", Slot::Accessory, "brute",                                {4, 0, 1, 0, 0, 0, 0, 0, 0}, "Won, not made.");
+		add("void_staff", "Void Staff", Slot::Weapon, "hexer",                               {0, 6, 0, 3, 0, 0, 0, 0, 0}, "The light in it looks back.");
+		add("rune_hood", "Rune Hood", Slot::Head, "hexer",                                   {0, 6, 0, 1, 0, 2, 0, 0, 0}, "The letters move when unwatched.");
+		add("hex_shroud", "Hex Shroud", Slot::Body, "hexer",                                 {6, 4, 0, 0, 1, 2, 0, 0, 0}, "Cold in any weather.");
+		add("rose_brooch", "Rose Brooch", Slot::Accessory, "hexer",                          {0, 4, 0, 1, 0, 0, 0, 0, 0}, "Someone gave it to him once.");
+		// found along the way: each chapter's finds answer the next chapter's ground
+		add("swift_feather", "Swift Feather", Slot::Accessory, "",                           {0, 0, 0, 0, 0, 0, 2, 0, 0}, "Turns come round sooner.");
+		add("cinder_boots", "Cinder Boots", Slot::Accessory, "",                             {0, 0, 0, 0, 1, 0, 0, 0, 0}, "Walk through fire unharmed.").fireproof = true;
+		add("frost_greaves", "Frostspike Greaves", Slot::Accessory, "",                      {0, 0, 0, 0, 1, 0, 0, 0, 1}, "Spiked soles. Ice can't move you.").sureFooted = true;
+		add("lionheart", "Lionheart", Slot::Weapon, "knight",                                {4, 0, 5, 0, 0, 0, 0, 0, 0}, "It remembers every hand that held it.");
+		add("tidecaller", "Tidecaller", Slot::Weapon, "mage",                                {0, 8, 0, 5, 0, 1, 0, 0, 0}, "Thawed out of the Mere, still dripping.");
+		add("dawnbringer", "Dawnbringer", Slot::Weapon, "cleric",                            {4, 4, 3, 4, 0, 0, 0, 0, 0}, "Holy ground answers it.");
+		add("mirror_mail", "Mirror Mail", Slot::Body, "knight cleric",                       {12, 0, 0, 0, 4, 4, 0, 0, 0}, "Hexes slide off it.");
+		return m;
+	}();
+	return M;
+}
+
+const Item* FindItem(const std::string& id)
+{
+	const auto it = Items().find(id);
+	return it == Items().end() ? nullptr : &it->second;
+}
+
+PartyGear StartingGear()
+{
+	PartyGear g;
+	g.bag = {"cinder_boots", "swift_feather"};
+	return g;
+}
+
+namespace
+{
+const std::map<std::string, std::vector<std::string>>& Outfits()
+{
+	static const std::map<std::string, std::vector<std::string>> M = {
+		{"knight", {"squire_sword", "visored_helm", "lion_tabard", "squire_belt"}},
+		{"mage", {"oak_staff", "star_hat", "star_robe", "focus_ring"}},
+		{"cleric", {"sun_mace", "pilgrim_veil", "sun_vestments", "prayer_bell"}},
+		{"goblin", {"rusty_dagger", "raider_cap", "raider_leathers", "red_scarf"}},
+		{"brute", {"spiked_club", "horned_helm", "fur_harness", "war_belt"}},
+		{"hexer", {"void_staff", "rune_hood", "hex_shroud", "rose_brooch"}},
+	};
+	return M;
+}
+
+void AddStats(Stats& a, const Stats& b, int sign)
+{
+	a.hp += sign * b.hp; a.mp += sign * b.mp; a.pa += sign * b.pa; a.ma += sign * b.ma; a.def += sign * b.def;
+	a.mdef += sign * b.mdef; a.spd += sign * b.spd; a.move += sign * b.move; a.jump += sign * b.jump;
+}
+} // namespace
+
+bool Battle::CanEquip(const Unit& u, const Item& it)
+{
+	return it.classes.empty() || (" " + it.classes + " ").find(" " + u.cls + " ") != std::string::npos;
+}
+
+void Battle::RefreshStats(Unit& u)
+{
+	Stats t = u.base;
+	u.fireproof = u.sureFooted = false;
+	for (const std::string& id : u.gear)
+		if (const Item* it = FindItem(id))
+		{
+			AddStats(t, it->add, 1);
+			u.fireproof |= it->fireproof;
+			u.sureFooted |= it->sureFooted;
+		}
+	u.hpMax = t.hp; u.mpMax = t.mp;
+	u.pa = t.pa; u.ma = t.ma; u.def = t.def; u.mdef = t.mdef;
+	u.spd = t.spd; u.move = t.move; u.jump = t.jump;
+	u.hp = std::min(u.hp, u.hpMax);
+	u.mp = std::min(u.mp, u.mpMax);
+}
+
+bool Battle::Equip(Unit& u, int slot, const std::string& id, std::string* old)
+{
+	if (slot < 0 || slot >= SLOTS) return false;
+	if (!id.empty())
+	{
+		const Item* it = FindItem(id);
+		if (!it || static_cast<int>(it->slot) != slot || !CanEquip(u, *it)) return false;
+	}
+	if (old) *old = u.gear[slot];
+	u.gear[slot] = id;
+	RefreshStats(u);
+	return true;
+}
+
+void Battle::CollectGear(PartyGear& out) const
+{
+	for (const Unit& u : units)
+		if (u.team == Team::Player) out.worn[u.name] = std::vector<std::string>(u.gear, u.gear + SLOTS);
+}
+
 // ------------------------------------------------------------------ setup
 namespace
 {
@@ -207,12 +335,22 @@ Battle BuildBattle(uint32_t seed, const char* const* rows, const std::vector<std
 		u.team = r.team;
 		u.x = r.x;
 		u.z = r.z;
-		u.hp = u.hpMax = c.hp + 6 * r.bonus;
-		u.mp = u.mpMax = c.mp;
-		u.pa = c.pa + (c.pa > 0 ? r.bonus : 0);
-		u.ma = c.ma + (c.ma > 0 ? r.bonus : 0);
-		u.def = c.def; u.mdef = c.mdef;
-		u.spd = c.spd; u.move = c.move; u.jump = c.jump;
+		// the class table lists a unit in its usual outfit, so its bare stats are the table minus that outfit
+		u.base.hp = c.hp + 6 * r.bonus;
+		u.base.mp = c.mp;
+		u.base.pa = c.pa + (c.pa > 0 ? r.bonus : 0);
+		u.base.ma = c.ma + (c.ma > 0 ? r.bonus : 0);
+		u.base.def = c.def; u.base.mdef = c.mdef;
+		u.base.spd = c.spd; u.base.move = c.move; u.base.jump = c.jump;
+		const std::vector<std::string>& outfit = Outfits().at(r.cls);
+		for (int s = 0; s < SLOTS; ++s)
+		{
+			u.gear[s] = outfit[static_cast<size_t>(s)];
+			if (const Item* it = FindItem(u.gear[s])) AddStats(u.base, it->add, -1);
+		}
+		Battle::RefreshStats(u);
+		u.hp = u.hpMax;
+		u.mp = u.mpMax;
 		u.scale = c.scale;
 		u.spells = c.spells;
 		u.ct = static_cast<float>(c.spd * 3);
@@ -237,7 +375,7 @@ Battle Battle::Demo(uint32_t seed)
 		});
 }
 
-Battle Battle::FromStage(const Stage& s, uint32_t seed, const PartyXP* xp)
+Battle Battle::FromStage(const Stage& s, uint32_t seed, const PartyXP* xp, const PartyGear* gear)
 {
 	std::vector<RosterEntry> roster;
 	for (const StageUnit& u : s.units) roster.push_back({u.name, u.cls, u.team, u.x, u.z, u.bonus});
@@ -250,6 +388,15 @@ Battle Battle::FromStage(const Stage& s, uint32_t seed, const PartyXP* xp)
 			auto it = xp->find(u.name);
 			if (it != xp->end())
 				for (const auto& kv : it->second) u.xp[kv.first] = std::max(u.xp[kv.first], kv.second);
+		}
+	if (gear)
+		for (Unit& u : b.units)
+		{
+			const auto it = u.team == Team::Player ? gear->worn.find(u.name) : gear->worn.end();
+			if (it == gear->worn.end()) continue;
+			for (int k = 0; k < SLOTS && k < static_cast<int>(it->second.size()); ++k) Equip(u, k, it->second[static_cast<size_t>(k)]);
+			u.hp = u.hpMax;
+			u.mp = u.mpMax;
 		}
 	return b;
 }
@@ -303,6 +450,7 @@ const std::vector<Stage>& Stages()
 				{"Morg", "Morg... falls back... Vael waits at the Mere..."},
 				{"Aldric", "Vael. So someone is giving them orders."},
 			},
+			{"lionheart", "frost_greaves"},
 		},
 		{
 			"frozen_mere", "Frozen Mere", "Chapter 2", "Defeat Vael's band. Ice slides you until something stops you. Fire melts it.",
@@ -336,6 +484,7 @@ const std::vector<Stage>& Stages()
 				{"Vael", "The chapel will finish what the ice could not."},
 				{"Aldric", "The Sunken Chapel. Then we end it there."},
 			},
+			{"tidecaller", "dawnbringer", "mirror_mail"},
 		},
 		{
 			"sunken_chapel", "Sunken Chapel", "Chapter 3", "Defeat Vael. Lys's Sanctuary can claim the altar's holy ground for your side.",
@@ -374,6 +523,7 @@ const std::vector<Stage>& Stages()
 				{"Seren", "The ground remembers. Now it remembers us."},
 				{"Aldric", "Back to the Hollow. They'll want to hear it's over."},
 			},
+			{},
 		},
 	};
 	// the frozen lake: every low tile between the shores is ice that never thaws (fire can still melt it)
@@ -427,8 +577,8 @@ std::map<int, ReachNode> Battle::Seen(const Unit& u) const
 			// stepping onto empty ice: slide on in the same direction, free of Move, until the ice ends
 			// or the next tile is blocked, occupied, higher, or a drop deeper than the unit's Jump
 			int ex = nx, ez = nz, entry = -1;
-			int fire = cur.fire + (t->field == Field::Fire ? 1 : 0);
-			if (t->field == Field::Ice && !o)
+			int fire = cur.fire + (t->field == Field::Fire && !u.fireproof ? 1 : 0);
+			if (t->field == Field::Ice && !o && !u.sureFooted)
 			{
 				int px = nx, pz = nz;
 				while (tiles[pz][px].field == Field::Ice)
@@ -440,7 +590,7 @@ std::map<int, ReachNode> Battle::Seen(const Unit& u) const
 					if (drop < 0 || drop > u.jump) break;
 					px = qx;
 					pz = qz;
-					if (q->field == Field::Fire) ++fire;
+					if (q->field == Field::Fire && !u.fireproof) ++fire;
 				}
 				if (px != nx || pz != nz) { entry = Key(nx, nz); ex = px; ez = pz; }
 			}
@@ -504,8 +654,8 @@ MoveResult Battle::MoveUnit(Unit& u, const std::vector<Step>& path)
 		u.x = s.x;
 		u.z = s.z;
 		const Tile& t = tiles[s.z][s.x];
-		if (t.field == Field::Fire && firePower == 0) firePower = t.fieldPower; // burns once per move
-		if (t.field == Field::Ice) r.slid = true;
+		if (t.field == Field::Fire && firePower == 0 && !u.fireproof) firePower = t.fieldPower; // burns once per move
+		if (t.field == Field::Ice && !u.sureFooted) r.slid = true;
 	}
 	if (firePower > 0 && u.alive)
 	{
@@ -880,7 +1030,7 @@ TickResult Battle::TickStatus(Unit& u)
 		u.hp += r.regenHeal;
 		--u.st.regen;
 	}
-	if (ground.field == Field::Fire && u.hp > 0)
+	if (ground.field == Field::Fire && u.hp > 0 && !u.fireproof)
 	{
 		r.fireDamage = u.st.protect > 0 ? std::max(1, RoundI(ground.fieldPower * .6f)) : ground.fieldPower;
 		u.hp = std::max(0, u.hp - r.fireDamage);
@@ -947,7 +1097,7 @@ AIPlan Battle::PlanAI(int unitIdx)
 	auto groundValue = [this, &u](const Spot& s) {
 		const Tile& t = tiles[s.z][s.x];
 		float v = 0.f;
-		if (t.field == Field::Fire) v -= t.fieldPower * 1.5f + 2.f;
+		if (t.field == Field::Fire && !u.fireproof) v -= t.fieldPower * 1.5f + 2.f;
 		if (t.field == Field::Holy && t.fieldTeam == u.team) v += 2.f + std::min(t.fieldPower, u.hpMax - u.hp) * .5f;
 		if (s.fire > 0 && t.field != Field::Fire) v -= 3.f;
 		return v;

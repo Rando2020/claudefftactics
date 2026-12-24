@@ -22,6 +22,7 @@ enum class ESFState : uint8
 	Title,   // title screen over the first board
 	Story,   // a story beat before or after a battle
 	Results, // the score after a battle (or the ending)
+	Prepare, // the party screen before a battle: check and change equipment
 	Intro,
 	TurnStart,
 	Menu,
@@ -85,6 +86,21 @@ struct FSFResults
 	int32 Dealt = 0, Taken = 0, Healed = 0;
 	int32 Fallen = 0;     // party members knocked out
 	TArray<FString> LevelUps;
+	TArray<FString> Loot; // item ids found
+};
+
+// The status screen: one unit's stats, equipment and skills. Rows 0-3 are equipment slots, then the skills, then
+// (before a battle only) the Begin button.
+struct FSFStatusScreen
+{
+	bool bOpen = false;
+	bool bEdit = false; // before a battle: equipment can be changed
+	int32 Unit = 0;
+	int32 Sel = 0;
+	bool bPicker = false; // choosing an item for slot Sel
+	int32 PickSel = 0;
+	TArray<FString> Picks; // item ids that fit; an empty string is "take it off"
+	float Age = 0.f, UnitAge = 0.f; // for the opening and page-turn animations
 };
 
 struct FSFFloater
@@ -182,7 +198,17 @@ public:
 	bool InSubMenu() const { return bSubMenu; }
 	int32 GetMenuDepth() const { return MenuDepth; }
 	const FString& GetMenuTitle() const { return MenuTitle; }
-	bool IsStatusOpen() const { return bStatus; }
+	bool IsStatusOpen() const { return Status.bOpen; }
+	const FSFStatusScreen& GetStatus() const { return Status; }
+	const sf::PartyGear& GetGear() const { return Gear; }
+	int32 StatusRows() const;
+	void StatusMove(int32 Delta);     // up and down the rows (or the item list)
+	void StatusTurn(int32 Delta);     // previous / next unit
+	void StatusShow(int32 UnitIdx);
+	void StatusHover(int32 Code);     // Code: a row, 100 + unit, 200 + item in the picker
+	void StatusClick(int32 Code);
+	void StatusConfirm();
+	void StatusCancel();
 	const FSFPreview& GetPreview() const { return Preview; }
 	const FSFMovePreview& GetMovePreview() const { return MovePreview; }
 	// short description of the splat terrain on a tile ("Burning, 4 turns"), empty if none; Color gets its tint
@@ -218,6 +244,12 @@ private:
 	void RefreshHighlights();
 	void StartNextTurn();
 	void OpenMenu();
+	void OpenPrepare();
+	void OpenPicker();
+	void ApplyPick();
+	void SaveGear();
+	void UpdateMoods();
+	void RunTour(); // -SFTour: plays itself through the screens and saves screenshots
 	void OpenAct();
 	void OpenMagic();
 	void BeginFacing();
@@ -260,7 +292,8 @@ private:
 	bool bSubMenu = false;
 	int32 MenuDepth = 0;
 	FString MenuTitle;
-	bool bStatus = false;
+	FSFStatusScreen Status;
+	sf::PartyGear Gear;
 	int32 FacingIdx = 0;
 	bool bFacingChosen = false;
 	FSFPreview Preview;
@@ -317,11 +350,6 @@ private:
 
 	UPROPERTY()
 	TObjectPtr<APostProcessVolume> PostVolume;
-	UPROPERTY()
-	TObjectPtr<class UMaterialInstanceDynamic> PixelMID; // the sprite pass, with each unit's palette
-	UPROPERTY()
-	TObjectPtr<class UTexture2D> PaletteTex;          // 16 colours x 16 rows, one row per unit
-	void BuildUnitPalettes();
 
 	FSFSpellFX SpellFX;
 	TSet<int32> Dissolved;

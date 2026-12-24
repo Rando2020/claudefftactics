@@ -21,4 +21,5 @@ private:
 	ASFBattleManager* Manager();
 	TWeakObjectPtr<ASFBattleManager> CachedManager;
 	bool bSlowMo = false;
+	int32 LastStatusHit = -1; // the mouse only moves the status cursor when it reaches a new row
 };

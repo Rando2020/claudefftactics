@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
 #include "Core/SFCore.h"
+#include "SFArt.h"
 #include "SFUnitActor.generated.h"
 
 class UStaticMeshComponent;
@@ -10,7 +11,8 @@ class UStaticMesh;
 class UMaterialInterface;
 class UMaterialInstanceDynamic;
 
-// Visual stand-in for one unit. If /Game/Splatfall/Characters/SM_<class> exists (for example the
+// One unit on the board. With a sprite sheet (RawAssets/Sprites/<class>.png) it's an animated pixel-art sprite on an upright
+// card that turns with the camera, HD-2D style. Without one, if /Game/Splatfall/Characters/SM_<class> exists (for example the
 // painterly models exported from the web demo as glTF), it is used; otherwise a primitive figure is built.
 UCLASS()
 class SPLATFALL_API ASFUnitActor : public AActor
@@ -27,14 +29,16 @@ public:
 	void SetFacing(int32 Fx, int32 Fz);
 	void Lunge(const FVector& Toward);
 	void Leap(const FVector& To, float Seconds = .6f, float Height = 240.f);
-	void Flash() { FlashT = 1.f; }
-	// which sprite-pass palette this unit uses: stencil 2 + palette row (1 = no palette of its own)
-	void SetSpriteStencil(int32 Value);
+	void Flash() { FlashT = 1.f; HurtT = .38f; }
+	void SetMood(bool bInWeak, bool bInCheer) { bWeak = bInWeak; bCheer = bInCheer; } // kneel when badly hurt, cheer after a win
+	void SetActiveTurn(bool bOn) { bActiveTurn = bOn; }
+	void Dodge() { DodgeT = 1.f; }
+	bool IsSprite() const { return Sheet != nullptr; }
 	void Die();
 	void Cast(float Seconds, bool bEmpowered = false) { CastT = CastDuration = Seconds; bGrandCast = bEmpowered; }
 	bool IsBusy() const { return Path.Num() > 0 || LungeT >= 0.f || LeapT >= 0.f; }
 	FVector Chest() const { return GetActorLocation() + FVector(0, 0, Height * .5f); }
-	FVector HeadTop() const { return GetActorLocation() + FVector(0, 0, Height + 25.f); }
+	FVector HeadTop() const { return GetActorLocation() + FVector(0, 0, SpriteTop > 0.f ? SpriteTop : Height + 25.f); }
 	float GetHeight() const { return Height; }
 	bool IsPlayerSide() const { return bPlayerSide; }
 	void SetShown(bool bShow);
@@ -54,6 +58,25 @@ public:
 	TArray<TObjectPtr<UMaterialInstanceDynamic>> Mids;
 
 private:
+	void SetupSprite(const sf::Unit& U);
+	void TickSprite(float DeltaSeconds);
+	int32 PickFrame() const;
+
+	const SFArt::FSheet* Sheet = nullptr;
+	UPROPERTY()
+	TObjectPtr<UStaticMeshComponent> Card;
+	UPROPERTY()
+	TObjectPtr<UStaticMeshComponent> Ring;
+	UPROPERTY()
+	TObjectPtr<UMaterialInstanceDynamic> CardMid;
+	UPROPERTY()
+	TObjectPtr<UMaterialInstanceDynamic> RingMid;
+	UPROPERTY()
+	TObjectPtr<UStaticMesh> Plane;
+	int32 Frame = 0;
+	bool bFlipX = false, bWeak = false, bCheer = false, bActiveTurn = false, bShown = true;
+	float SpriteTop = 0.f, Phase = 0.f, StepClock = 0.f, SwingT = -1.f, DodgeT = 0.f, HurtT = 0.f, RingGlow = 0.f;
+
 	UStaticMeshComponent* AddPart(UStaticMesh* Mesh, const FVector& Loc, const FVector& Scale, const FLinearColor& Color, const FRotator& Rot = FRotator::ZeroRotator);
 
 	UPROPERTY()

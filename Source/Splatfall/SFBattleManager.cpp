@@ -15,9 +15,6 @@
 #include "Engine/StaticMeshActor.h"
 #include "Engine/StaticMesh.h"
 #include "EngineUtils.h"
-#include "Engine/Texture2D.h"
-#include "ImageCore.h"
-#include "ImageUtils.h"
 #include "Kismet/GameplayStatics.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInterface.h"
@@ -29,6 +26,7 @@
 #include "SFUnitActor.h"
 #include "Splatfall.h"
 #include "UObject/ConstructorHelpers.h"
+#include <algorithm>
 
 namespace
 {
@@ -66,68 +64,6 @@ const FFieldRamps& FieldRamps()
 	}();
 	return R;
 }
-// The colours a character is painted in, read off its portrait: up to 14 k-means centres of the opaque pixels,
-// plus a deep shadow and a highlight, sorted dark to light. Empty if there's no portrait.
-TArray<FColor> PortraitPalette(const FString& Name)
-{
-	TArray<FColor> Out;
-	const FString File = FPaths::ProjectDir() / TEXT("RawAssets/Portraits") / (Name + TEXT(".png"));
-	FImage Img;
-	if (!FPaths::FileExists(File) || !FImageUtils::LoadImage(*File, Img)) return Out;
-	Img.ChangeFormat(ERawImageFormat::BGRA8, EGammaSpace::sRGB);
-	const TArrayView64<FColor> Px = Img.AsBGRA8();
-	TArray<FVector3f> Pts;
-	const int64 Step = FMath::Max<int64>(1, Px.Num() / 6000);
-	for (int64 i = 0; i < Px.Num(); i += Step)
-		if (Px[i].A > 200) Pts.Add(FVector3f(Px[i].R, Px[i].G, Px[i].B) / 255.f);
-	if (Pts.Num() < 32) return Out;
-	// farthest-point start, then a few rounds of k-means
-	const int32 K = 14;
-	TArray<FVector3f> C;
-	C.Add(Pts[Pts.Num() / 2]);
-	while (C.Num() < K)
-	{
-		float Far = -1.f;
-		int32 Pick = 0;
-		for (int32 i = 0; i < Pts.Num(); ++i)
-		{
-			float Near = TNumericLimits<float>::Max();
-			for (const FVector3f& Cc : C) Near = FMath::Min(Near, FVector3f::DistSquared(Pts[i], Cc));
-			if (Near > Far) { Far = Near; Pick = i; }
-		}
-		C.Add(Pts[Pick]);
-	}
-	for (int32 Iter = 0; Iter < 10; ++Iter)
-	{
-		TArray<FVector3f> Sum;
-		TArray<int32> Num;
-		Sum.Init(FVector3f::ZeroVector, K);
-		Num.Init(0, K);
-		for (const FVector3f& P : Pts)
-		{
-			int32 Best = 0;
-			float Bd = TNumericLimits<float>::Max();
-			for (int32 k = 0; k < K; ++k)
-			{
-				const float Dd = FVector3f::DistSquared(P, C[k]);
-				if (Dd < Bd) { Bd = Dd; Best = k; }
-			}
-			Sum[Best] += P;
-			++Num[Best];
-		}
-		for (int32 k = 0; k < K; ++k)
-			if (Num[k] > 0) C[k] = Sum[k] / static_cast<float>(Num[k]);
-	}
-	auto Luma = [](const FVector3f& V) { return V.X * .299f + V.Y * .587f + V.Z * .114f; };
-	C.Sort([&Luma](const FVector3f& A, const FVector3f& B) { return Luma(A) < Luma(B); });
-	C.Insert(C[0] * .55f, 0);                                                    // deep shadow
-	C.Add(FMath::Lerp(C.Last(), FVector3f(1.f, .97f, .9f), .35f));               // warm highlight
-	for (const FVector3f& V : C)
-		Out.Add(FColor(FMath::Clamp(FMath::RoundToInt(V.X * 255.f), 0, 255), FMath::Clamp(FMath::RoundToInt(V.Y * 255.f), 0, 255),
-			FMath::Clamp(FMath::RoundToInt(V.Z * 255.f), 0, 255), 255));
-	return Out;
-}
-
 int32 FieldLayer(sf::Field F) { return F == sf::Field::Fire ? 0 : F == sf::Field::Ice ? 1 : F == sf::Field::Holy ? 2 : -1; }
 } // namespace
 
@@ -157,11 +93,11 @@ void ASFBattleManager::BeginPlay()
 	USFGameInstance* GI = Campaign();
 	StageIndex = GI ? FMath::Clamp(GI->StageIndex, 0, GetStageCount() - 1) : 0;
 	if (GI) GI->PartyXpAtStart = GI->PartyXp;
-	Battle = sf::Battle::FromStage(GetStage(), static_cast<uint32_t>(FMath::Rand()), GI ? &GI->PartyXp : nullptr);
+	Gear = GI ? GI->Gear : sf::StartingGear();
+	Battle = sf::Battle::FromStage(GetStage(), static_cast<uint32_t>(FMath::Rand()), GI ? &GI->PartyXp : nullptr, GI ? &GI->Gear : nullptr);
 	if (bSpawnLightingRig) SpawnLightingRig();
 	BuildBoard();
 	SpawnUnits();
-	BuildUnitPalettes();
 	SyncFields(false);
 	FieldStr = FieldTarget;
 	bFieldsDirty = true;
@@ -183,6 +119,13 @@ void ASFBattleManager::BeginPlay()
 		SceneAge = 0.f;
 	}
 	else StartStory(false);
+#if !UE_BUILD_SHIPPING
+	if (FParse::Param(FCommandLine::Get(), TEXT("SFTour")))
+	{
+		StartStory(false);
+		RunTour();
+	}
+#endif
 }
 
 // ------------------------------------------------------------------ campaign flow
@@ -228,7 +171,7 @@ void ASFBattleManager::StartStory(bool bInOutro)
 	if (Lines.empty())
 	{
 		if (bOutro) ShowResults(true);
-		else BeginBattle();
+		else OpenPrepare();
 		return;
 	}
 	const int32 Sp = SpeakerUnit();
@@ -302,6 +245,8 @@ void ASFBattleManager::ShowResults(bool bVictory)
 	Results.Fallen = 0;
 	for (const sf::Unit& U : Battle.units)
 		if (U.team == sf::Team::Player && !U.alive) ++Results.Fallen;
+	if (bVictory)
+		for (const std::string& Id : GetStage().loot) Results.Loot.Add(ToF(Id));
 	BannerAge = 99.f;
 	State = ESFState::Results;
 	SceneAge = 0.f;
@@ -331,7 +276,7 @@ void ASFBattleManager::Advance()
 		if (StoryIdx >= static_cast<int32>(Lines.size()))
 		{
 			if (bOutro) ShowResults(true);
-			else BeginBattle();
+			else OpenPrepare();
 			return;
 		}
 		const int32 Sp = SpeakerUnit();
@@ -347,6 +292,8 @@ void ASFBattleManager::Advance()
 			if (Results.bVictory)
 			{
 				GI->PartyXp = Battle.CollectXP();
+				Battle.CollectGear(GI->Gear);
+				for (const std::string& Id : GetStage().loot) GI->Gear.bag.push_back(Id);
 				if (Results.bEnding) GI->ResetRun();
 				else ++GI->StageIndex;
 			}
@@ -354,6 +301,185 @@ void ASFBattleManager::Advance()
 		}
 		ReloadForNextBattle();
 	}
+}
+
+// ------------------------------------------------------------------ status screen and party preparation
+void ASFBattleManager::OpenPrepare()
+{
+	State = ESFState::Prepare;
+	Hint.Reset();
+	Status = FSFStatusScreen();
+	Status.bOpen = Status.bEdit = true;
+	Sfx(TEXT("menu_confirm"));
+}
+
+int32 ASFBattleManager::StatusRows() const
+{
+	if (Status.Unit < 0 || Status.Unit >= static_cast<int32>(Battle.units.size())) return 0;
+	return sf::SLOTS + static_cast<int32>(Battle.units[Status.Unit].spells.size()) + (Status.bEdit ? 1 : 0);
+}
+
+void ASFBattleManager::StatusMove(int32 Delta)
+{
+	const int32 N = Status.bPicker ? Status.Picks.Num() : StatusRows();
+	if (N <= 0) return;
+	int32& S = Status.bPicker ? Status.PickSel : Status.Sel;
+	S = (S + Delta + N) % N;
+	Sfx(TEXT("menu_move"));
+}
+
+void ASFBattleManager::StatusShow(int32 UnitIdx)
+{
+	const int32 N = static_cast<int32>(Battle.units.size());
+	if (UnitIdx < 0 || UnitIdx >= N || UnitIdx == Status.Unit) return;
+	const bool bOnBegin = Status.bEdit && Status.Sel == StatusRows() - 1;
+	Status.Unit = UnitIdx;
+	Status.bPicker = false;
+	Status.UnitAge = 0.f;
+	Status.Sel = bOnBegin ? StatusRows() - 1 : FMath::Min(Status.Sel, StatusRows() - (Status.bEdit ? 2 : 1));
+	Sfx(TEXT("menu_move"));
+}
+
+void ASFBattleManager::StatusTurn(int32 Delta)
+{
+	const int32 N = static_cast<int32>(Battle.units.size());
+	int32 i = Status.Unit;
+	for (int32 k = 0; k < N; ++k)
+	{
+		i = (i + Delta + N) % N;
+		if (Battle.units[i].alive) break;
+	}
+	StatusShow(i);
+}
+
+void ASFBattleManager::StatusHover(int32 Code)
+{
+	if (Code >= 200)
+	{
+		if (Status.bPicker && Status.Picks.IsValidIndex(Code - 200) && Status.PickSel != Code - 200) { Status.PickSel = Code - 200; Sfx(TEXT("menu_move")); }
+	}
+	else if (Code >= 0 && Code < 100 && !Status.bPicker && Code < StatusRows() && Code != Status.Sel) { Status.Sel = Code; Sfx(TEXT("menu_move")); }
+}
+
+void ASFBattleManager::StatusClick(int32 Code)
+{
+	if (Code >= 200) { StatusHover(Code); StatusConfirm(); }
+	else if (Code >= 100) StatusShow(Code - 100);
+	else if (Status.bPicker) { Status.bPicker = false; Sfx(TEXT("menu_cancel")); }
+	else if (Code >= 0) { StatusHover(Code); StatusConfirm(); }
+}
+
+void ASFBattleManager::StatusConfirm()
+{
+	if (Status.bPicker) { ApplyPick(); return; }
+	if (!Status.bEdit) return; // in battle it's a page to read; Esc closes it
+	if (Status.Sel == StatusRows() - 1)
+	{
+		SaveGear();
+		Status.bOpen = false;
+		Sfx(TEXT("menu_confirm"));
+		BeginBattle();
+	}
+	else if (Status.Sel < sf::SLOTS) OpenPicker();
+}
+
+void ASFBattleManager::StatusCancel()
+{
+	if (Status.bPicker) { Status.bPicker = false; Sfx(TEXT("menu_cancel")); return; }
+	if (Status.bEdit) { Status.Sel = StatusRows() - 1; Sfx(TEXT("menu_move")); return; } // Esc goes to Begin, it doesn't press it
+	Status.bOpen = false;
+	Sfx(TEXT("menu_cancel"));
+}
+
+void ASFBattleManager::OpenPicker()
+{
+	const sf::Unit& U = Battle.units[Status.Unit];
+	if (U.team != sf::Team::Player) { Sfx(TEXT("menu_cancel")); return; }
+	Status.Picks.Reset();
+	for (const std::string& Id : Gear.bag)
+		if (const sf::Item* It = sf::FindItem(Id))
+			if (static_cast<int32>(It->slot) == Status.Sel && sf::Battle::CanEquip(U, *It)) Status.Picks.Add(ToF(Id));
+	if (!U.gear[Status.Sel].empty()) Status.Picks.Add(FString());
+	if (Status.Picks.Num() == 0) { Sfx(TEXT("menu_cancel")); return; }
+	Status.bPicker = true;
+	Status.PickSel = 0;
+	Sfx(TEXT("menu_confirm"));
+}
+
+void ASFBattleManager::ApplyPick()
+{
+	if (!Status.Picks.IsValidIndex(Status.PickSel)) return;
+	sf::Unit& U = Battle.units[Status.Unit];
+	const std::string Id(TCHAR_TO_UTF8(*Status.Picks[Status.PickSel]));
+	std::string Old;
+	if (sf::Battle::Equip(U, Status.Sel, Id, &Old))
+	{
+		const auto It = std::find(Gear.bag.begin(), Gear.bag.end(), Id);
+		if (!Id.empty() && It != Gear.bag.end()) Gear.bag.erase(It);
+		if (!Old.empty()) Gear.bag.push_back(Old);
+		U.hp = U.hpMax; // everyone starts the battle fresh
+		U.mp = U.mpMax;
+		SaveGear();
+		Sfx(TEXT("buff"), .7f);
+	}
+	Status.bPicker = false;
+}
+
+void ASFBattleManager::SaveGear()
+{
+	Battle.CollectGear(Gear);
+	if (USFGameInstance* GI = Campaign()) GI->Gear = Gear;
+}
+
+// the sprites show how a fight is going: kneeling when badly hurt, cheering after a win, a bright ring on their turn
+void ASFBattleManager::UpdateMoods()
+{
+	sf::Team Winner = sf::Team::Player;
+	const bool bWon = (State == ESFState::Over || State == ESFState::Results || (State == ESFState::Story && bOutro)) && Battle.Over(&Winner);
+	const bool bTurn = State == ESFState::Menu || State == ESFState::SelectMove || State == ESFState::SelectTarget || State == ESFState::SelectFacing
+		|| State == ESFState::EnemyThink || State == ESFState::Animating;
+	for (int32 i = 0; i < UnitActors.Num(); ++i)
+	{
+		const sf::Unit& U = Battle.units[i];
+		UnitActors[i]->SetMood(U.hp * 4 <= U.hpMax, bWon && U.team == Winner);
+		UnitActors[i]->SetActiveTurn(bTurn && i == Active);
+	}
+}
+
+// Dev only: -SFTour walks through the screens on its own and saves a screenshot of each to Saved/Screenshots.
+void ASFBattleManager::RunTour()
+{
+#if !UE_BUILD_SHIPPING
+	auto Shot = [this](float At, const TCHAR* Name) { After(At, [Name] { FScreenshotRequest::RequestScreenshot(FString(TEXT("Tour_")) + Name + TEXT(".png"), true, false); }); };
+	Shot(4.5f, TEXT("01_story"));
+	After(5.f, [this] { OpenPrepare(); });
+	Shot(6.5f, TEXT("02_prepare"));
+	After(7.f, [this] { StatusTurn(1); Status.Sel = sf::SLOTS; });
+	Shot(8.2f, TEXT("03_skill"));
+	After(8.6f, [this] { StatusTurn(-1); Status.Sel = 3; OpenPicker(); });
+	Shot(9.8f, TEXT("04_picker"));
+	After(10.2f, [this] { Status.PickSel = 0; ApplyPick(); });
+	Shot(11.f, TEXT("05_equipped"));
+	After(11.4f, [this] { StatusShow(static_cast<int32>(Battle.units.size()) - 1); Status.Sel = sf::SLOTS; });
+	Shot(12.6f, TEXT("06_enemy"));
+	After(13.f, [this] { Status.Sel = StatusRows() - 1; StatusConfirm(); });
+	Shot(17.5f, TEXT("07_battle"));
+	After(18.f, [this] {
+		if (ASFCameraPawn* Cam = CameraPawn()) { Cam->Zoom(.5f); Cam->FocusOn(UnitWorld(FMath::Max(0, Active))); }
+	});
+	Shot(19.5f, TEXT("08_close"));
+	After(20.f, [this] {
+		for (int32 i = 0; i < UnitActors.Num(); ++i)
+		{
+			if (i % 3 == 0) UnitActors[i]->Lunge(UnitActors[i]->GetActorLocation() + FVector(100, 0, 0));
+			else if (i % 3 == 1) UnitActors[i]->Cast(1.f, true);
+			else UnitActors[i]->Flash();
+		}
+	});
+	Shot(20.3f, TEXT("09_action"));
+	After(21.5f, [this] { if (ASFCameraPawn* Cam = CameraPawn()) Cam->RotateStep(2); });
+	Shot(23.5f, TEXT("10_behind"));
+#endif
 }
 
 void ASFBattleManager::SkipScene()
@@ -518,7 +644,7 @@ void ASFBattleManager::BuildBoard()
 		C->SetRelativeScale3D(Scale);
 		C->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 		C->SetCastShadow(bShadow);
-		C->SetRenderCustomDepth(true); // pixel-sprite pass, like the units
+		C->SetRenderCustomDepth(bShadow); // pixel-sprite pass; grass tufts and pebbles are too small for an outline
 		C->SetCustomDepthStencilValue(1);
 		if (BaseMaterial)
 		{
@@ -828,7 +954,7 @@ TArray<bool> ASFBattleManager::PathSlides(const sf::Unit& U, const std::vector<s
 		const sf::Step& A = Path[i - 1];
 		const sf::Step B0 = i >= 2 ? Path[i - 2] : sf::Step{U.x, U.z};
 		const bool bSameDir = Path[i].x - A.x == A.x - B0.x && Path[i].z - A.z == A.z - B0.z;
-		Out[static_cast<int32>(i)] = Battle.tiles[A.z][A.x].field == sf::Field::Ice && bSameDir;
+		Out[static_cast<int32>(i)] = !U.sureFooted && Battle.tiles[A.z][A.x].field == sf::Field::Ice && bSameDir;
 	}
 	return Out;
 }
@@ -874,7 +1000,7 @@ void ASFBattleManager::UpdateMovePreview()
 	{
 		const sf::Tile& T = Battle.tiles[St.z][St.x];
 		const int32 K = sf::Battle::Key(St.x, St.z);
-		if (T.field == sf::Field::Fire)
+		if (T.field == sf::Field::Fire && !U.fireproof)
 		{
 			PathFireKeys.Add(K);
 			if (FirePower == 0) FirePower = T.fieldPower;
@@ -905,36 +1031,6 @@ void ASFBattleManager::SpawnUnits()
 		A->SetFacing(U.fx, U.fz);
 		UnitActors.Add(A);
 	}
-}
-
-void ASFBattleManager::BuildUnitPalettes()
-{
-	if (!PixelMID) return;
-	constexpr int32 N = 16;
-	TArray<FColor> Texels;
-	Texels.Init(FColor(0, 0, 0, 0), N * N); // alpha 0 = this row has no palette
-	bool bAny = false;
-	for (int32 i = 0; i < UnitActors.Num() && i < N; ++i)
-	{
-		const TArray<FColor> Pal = PortraitPalette(ToF(Battle.units[i].name));
-		if (Pal.Num() == 0) continue;
-		for (int32 c = 0; c < Pal.Num() && c < N; ++c) Texels[i * N + c] = Pal[c];
-		UnitActors[i]->SetSpriteStencil(2 + i);
-		bAny = true;
-	}
-	if (!bAny) return;
-	PaletteTex = UTexture2D::CreateTransient(N, N, PF_B8G8R8A8);
-	if (!PaletteTex) return;
-	PaletteTex->SRGB = true;
-	PaletteTex->Filter = TF_Nearest;
-	PaletteTex->CompressionSettings = TC_VectorDisplacementmap;
-	FTexture2DMipMap& Mip = PaletteTex->GetPlatformData()->Mips[0];
-	void* Data = Mip.BulkData.Lock(LOCK_READ_WRITE);
-	FMemory::Memcpy(Data, Texels.GetData(), Texels.Num() * sizeof(FColor));
-	Mip.BulkData.Unlock();
-	PaletteTex->UpdateResource();
-	PixelMID->SetTextureParameterValue(TEXT("PaletteTex"), PaletteTex);
-	PixelMID->SetScalarParameterValue(TEXT("PaletteOn"), 1.f);
 }
 
 void ASFBattleManager::SpawnLightingRig()
@@ -1033,11 +1129,10 @@ void ASFBattleManager::SpawnLightingRig()
 		PS.FilmGrainIntensity = .22f;
 		if (UMaterialInterface* Toon = LoadObject<UMaterialInterface>(nullptr, *ToonPostProcessMaterial, nullptr, LOAD_NoWarn | LOAD_Quiet))
 			PS.WeightedBlendables.Array.Add(FWeightedBlendable(1.f, Toon));
-		// HD-2D: the units become outlined pixel-art sprites
+		// HD-2D: trees, rocks and crystals become outlined pixel art, to sit with the character sprites
 		if (UMaterialInterface* Pixel = SFMaterials::PixelUnits())
 		{
-			PixelMID = UMaterialInstanceDynamic::Create(Pixel, this);
-			PS.WeightedBlendables.Array.Add(FWeightedBlendable(1.f, PixelMID.Get()));
+			PS.WeightedBlendables.Array.Add(FWeightedBlendable(1.f, Pixel));
 		}
 	}
 }
@@ -1120,7 +1215,7 @@ void ASFBattleManager::StartNextTurn()
 	Battle.BeginTurn(U);
 	bMoved = bActed = false;
 	bFacingChosen = false;
-	bStatus = false;
+	Status.bOpen = false;
 	Preview = FSFPreview();
 	if (ASFCameraPawn* Cam = CameraPawn()) Cam->FocusOn(UnitWorld(Active));
 
@@ -1180,7 +1275,7 @@ void ASFBattleManager::OpenMenu()
 	State = ESFState::Menu;
 	bSubMenu = false;
 	MenuDepth = 0;
-	bStatus = false;
+	Status.bOpen = false;
 	MenuTitle = ToF(U.name);
 	Menu.Reset();
 	Menu.Add({TEXT("Move"), TEXT(""), TEXT("move"), !bMoved});
@@ -1256,7 +1351,7 @@ void ASFBattleManager::BeginFacing()
 	const sf::Unit& U = Battle.units[Active];
 	State = ESFState::SelectFacing;
 	bSubMenu = false;
-	bStatus = false;
+	Status.bOpen = false;
 	Menu.Reset();
 	MoveSet.Reset();
 	RangeSet.Reset();
@@ -1523,7 +1618,7 @@ void ASFBattleManager::Execute(int32 CasterIdx, const sf::Resolved& Ab, int32 Tx
 			if (H.heal) { if (bAlly) Results.Healed += H.amount; }
 			else (bAlly ? Results.Taken : Results.Dealt) += H.amount;
 		}
-		if (H.miss) { AddFloater(H.unit, TEXT("MISS"), MissColor); Sfx(TEXT("miss"), .8f); }
+		if (H.miss) { UnitActors[H.unit]->Dodge(); AddFloater(H.unit, TEXT("MISS"), MissColor); Sfx(TEXT("miss"), .8f); }
 		else if (H.buff) { AddFloater(H.unit, TEXT("PROTECT"), BuffColor); Sfx(TEXT("buff")); }
 		else if (H.heal) { AddFloater(H.unit, FString::Printf(TEXT("+%d"), H.amount), HealColor); Sfx(TEXT("heal")); }
 		else
@@ -1598,7 +1693,7 @@ void ASFBattleManager::FinishTurn()
 	bFacingChosen = false;
 	if (U.alive) UnitActors[Active]->SetFacing(U.fx, U.fz);
 	Preview = FSFPreview();
-	bStatus = false;
+	Status.bOpen = false;
 	MoveSet.Reset();
 	RangeSet.Reset();
 	AoeSet.Reset();
@@ -1678,7 +1773,7 @@ void ASFBattleManager::MenuSelect(int32 Index)
 void ASFBattleManager::MenuMove(int32 Delta)
 {
 	if (State == ESFState::SelectFacing) { FacingRotate(Delta); return; }
-	if (State != ESFState::Menu || Menu.Num() == 0 || bStatus) return;
+	if (State != ESFState::Menu || Menu.Num() == 0 || Status.bOpen) return;
 	const int32 Was = MenuSel;
 	for (int32 n = 0; n < Menu.Num(); ++n)
 	{
@@ -1690,7 +1785,7 @@ void ASFBattleManager::MenuMove(int32 Delta)
 
 void ASFBattleManager::MenuHover(int32 Index)
 {
-	if (State == ESFState::Menu && !bStatus && Menu.IsValidIndex(Index) && Menu[Index].bEnabled && Index != MenuSel)
+	if (State == ESFState::Menu && !Status.bOpen && Menu.IsValidIndex(Index) && Menu[Index].bEnabled && Index != MenuSel)
 	{
 		MenuSel = Index;
 		Sfx(TEXT("menu_move"));
@@ -1700,14 +1795,18 @@ void ASFBattleManager::MenuHover(int32 Index)
 void ASFBattleManager::MenuConfirm()
 {
 	if (State == ESFState::SelectFacing) { Sfx(TEXT("menu_confirm")); ConfirmFacing(); return; }
-	if (State == ESFState::Menu && bStatus) { Sfx(TEXT("menu_cancel")); bStatus = false; return; }
 	if (State != ESFState::Menu || !Menu.IsValidIndex(MenuSel) || !Menu[MenuSel].bEnabled) return;
 	Sfx(TEXT("menu_confirm"));
 	const FString A = Menu[MenuSel].Action;
 	if (A == TEXT("move")) BeginMove();
 	else if (A == TEXT("act")) OpenAct();
 	else if (A == TEXT("wait")) BeginFacing();
-	else if (A == TEXT("status")) bStatus = true;
+	else if (A == TEXT("status"))
+	{
+		Status = FSFStatusScreen();
+		Status.bOpen = true;
+		Status.Unit = Active;
+	}
 	else if (A == TEXT("attack")) BeginTarget("attack");
 	else if (A == TEXT("skills")) OpenMagic();
 	else if (A.StartsWith(TEXT("ab:"))) BeginTarget(std::string(TCHAR_TO_UTF8(*A.Mid(3))));
@@ -1728,7 +1827,6 @@ void ASFBattleManager::Cancel()
 	{
 		if (State != WasState || MenuDepth != WasDepth) Sfx(TEXT("menu_cancel"));
 	};
-	if (State == ESFState::Menu && bStatus) { bStatus = false; Sfx(TEXT("menu_cancel")); return; }
 	if (State == ESFState::SelectMove) OpenMenu();
 	else if (State == ESFState::SelectTarget)
 	{
@@ -1770,6 +1868,9 @@ void ASFBattleManager::Tick(float DeltaSeconds)
 	SpellFX.Tick(DeltaSeconds);
 	TickFields(DeltaSeconds);
 	SceneAge += DeltaSeconds;
+	Status.Age += DeltaSeconds;
+	Status.UnitAge += DeltaSeconds;
+	UpdateMoods();
 
 	for (int32 i = Timers.Num() - 1; i >= 0; --i)
 	{

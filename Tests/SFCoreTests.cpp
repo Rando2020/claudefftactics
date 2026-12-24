@@ -520,6 +520,61 @@ static void TestStages()
 	}
 }
 
+static void TestEquipment()
+{
+	const std::vector<Stage>& st = Stages();
+	Battle b = Battle::FromStage(st[0], 5);
+	Unit& ald = U(b, "Aldric");
+	EXPECT(ald.hpMax == 46 && ald.pa == 13 && ald.def == 7 && ald.move == 4, "the starting outfit adds up to the class table");
+	EXPECT(ald.base.pa == 10, "bare stats exclude the sword");
+	for (const Unit& u : b.units)
+		for (int k = 0; k < SLOTS; ++k)
+		{
+			const Item* it = FindItem(u.gear[k]);
+			EXPECT(it && static_cast<int>(it->slot) == k && Battle::CanEquip(u, *it), "everyone starts with something wearable in every slot");
+		}
+	std::string old;
+	EXPECT(Battle::Equip(ald, 0, "lionheart", &old) && old == "squire_sword", "swapping returns the old sword");
+	EXPECT(ald.pa == 15 && ald.hpMax == 50 && ald.hp == 46, "new sword: stronger, more max HP, no free healing");
+	EXPECT(!Battle::Equip(ald, 0, "tidecaller") && ald.gear[0] == "lionheart", "a knight can't wield a staff");
+	EXPECT(!Battle::Equip(ald, 1, "lionheart"), "a sword isn't a hat");
+	EXPECT(Battle::Equip(ald, 3, "") && ald.hpMax == 47, "a slot can be left empty");
+	ald.hp = ald.hpMax;
+	Battle::Equip(ald, 2, "");
+	EXPECT(ald.hp == ald.hpMax && ald.hpMax == 39, "HP never exceeds the new maximum");
+
+	// ground effects
+	Battle f = Battle::FromStage(st[1], 5);
+	Unit& s = U(f, "Seren");
+	for (Unit& u : f.units) if (u.name != "Seren") u.alive = false;
+	Put(s, 2, 5);
+	for (int z = 0; z < D; ++z) for (int x = 0; x < W; ++x) f.tiles[z][x].field = Field::None;
+	for (int x = 3; x <= 8; ++x) f.Paint(x, 5, Field::Ice, 99, 0, Team::Enemy);
+	bool far = false;
+	for (const Step& q : f.Reachable(s)) far |= q.x > 2 + s.move;
+	EXPECT(far, "ice carries Seren past her Move");
+	Battle::Equip(s, 3, "frost_greaves");
+	far = false;
+	bool near = false;
+	for (const Step& q : f.Reachable(s)) { far |= q.x > 2 + s.move; near |= q.x == 3 && q.z == 5; }
+	EXPECT(!far && near, "Frostspike Greaves: walk on ice like ground");
+	f.Paint(3, 4, Field::Fire, 99, 6, Team::Enemy);
+	Battle::Equip(s, 3, "cinder_boots");
+	const int hp = s.hp;
+	EXPECT(f.MoveUnit(s, {{2, 4}, {3, 4}}).fireDamage == 0 && f.TickStatus(s).fireDamage == 0 && s.hp == hp, "Cinder Boots: fire doesn't hurt");
+
+	// carrying it to the next battle
+	PartyGear g = StartingGear();
+	Battle c = Battle::FromStage(st[0], 6);
+	Battle::Equip(U(c, "Aldric"), 0, "lionheart");
+	c.CollectGear(g);
+	EXPECT(g.worn.size() == 3 && !g.worn.count("Morg"), "only the party's gear is kept");
+	Battle n = Battle::FromStage(st[1], 6, nullptr, &g);
+	EXPECT(U(n, "Aldric").gear[0] == "lionheart" && U(n, "Aldric").hp == U(n, "Aldric").hpMax, "Lionheart comes along, at full HP");
+	for (const Stage& sg : st) for (const std::string& id : sg.loot) EXPECT(FindItem(id), "loot exists");
+	for (const std::string& id : g.bag) EXPECT(FindItem(id), "starting bag exists");
+}
+
 int main()
 {
 	TestMap();
@@ -536,6 +591,7 @@ int main()
 	TestAIAndFields();
 	TestSimulations();
 	TestStages();
+	TestEquipment();
 	std::printf("%d passed, %d failed\n", g_pass, g_fail);
 	return g_fail ? 1 : 0;
 }
