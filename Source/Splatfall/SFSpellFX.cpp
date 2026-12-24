@@ -1,7 +1,7 @@
 #include "SFSpellFX.h"
-#include "CanvasItem.h"
+#include "SFArt.h"
 #include "Engine/Canvas.h"
-#include "RenderUtils.h"
+#include "Engine/Texture2D.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
 #include "Materials/MaterialInstanceDynamic.h"
@@ -104,6 +104,7 @@ void FSFSpellFX::Init(AActor* InOwner, USFSplatComponent* InSplats, APostProcess
 		}
 	}
 	Splats = InSplats;
+	if (!IsRunningDedicatedServer()) SFArt::Panel(TEXT("SpellFX/CastBrush"));
 	PPV = InPPV;
 	ShakeFn = MoveTemp(InShake);
 	if (UWorld* W = Owner ? Owner->GetWorld() : nullptr)
@@ -283,11 +284,15 @@ void FSFSpellFX::Glyph(const FVector3f& C, float Radius, const FLinearColor& Col
 	}
 }
 
-// Draw tapered brush strokes at display resolution after scene lighting and depth of field.
-// Normalized coordinates keep the character's silhouette open as the camera moves.
+// Both layers follow the same simulation clock. Each drawing has its own gutter
+// and registration point in the 1536 x 1024 hand-painted sheet.
 void FSFSpellFX::DrawCastArt(UCanvas& Canvas) const
 {
 	using V = FVector2D;
+	constexpr int32 X[] = {0, 260, 510, 760, 1007, 1281, 1536};
+	constexpr int32 Y[] = {0, 252, 496, 735, 1024};
+	constexpr int32 CenterX[] = {138, 386, 635, 889, 1147, 1407};
+	constexpr int32 CenterY[] = {142, 374, 614, 859};
 	for (const FCastArt& Art : CastArt)
 	{
 		const float Age = Now - Art.Start;
@@ -296,80 +301,41 @@ void FSFSpellFX::DrawCastArt(UCanvas& Canvas) const
 		const FVector Head = Canvas.Project(FVector(Up(Art.Feet, Art.Height)) * 100.);
 		if (Foot.Z <= 0. || Head.Z <= 0.) continue;
 		const float H = FMath::Clamp(float(Foot.Y - Head.Y), .055f * Canvas.ClipY, .36f * Canvas.ClipY);
-		const V Origin(Head.X, Head.Y + H * .48f);
+		if (Head.X < -H || Head.X > Canvas.ClipX + H || Foot.Y < 0. || Head.Y > Canvas.ClipY + H) continue;
 		const float U = FMath::Min(1.f, Age / Art.Duration);
-		const float Release = FMath::Max(0.f, (Age - Art.Duration) / .14f);
-		const float Open = 1.f - FMath::Square(1.f - FMath::Min(1.f, U * 2.4f));
-		const float Scale = H * (.68f + .32f * Open + .24f * Release);
-		const float Alpha = Open * (1.f - Release);
-		const float Peak = FMath::Max3(Art.Tint.R, Art.Tint.G, Art.Tint.B);
-		FLinearColor Dye = Art.Tint / FMath::Max(Peak, .001f);
-		Dye.A = Alpha;
-		const FLinearColor Paper(1.f, .96f, .78f, Alpha);
-		const FLinearColor Edge(.055f, .018f, .065f, Alpha * .83f);
-		TArray<FCanvasUVTri> Tris;
-		Tris.Reserve(560);
-		auto Tri = [&](V A, V B, V C, FLinearColor Col) {
-			FCanvasUVTri& Face = Tris.AddDefaulted_GetRef();
-			Face.V0_Pos = Origin + A * Scale;
-			Face.V1_Pos = Origin + B * Scale;
-			Face.V2_Pos = Origin + C * Scale;
-			Face.V0_Color = Face.V1_Color = Face.V2_Color = Col;
-			Face.V0_UV = Face.V1_UV = Face.V2_UV = V::ZeroVector;
-		};
-		auto Brush = [&](V A, V B, V C, float Width, FLinearColor Col) {
-			V PrevL = A, PrevR = A;
-			for (int32 J = 1; J <= 12; ++J)
-			{
-				const float T = J / 12.f;
-				const V P = A * ((1-T)*(1-T)) + B * (2*T*(1-T)) + C * (T*T);
-				const V Tangent = (B-A)*(1-T) + (C-B)*T;
-				const V N = V(-Tangent.Y, Tangent.X).GetSafeNormal() * (4*T*(1-T)*Width);
-				Tri(PrevL, PrevR, P+N, Col);
-				Tri(PrevR, P-N, P+N, Col);
-				PrevL = P+N;
-				PrevR = P-N;
-			}
-		};
-		auto Star = [&](V P, float R) {
-			for (int32 K = 0; K < 4; ++K)
-			{
-				const float A = K * UE_HALF_PI;
-				const V Tip(FMath::Cos(A), FMath::Sin(A));
-				const V Side(-Tip.Y, Tip.X);
-				Tri(P-Side*R*.32, P+Side*R*.32, P+Tip*R*1.25, Dye);
-				Tri(P-Side*R*.18, P+Side*R*.18, P+Tip*R, Paper);
-			}
-		};
-		const bool Cleric = Art.Job == TEXT("cleric");
-		const bool Knight = Art.Job == TEXT("knight");
-		const bool Hexer = Art.Job == TEXT("hexer");
-		for (float S : {-1.f, 1.f})
+		const float Release = FMath::Clamp((Age - Art.Duration) / .14f, 0.f, 1.f);
+		const float Alpha = .65f * FMath::SmoothStep(0.f, .16f, U) * (1.f - Release);
+		const float Open = 1.f - FMath::Square(1.f - U);
+		// At close zoom the caster can stand against the upper screen edge.
+		// Sweep the rune beside the shoulder before it runs out of headroom.
+		const float Side = 1.f - FMath::SmoothStep(1.05f, 1.65f, float(Head.Y) / H);
+		const float Sign = Head.X > Canvas.ClipX*.5 ? -1.f : 1.f;
+		const V Crest(Head.X + Sign*H*.94*FMath::Sin(Side*UE_HALF_PI),
+			Head.Y + H*(.06 - 1.05*FMath::Cos(Side*UE_HALF_PI)));
+		if (Art.Rune.IsValid())
 		{
-			// Split quills, shield chevrons, hooked crescents or swept flame blades.
-			for (int32 I = 0; I < Art.Rank; ++I)
-			{
-				const float Lift = .22f * U + .09f * FMath::Sin(U * PI);
-				const V Root(S*(.235+.048*I), .36-.018*I);
-				const V Bend(S*((Hexer ? .82 : Cleric ? .43 : Knight ? .53 : .66)+.12*I), .16-.055*I-Lift);
-				const V Tip(S*(Cleric ? .65+.13*I : Knight ? .47+.095*I : Hexer ? .29+.13*I : .35+.16*I),
-					-.29-.12*I-Lift);
-				const float W = (.024f - I*.005f) * (1.f + .42f*Release);
-				Brush(Root, Bend, Tip, W*1.42f, Edge);
-				Brush(Root, Bend, Tip, W, Dye);
-				Brush(Root, Bend, Tip, W*.38f, Paper);
-				Star(Tip, .029f+.016f*U);
-			}
-			for (int32 I = 0; I <= Art.Rank; ++I)
-			{
-				const float T = FMath::Frac(.82f*U + I*.31f + S*.07f + 1.f);
-				Star(V(S*(.38+.29*FMath::Sin(T*PI)), .42-T*.96), .038f*FMath::Sin(T*PI));
-			}
+			Art.Rune->SetScalarParameterValue(TEXT("Progress"), U);
+			Art.Rune->SetScalarParameterValue(TEXT("Opacity"), Alpha);
+			const float D = H * (.46f + Art.Rank*.10f) * (.75f + .25f*Open + .22f*Release);
+			const V Corner(FMath::Clamp(Crest.X - .5*D, 0., FMath::Max(0., double(Canvas.ClipX - D))),
+				FMath::Clamp(Crest.Y - .5*D, 0., FMath::Max(0., double(Canvas.ClipY - D))));
+			Canvas.K2_DrawMaterial(Art.Rune.Get(), Corner, V(D,D), V::ZeroVector);
 		}
-		Star(V(0., -1.02-.065*U), (.043f+.013f*Art.Rank)*(1.f+Release));
-		FCanvasTriangleItem Item(Tris, GWhiteTexture);
-		Item.BlendMode = SE_BLEND_Translucent;
-		Canvas.DrawItem(Item);
+		if (UTexture2D* Sheet = SFArt::Panel(TEXT("SpellFX/CastBrush")))
+		{
+			const int32 Row = Art.Row;
+			const int32 Frame = Release > 0.f ? 5 : FMath::Min(4, int32(U * (4.6f + .38f * Art.Rank)));
+			const float Pixel = H * (1.02f + .19f*Art.Rank + .15f*Release) / 256.f;
+			const V Anchor(Head.X, Head.Y + H*(.61 - .20*Open - .18*Release));
+			const V Start(X[Frame]+3, Y[Row]+3);
+			const V Size = V(X[Frame+1]-3, Y[Row+1]-3) - Start;
+			const V Offset = Start - V(CenterX[Frame], CenterY[Row]);
+			const V SheetSize(1536,1024);
+			const FLinearColor Dye = Art.Tint / FMath::Max(.01f, Art.Tint.GetMax());
+			FLinearColor Paint = FMath::Lerp(FLinearColor::White, Dye, .38f);
+			Paint.A = Alpha;
+			Canvas.K2_DrawTexture(Sheet, Anchor + Offset*Pixel, Size*Pixel, Start/SheetSize, Size/SheetSize, Paint);
+		}
 	}
 }
 
@@ -447,7 +413,19 @@ float FSFSpellFX::Charge(float T, const FSFFxCast& C, const FSplatRamp& Rmp, con
 {
 	ChargeSeconds = Dur;
 	const int32 Rank = FMath::Clamp(C.Lv, 1, 3);
-	CastArt.Add({C.CasterFeet, C.CasterH, Now + T, Dur, GlyphCol, C.CasterClass, Rank});
+	if (CastArt.Num() < 4 && !IsRunningDedicatedServer())
+	{
+		const int32 Row = C.CasterClass == TEXT("cleric") ? 1 : C.CasterClass == TEXT("hexer") ? 2 :
+			C.CasterClass == TEXT("knight") ? 3 : 0;
+		FCastArt& Art = CastArt.Add_GetRef({C.CasterFeet, C.CasterH, Now + T, Dur, GlyphCol, Row, Rank, {}});
+		if (UMaterialInterface* Master = SFMaterials::CastRune())
+		{
+			Art.Rune.Reset(UMaterialInstanceDynamic::Create(Master, Owner));
+			Art.Rune->SetScalarParameterValue(TEXT("ClassRow"), float(Row));
+			Art.Rune->SetScalarParameterValue(TEXT("Rank"), float(Rank));
+			Art.Rune->SetVectorParameterValue(TEXT("Tint"), GlyphCol);
+		}
+	}
 	const FVector3f Palm = C.Hand(C.Target);
 	const bool Flame = C.Id == TEXT("fireball");
 	const bool Arc = C.Id == TEXT("chain");

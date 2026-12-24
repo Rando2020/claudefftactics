@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "UObject/StrongObjectPtr.h"
 
 class AActor;
 class APostProcessVolume;
@@ -144,8 +145,8 @@ private:
 		FVector3f Feet;
 		float Height, Start, Duration;
 		FLinearColor Tint;
-		FString Job;
-		int32 Rank;
+		int32 Row, Rank;
+		TStrongObjectPtr<class UMaterialInstanceDynamic> Rune;
 	};
 	TArray<FCastArt> CastArt;
 	float ChargeSeconds = 0.f;
