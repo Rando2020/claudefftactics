@@ -218,6 +218,44 @@ static bool Has(const std::vector<Step>& v, int x, int z)
 	return false;
 }
 
+static void TestWhiteMagic()
+{
+	Battle b = FlatBoard();
+	auto& lys = U(b,"Lys");
+	auto& ally = U(b,"Aldric");
+	auto& foe = U(b,"Snik");
+	Put(lys,2,5); Put(ally,4,5); Put(foe,5,5);
+	lys.mp = lys.mpMax = 150;
+	lys.job.learned["sunthread"] = 1;
+	ally.hp = 5;
+	foe.hp = foe.hpMax = 150;
+	auto ignite = [&](int x) { EXPECT(b.Paint(x,5,Field::Fire,2,3,foe.team),"fixture fire"); };
+	ignite(4); ignite(5);
+	auto heal = b.Perform(lys,b.AbFor(lys,"renewal"),4,5);
+	EXPECT(ally.hp>5 && heal.fields.size()==1 && b.FieldAt(4,5)==Field::None,"renewal heals and quenches allied ground");
+	EXPECT(b.FieldAt(5,5)==Field::Fire,"renewal leaves enemy ground burning");
+	auto hit = b.Perform(lys,b.AbFor(lys,"sunlance"),5,5);
+	EXPECT(foe.hp<150 && hit.fields.size()==1 && b.FieldAt(5,5)==Field::Holy,"light converts fire on hit");
+	b.EndTurn(lys,false,true);
+	EXPECT(b.tiles[5][5].fieldTurns==HOLY_TURNS,"new blessing survives caster turn");
+	for (int i=0;i<HOLY_TURNS;++i) b.AgeFields();
+	EXPECT(b.FieldAt(5,5)==Field::None,"temporary blessing expires");
+	b.Perform(lys,b.AbFor(lys,"sunlance"),5,5);
+	EXPECT(b.FieldAt(5,5)==Field::None,"no consecration without fire");
+	const auto thread = b.AbFor(lys,"sunthread");
+	for (int i=0; i<4; ++i)
+	{
+		ally.st.barrier=0;
+		ally.st.burn=i&1;
+		if (i&2) ignite(4);
+		b.Perform(lys,thread,4,5);
+		EXPECT(ally.st.barrier==(i ? 8 : 4) && !ally.st.burn && b.FieldAt(4,5)==Field::None,"thread consumes either or both fires once");
+	}
+	b.Paint(4,5,Field::Holy,LASTING,3,lys.team);
+	b.Perform(lys,b.AbFor(lys,"sanctuary"),4,5);
+	EXPECT(ally.st.protect && b.tiles[5][4].fieldTurns==LASTING,"sanctuary preserves permanent holy tiles");
+}
+
 static void TestStormSpells()
 {
 	Battle b = FlatBoard();
@@ -1310,6 +1348,7 @@ int main()
 	TestWhiteMastery();
 	TestKnightPaths();
 	TestStatusesAndTurns();
+	TestWhiteMagic();
 	TestStormSpells();
 	TestFireballSquare();
 	TestFieldsPainting();

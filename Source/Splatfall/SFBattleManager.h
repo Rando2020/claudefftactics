@@ -217,6 +217,8 @@ public:
 	FVector TileTop(int32 X, int32 Z) const;
 
 	// ---- read by ASFHUD
+	TArray<FVector3f> WhiteTiles;
+	FLinearColor WhiteColor = FLinearColor::White;
 	TArray<FIntPoint> StormRoute;
 	bool bIceRoute = false;
 	const sf::Battle& GetBattle() const { return Battle; }
@@ -333,6 +335,7 @@ private:
 #if !UE_BUILD_SHIPPING
 	TSharedPtr<sf::Battle> LabFireBoard;
 	int32 LabFireAge = 0;
+	void TestCombatWhite();
 	void TestCombatStorm();
 	void TestCombatFireball();
 #endif

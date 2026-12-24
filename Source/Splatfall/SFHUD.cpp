@@ -378,6 +378,7 @@ void ASFHUD::DrawHUD()
 	if (M->Lab.Active)
 	{
 		const auto& FX = M->Lab;
+		DrawWhiteTiles(M);
 		if (FX.HideUI) return;
 		const float WidthPx = Canvas->ClipX, HeightPx = Canvas->ClipY;
 		const float K = FMath::Min(UIScale, WidthPx / 1480.f);
@@ -497,10 +498,33 @@ void ASFHUD::DrawHUD()
 }
 
 // ------------------------------------------------------------------ overhead numbers and bars, damage numbers
+void ASFHUD::DrawWhiteTiles(ASFBattleManager* M)
+{
+	const float s=UIScale;
+	for (const FVector3f& Cell : M->WhiteTiles)
+	{
+		const FVector Center = FVector(Cell)*100.+FVector(0,0,5);
+		for (int X : {-1,1}) for (int Y : {-1,1})
+		{
+			const FVector Corner = Center+FVector(X,Y,0)*(.43*M->TileSize);
+			const FVector A = Project(Corner);
+			if (A.Z<=0) continue;
+			for (auto Delta : {FVector(X,0,0),FVector(0,Y,0)})
+			{
+				const FVector End = Project(Corner-Delta*(.23*M->TileSize));
+				DrawLine(A.X,A.Y,End.X,End.Y,Ink,6*s);
+				DrawLine(A.X,A.Y,End.X,End.Y,M->WhiteColor,3*s);
+			}
+		}
+	}
+}
+
 void ASFHUD::DrawWorldOverlays(ASFBattleManager* M)
 {
 	const sf::Battle& B = M->GetBattle();
 	const float s = UIScale;
+	TArray<FBox2D,TInlineAllocator<24>> Occupied;
+	DrawWhiteTiles(M);
 	const FLinearColor RouteTint = M->bIceRoute ? FLinearColor(.26f,.91f,1.f) : FLinearColor(.80f,.45f,1.f);
 	TArray<FVector,TInlineAllocator<8>> Marks;
 	for (int32 I=0; I<M->StormRoute.Num(); ++I)
@@ -573,6 +597,8 @@ void ASFHUD::DrawWorldOverlays(ASFBattleManager* M)
 		if (U.st.slow > 0) StatusTags += TEXT("Slow ");
 		if (U.st.protect > 0) StatusTags += TEXT("Protect ");
 		if (U.st.regen > 0) StatusTags += TEXT("Regen ");
+		const float TagWidth = StatusTags.IsEmpty() ? 0.f : Measure(StatusTags,Sans(),15.f*s).X;
+		Occupied.Emplace(FVector2D(BarX-44*s,BarY-48*s),FVector2D(BarX+FMath::Max(BarW,TagWidth)+6*s,BarY+20*s));
 		if (!StatusTags.IsEmpty()) Txt(StatusTags, BarX, BarY - 24.f * s, Sans(), 15.f * s, Gold);
 		if (i == M->GetActive() && M->GetState() != ESFState::Animating)
 		{
@@ -599,6 +625,10 @@ void ASFHUD::DrawWorldOverlays(ASFBattleManager* M)
 			if (Mv.bSlide) Chip(TEXT("Slides on ice"), FLinearColor(.65f, .9f, 1.f));
 		}
 	}
+	// Keep the combat log, turn order and unit panels outside the bounce envelope.
+	Occupied.Emplace(FVector2D(0,0),FVector2D(Canvas->ClipX,120*s));
+	Occupied.Emplace(FVector2D(0,0),FVector2D(124*s,Canvas->ClipY));
+	Occupied.Emplace(FVector2D(0,Canvas->ClipY-264*s),FVector2D(Canvas->ClipX,Canvas->ClipY));
 	// damage numbers bounce once and settle
 	for (const FSFFloater& F : M->GetFloaters())
 	{
@@ -607,10 +637,43 @@ void ASFHUD::DrawWorldOverlays(ASFBattleManager* M)
 		const float T = F.Age;
 		const float Bounce = T < .28f ? FMath::Sin(T / .28f * UE_PI) * 34.f : T < .45f ? FMath::Sin((T - .28f) / .17f * UE_PI) * 9.f : 0.f;
 		const float A = T < 1.f ? 1.f : FMath::Max(0.f, 1.f - (T - 1.f) / .3f);
-		const float Px = 46.f * s;
-		const float Tw = Measure(F.Text, Serif(), Px).X;
-		Outlined(F.Text, P.X - Tw * .5f, P.Y - 40 * s - Bounce * s, Serif(), Px, WithA(F.Color, A));
-		if (!F.Sub.IsEmpty()) Outlined(F.Sub, P.X - Tw * .5f, P.Y - 62 * s - Bounce * s, Serif(), 22.f * s, FLinearColor(1.f, .84f, .5f, A));
+		const float Px = (F.Text.Len()>5 ? 30.f : M->GetFloaters().Num()>2 ? 40.f : 46.f)*s;
+		const FVector2D MainSize = Measure(F.Text,Serif(),Px);
+		const FVector2D SubSize = F.Sub.IsEmpty() ? FVector2D::ZeroVector : Measure(F.Sub,Serif(),22*s);
+		const double Width = FMath::Max(MainSize.X,SubSize.X)+12*s;
+		const double Height = MainSize.Y+SubSize.Y+48*s;
+		// Reserve the entire bounce, including critical labels, before placing the next number.
+		const double Left = FMath::Clamp(P.X-Width*.5,0.,FMath::Max(0.,Canvas->ClipX-Width));
+		const double Top = FMath::Clamp(P.Y-Height-64*s,0.,FMath::Max(0.,Canvas->ClipY-Height));
+		FVector2D Slot(Left,Top);
+		double Best = TNumericLimits<double>::Max();
+		auto TrySlot = [&](double X,double Y) {
+			if (X<0 || Y<0 || X+Width>Canvas->ClipX || Y+Height>Canvas->ClipY) return;
+			const double Score = FMath::Square(X-Left)+FMath::Square(Y-Top);
+			if (Score>=Best) return;
+			const FBox2D Box(FVector2D(X,Y),FVector2D(X+Width,Y+Height));
+			for (const auto& Other : Occupied) if (Box.Intersect(Other)) return;
+			Slot = Box.Min;
+			Best = Score;
+		};
+		TrySlot(Left,Top);
+		if (Best>0)
+			for (const auto& Other : Occupied)
+			{
+				TrySlot(Left,Other.Min.Y-Height-1);
+				TrySlot(Left,Other.Max.Y+1);
+				TrySlot(Other.Min.X-Width-1,Top);
+				TrySlot(Other.Max.X+1,Top);
+			}
+		if (Best==TNumericLimits<double>::Max())
+			for (double Y=0; Y+Height<=Canvas->ClipY; Y+=Height+1)
+				for (double X=0; X+Width<=Canvas->ClipX; X+=Width+1) TrySlot(X,Y);
+		if (Best==TNumericLimits<double>::Max()) continue;
+		Occupied.Emplace(Slot,Slot+FVector2D(Width,Height));
+		const float Center = Slot.X+Width*.5;
+		const float Y = Slot.Y+(40-Bounce)*s;
+		Outlined(F.Text,Center-MainSize.X*.5f,Y+SubSize.Y,Serif(),Px,WithA(F.Color,A));
+		if (!F.Sub.IsEmpty()) Outlined(F.Sub,Center-SubSize.X*.5f,Y,Serif(),22*s,FLinearColor(1.f,.84f,.5f,A));
 	}
 }
 

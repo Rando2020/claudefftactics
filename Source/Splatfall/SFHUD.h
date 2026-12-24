@@ -55,6 +55,7 @@ private:
 	void DrawCommandMenu(ASFBattleManager* M);
 	void DrawStatus(ASFBattleManager* M);
 	void DrawFacing(ASFBattleManager* M);
+	void DrawWhiteTiles(ASFBattleManager* M);
 	void DrawWorldOverlays(ASFBattleManager* M);
 	void DrawBubble(ASFBattleManager* M);
 	void DrawKeys(ASFBattleManager* M);
