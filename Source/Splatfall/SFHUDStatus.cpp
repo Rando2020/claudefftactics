@@ -207,12 +207,12 @@ void ASFHUD::DrawStatus(ASFBattleManager* M)
 			const auto& R=Rows[I];
 			const float Y=(274+(I-First)*70)*s;
 			const bool Pick=I==St.Row;
-			const auto Ink=St.Academy==1?ClassColor(R.id):Cc;
-			DrawRect(WithA(Ink,Pick?.31f:.085f),Xp(650),Y,1190*s,63*s);
+			const auto RowInk=St.Academy==1?ClassColor(R.id):Cc;
+			DrawRect(WithA(RowInk,Pick?.31f:.085f),Xp(650),Y,1190*s,63*s);
 			if (Pick) DrawRect(WithA(Gold,.75f+.2f*FMath::Sin(HudTime*4)),Xp(650),Y,5*s,63*s);
 			const std::string Symbol=St.Academy==1?(R.id=="knight"?"guard":R.id=="mage"?"fireball":"renewal"):sf::ElementFX(R.id);
 			if (UTexture2D* Icon=AbilityIcon(ToStr(Symbol),1)) Tex(Icon,Xp(671),Y+6*s,50*s,50*s,FLinearColor::White);
-			else Diamond(Xp(696),Y+31*s,10*s,Pick?Gold:Ink);
+			else Diamond(Xp(696),Y+31*s,10*s,Pick?Gold:RowInk);
 			Txt(ToStr(R.label),Xp(745),Y+11*s,Sf,31*s,Pick?Gold:Parch);
 			TxtRight(ToStr(R.state),Xp(1808),Y+14*s,Sans(),24*s,R.enabled?Gold:Grey);
 			HitBox(500+I,Xp(650),Y,1190*s,63*s);
