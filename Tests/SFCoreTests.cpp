@@ -963,6 +963,84 @@ static void TestWhiteMastery()
 	}
 }
 
+static void TestKnightPaths()
+{
+	Battle b=Battle::Demo();
+	auto& k=U(b,"Aldric");
+	auto& m=U(b,"Seren");
+	auto& l=U(b,"Lys");
+	auto& e=U(b,"Snik");
+	auto& g=U(b,"Grub");
+	for (auto& row : b.tiles) for (auto& t : row)
+	{
+		t.water=false; t.blocked=false; t.field=Field::None; t.h=0; t.grass=true; // fire needs grass
+	}
+	for (auto& u : b.units)
+	{
+		u.hp=u.hpMax=800; u.mp=u.mpMax=200; u.job.jp=210;
+		if (&u!=&k && &u!=&m && &u!=&l && &u!=&e && &u!=&g) u.alive=false;
+	}
+	Put(k,3,4); Put(e,4,4); Put(g,5,4); Put(l,3,5); Put(m,3,3);
+	EXPECT(!b.Learn(k,"earthbreaker") && !b.Learn(k,"aegis") && !b.Learn(k,"sleet"),"knight prerequisites");
+	EXPECT(!b.Learn(m,"guard") && !b.Learn(l,"onslaught"),"no cross-job purchases");
+	EXPECT(b.Learn(k,"shockwave") && b.Learn(k,"guard") && b.Learn(k,"bulwark"),"vanguard guardian link");
+	EXPECT(b.Learn(k,"earthbreaker") && b.Learn(k,"bastion") && !b.Learn(k,"prismatic"),"hybrid choices");
+	EXPECT(b.Learn(k,"runeblade") && b.Learn(k,"aegis") && b.Learn(k,"onslaught") && b.Learn(k,"prismatic"),"finish paths");
+	EXPECT(k.job.jp==0 && b.AbFor(k,"leap").lv==1 && b.AbFor(k,"guard",1).mp==4,"cost and earlier moves");
+	EXPECT(!b.Concord(k,"fireball") && !b.Concord(k,"sanctuary"),"ally rank required");
+	for (const char* id : {"chain","fireball","frost"}) EXPECT(b.Learn(m,id) && b.Concord(k,id),"Seren links");
+	EXPECT(b.Learn(l,"sanctuary") && b.Concord(k,"sanctuary"),"Lys link");
+	auto cast=[&](const char* id,int x,int z){return b.Perform(k,b.AbFor(k,id),x,z);};
+	const auto quake=cast("earthbreaker",6,4);
+	EXPECT(quake.pushed.size()==2 && e.x==5 && g.x==6 && quake.mpReturned==2 && quake.jpEarned==10,"push farthest first, single rewards");
+	b.tiles[4][7].blocked=true;
+	EXPECT(cast("earthbreaker",6,4).pushed.empty() && e.x==5 && g.x==6,"no wall clipping");
+	b.tiles[4][7].blocked=false;
+	auto wave=b.AbFor(k,"shockwave",2); wave.hitMin=100; e.st.slow=g.st.slow=0;
+	b.Perform(k,wave,6,4);
+	EXPECT(e.st.slow==2 && g.st.slow==2,"chain II adds slow to Shockwave II");
+	Put(e,4,5); Put(g,6,4);
+	EXPECT(!cast("guard",4,4).jpEarned,"guard centered on caster only");
+	cast("guard",3,4);
+	EXPECT(k.st.cover==1 && l.st.protect==3 && l.st.regen==2 && e.st.protect==0,"Lys reinforces allied defenses");
+	auto strike=b.AbFor(e,"attack"); strike.hitMin=100;
+	const int hp=l.hp, khp=k.hp;
+	auto block=b.Perform(e,strike,3,5);
+	EXPECT(block.intercepted==l.id && k.hp<khp && l.hp==hp && !k.st.cover,"direct attack intercepted");
+	b.Perform(e,strike,3,5);
+	EXPECT(l.hp<hp,"cover exhausted");
+	cast("bastion",3,4);
+	EXPECT(k.st.cover==3 && l.st.protect==5 && !e.st.protect,"bastion protects allies only");
+	auto blast=b.Perform(e,b.AbFor(e,"fireball"),3,5);
+	EXPECT(blast.hits.size()>=2 && blast.intercepted<0 && k.st.cover==3,"no area interception");
+	b.BeginTurn(k);
+	EXPECT(!k.st.cover,"expires at knight turn");
+	l.alive=false; m.alive=false;
+	EXPECT(!b.Concord(k,"sanctuary") && !b.Concord(k,"frost"),"fallen partners disable links");
+	l.alive=true; m.alive=true;
+	Put(e,4,4); Put(g,5,4);
+	b.Paint(3,3,Field::Fire,6,3,k.team);
+	EXPECT(!b.AbFor(k,"runeblade",1).burn && b.AbFor(k,"runeblade",2).burn==3,"adjacent fire needs rank II");
+	const auto fire=cast("prismatic",4,4);
+	EXPECT(fire.hits.size()==2 && e.st.burn==3 && g.st.burn==3 && fire.fields.size()==1 && b.FieldAt(3,3)==Field::None,"fire prism consumes once, spares allies");
+	b.Paint(3,4,Field::None,0,0,k.team);
+	EXPECT(b.Paint(3,4,Field::Ice,7,0,k.team),"infusion source prepared");
+	auto frost=cast("runeblade",4,4);
+	EXPECT(frost.fields.size()==1 && e.st.slow==3 && b.FieldAt(3,4)==Field::None,"ice infusion");
+	b.Paint(3,4,Field::Ice,LASTING,0,k.team);
+	b.Paint(2,4,Field::Fire,6,2,e.team);
+	EXPECT(!b.BladeSource(k),"no permanent or hostile terrain consumption");
+	const auto xp=b.CollectXP();
+	Battle next=Battle::FromStage(Stages()[1],5,&xp);
+	auto& hero=U(next,"Aldric");
+	EXPECT(next.SpellLv(hero,"prismatic")==1 && next.Linked(hero,"guard") && next.Concord(hero,"chain"),"progress survives stage change");
+	for (const char* id : {"earthbreaker","bastion","prismatic"})
+	{
+		hero.job={}; hero.job.jp=110;
+		EXPECT(next.Learn(hero,ElementFX(id)) && next.Learn(hero,ElementFX(id)) && next.Learn(hero,id) && !hero.job.jp,"knight solo route");
+	}
+}
+
 int main()
 {
 	TestElementVariants();
@@ -974,6 +1052,7 @@ int main()
 	TestBattlefield();
 	TestMastery();
 	TestWhiteMastery();
+	TestKnightPaths();
 	TestStatusesAndTurns();
 	TestFieldsPainting();
 	TestCrossings();

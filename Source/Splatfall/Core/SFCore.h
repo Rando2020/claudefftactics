@@ -58,6 +58,8 @@ struct Status
 {
 	int burn = 0, burnDmg = 0;   // turns left, damage per tick
 	int prison = 0;
+	int cover = 0; // remaining interceptions until the knight's next turn
+	int coverRange = 0;
 	int slow = 0;                // turns left; halves speed
 	int protect = 0;             // turns left; damage taken x0.6
 	int regen = 0, regenAmt = 0; // turns left, heal per tick
@@ -175,6 +177,8 @@ struct ActionResult
 	std::vector<int> burned, slowed; // units that picked up a status
 	std::vector<FieldChange> fields;  // splat terrain painted, melted or put out
 	int jpEarned = 0, mpReturned = 0;
+	int intercepted = -1;
+	std::vector<int> pushed;
 };
 
 struct TickResult
@@ -313,6 +317,7 @@ public:
 
 	// abilities
 	int SpellLv(const Unit& u, const std::string& id) const;
+	const Tile* BladeSource(const Unit& u) const;
 	bool Concord(const Unit& u, const std::string& school) const;
 	bool Linked(const Unit& u, const std::string& element) const;
 	bool Prerequisite(const Unit& u, const std::string& id) const;

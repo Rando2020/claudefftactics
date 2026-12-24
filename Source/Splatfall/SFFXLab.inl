@@ -115,10 +115,11 @@ void ASFBattleManager::CastLab()
 	const auto& Ability = sf::Abilities().find(TCHAR_TO_UTF8(*Id))->second;
 	const auto& Level = Ability.levels[Lab.Rank - 1];
 	const FString School = ToF(sf::ElementFX(TCHAR_TO_UTF8(*Id)));
-	const bool Friendly = School == TEXT("renewal") || School == TEXT("sanctuary");
-	const bool Close = Id == TEXT("attack") || Id == TEXT("slam");
+	const bool Knight = School==TEXT("guard") || School==TEXT("runeblade");
+	const bool Friendly = School==TEXT("guard") || School == TEXT("renewal") || School == TEXT("sanctuary");
+	const bool Close = School==TEXT("runeblade") || Id == TEXT("attack") || Id == TEXT("slam");
 	const bool Enemy = Id == TEXT("hex") || Id == TEXT("voidbolt") || Id == TEXT("bomb") || Id == TEXT("slam");
-	const FString Job = Id == TEXT("slam") ? TEXT("brute") : Id == TEXT("bomb") ? TEXT("goblin")
+	const FString Job = Knight ? TEXT("knight") : Id == TEXT("slam") ? TEXT("brute") : Id == TEXT("bomb") ? TEXT("goblin")
 		: Enemy ? TEXT("hexer") : Friendly || School == TEXT("sunlance") ? TEXT("cleric")
 		: Close || Ability.line || Ability.leap ? TEXT("knight") : TEXT("mage");
 	int32 Source = 0;
@@ -132,11 +133,12 @@ void ASFBattleManager::CastLab()
 	if (sf::Battlefield(TCHAR_TO_UTF8(*Id))) Fx.Art = Id;
 	const bool Grand = sf::Ultimate(TCHAR_TO_UTF8(*Id));
 	if (Grand) Fx.Art = Id;
+	if (School==TEXT("runeblade")) Fx.Art = Lab.Rank==2 ? TEXT("frostedge") : TEXT("flameedge");
 	Fx.Lv = Grand ? 3 : Lab.Rank;
 	Fx.Aoe = Level.aoe >= 0 ? Level.aoe : Ability.aoe;
 	Fx.Tx = sf::W / 2;
 	Fx.Tz = sf::D / 2;
-	Fx.Cx = Fx.Tx - (Close ? 1 : 3);
+	Fx.Cx = School==TEXT("guard") ? Fx.Tx : Fx.Tx - (Close ? 1 : 3);
 	Fx.Cz = Fx.Tz;
 	Fx.CasterClass = ToF(Battle.units[Source].cls);
 	auto* CasterActor = UnitActors[Source].Get();
@@ -176,7 +178,15 @@ void ASFBattleManager::CastLab()
 	bFieldsDirty = true;
 	const bool Cluster = Lab.Formation == 2 && Fx.Aoe > 0 && !Ability.leap && Id != TEXT("slam");
 	const int32 CountWanted = Lab.Formation == 1 ? 1 : Cluster ? 4 : 1 + Level.chain + Level.pierce;
-	const int32 Wanted = (Id == TEXT("icewall") || Id == TEXT("beacon")) ? 0 : FMath::Min(UnitActors.Num() - 1, CountWanted);
+	const int32 Wanted = School==TEXT("guard") ? (Cluster ? 3 : 1) : (Id == TEXT("icewall") || Id == TEXT("beacon")) ? 0 : FMath::Min(UnitActors.Num() - 1, CountWanted);
+	if (School==TEXT("guard"))
+	{
+		auto& Self = Fx.Hits.AddDefaulted_GetRef();
+		Self.Unit=Source;
+		Self.Tx=Fx.Tx; Self.Tz=Fx.Tz;
+		Self.Feet=Fx.CasterFeet;
+		Self.H=Fx.CasterH;
+	}
 	for (int32 Pass = 0; Pass < 2 && Fx.Hits.Num() < Wanted; ++Pass)
 		for (int32 I = 0; I < UnitActors.Num() && Fx.Hits.Num() < Wanted; ++I)
 		{
