@@ -337,14 +337,14 @@ namespace SFMaterials
 static const TCHAR* SplatPackage = TEXT("/Game/Splatfall/Materials/M_GaussianSplat");
 static const TCHAR* SplatObject = TEXT("/Game/Splatfall/Materials/M_GaussianSplat.M_GaussianSplat");
 static TWeakObjectPtr<UMaterialInterface> Cached;
-static const TCHAR* TilePackage = TEXT("/Game/Splatfall/Materials/M_PaintedTile3");
-static const TCHAR* TileObject = TEXT("/Game/Splatfall/Materials/M_PaintedTile3.M_PaintedTile3");
+static const TCHAR* TilePackage = TEXT("/Game/Splatfall/Materials/M_PaintedTile5");
+static const TCHAR* TileObject = TEXT("/Game/Splatfall/Materials/M_PaintedTile5.M_PaintedTile5");
 static TWeakObjectPtr<UMaterialInterface> CachedTile;
-static const TCHAR* GlowPackage = TEXT("/Game/Splatfall/Materials/M_TileHighlight");
-static const TCHAR* GlowObject = TEXT("/Game/Splatfall/Materials/M_TileHighlight.M_TileHighlight");
+static const TCHAR* GlowPackage = TEXT("/Game/Splatfall/Materials/M_TileHighlight2");
+static const TCHAR* GlowObject = TEXT("/Game/Splatfall/Materials/M_TileHighlight2.M_TileHighlight2");
 static TWeakObjectPtr<UMaterialInterface> CachedGlow;
-static const TCHAR* FieldPackage = TEXT("/Game/Splatfall/Materials/M_TileField1");
-static const TCHAR* FieldObject = TEXT("/Game/Splatfall/Materials/M_TileField1.M_TileField1");
+static const TCHAR* FieldPackage = TEXT("/Game/Splatfall/Materials/M_TileField2");
+static const TCHAR* FieldObject = TEXT("/Game/Splatfall/Materials/M_TileField2.M_TileField2");
 static TWeakObjectPtr<UMaterialInterface> CachedField;
 static const TCHAR* PixelPackage = TEXT("/Game/Splatfall/Materials/PP_PixelUnits2");
 static const TCHAR* PixelObject = TEXT("/Game/Splatfall/Materials/PP_PixelUnits2.PP_PixelUnits2");
@@ -513,10 +513,15 @@ float3 col;
 if (up > 0.5)
 {
 	float2 uv = w.xy;
+	float2 tileUV = (uv + 0.5) * TopScale;
+	float3 painted = Texture2DSample(TopTex, TopTexSampler, tileUV).rgb;
 	if (Water > 0.5)
 	{
 		float ripple = P.vn(float2(uv.x * 2.5 + Time * 0.25, uv.y * 7.0 - Time * 0.6)) * 0.6 + P.vn(uv * 5.0 - Time * 0.3) * 0.4;
 		col = lerp(TopDark.rgb, TopLight.rgb, smoothstep(0.35, 0.8, ripple));
+		col = lerp(col, painted * (0.72 + ripple * 0.58), TopTexMix * 0.68);
+		float caustic = abs(P.vn(uv * 3.5 + Time * 0.17) - 0.51);
+		col += float3(0.045, 0.095, 0.085) * (1.0 - smoothstep(0.0, 0.038, caustic));
 		col += smoothstep(0.82, 0.9, P.vn(float2(uv.x * 6.0 - Time * 0.4, uv.y * 14.0 + Time * 0.9))) * 0.25;
 	}
 	else
@@ -533,12 +538,12 @@ if (up > 0.5)
 		float3 slab = Accent.rgb * lerp(0.78, 1.05, v.z) * lerp(1.06, 0.88, saturate(v.x * 1.4));
 		col = lerp(col, slab, stone);
 		col = lerp(col, col * 0.62, bare * (1.0 - smoothstep(0.0, 0.05, v.y)));
+		col = lerp(col, painted, TopTexMix);
 		// a faint grid so tiles still read one by one
-		float2 c = frac(uv + 0.5);
+		float2 c = frac(uv);
 		float e = min(min(c.x, 1.0 - c.x), min(c.y, 1.0 - c.y));
 		col *= lerp(1.0 - 0.14 * Rims, 1.0, smoothstep(0.0, 0.015, e));
 		col *= lerp(1.0 + 0.08 * Rims, 1.0, smoothstep(0.0, 0.06, e));
-		if (TopTexMix > 0.0) col = lerp(col, Texture2DSample(TopTex, TopTexSampler, c).rgb, TopTexMix);
 	}
 }
 else
@@ -551,9 +556,10 @@ else
 	stoneCol *= lerp(1.08, 0.8, saturate(v.x * 1.5));
 	stoneCol *= 0.9 + 0.2 * P.vn(float2(along * 9.0, depth * 9.0));
 	col = lerp(stoneCol, SideDark.rgb * 0.45, mortar);
+	float2 wallUV = float2(along + 0.5, depth * 2.0) * SideScale;
+	if (SideTexMix > 0.0) col = lerp(col, Texture2DSample(SideTex, SideTexSampler, wallUV).rgb, SideTexMix);
 	col *= lerp(1.0, 0.42, saturate((depth - 0.2) / 3.0));
 	if (Water > 0.5) col = lerp(col, TopDark.rgb * 0.6, 0.5);
-	if (SideTexMix > 0.0) col = lerp(col, Texture2DSample(SideTex, SideTexSampler, float2(frac(along + 0.5), frac(depth / 0.5))).rgb, SideTexMix);
 	// moss spilling over the lip in uneven tongues
 	float lip = 0.05 + 0.22 * P.fbm(float2(along * 3.0, 3.0)) * (1.0 - Water);
 	float lipMask = 1.0 - smoothstep(lip - 0.02, lip + 0.02, depth);
@@ -579,8 +585,8 @@ static UMaterial* BuildPaintedTile(UObject* Outer, FName Name, EObjectFlags Flag
 	M->MaterialDomain = MD_Surface;
 	M->BlendMode = BLEND_Opaque;
 	M->SetShadingModel(MSM_DefaultLit);
-	bool bRecompile = false;
-	M->SetMaterialUsage(bRecompile, MATUSAGE_InstancedStaticMeshes);
+	// Set before shader compilation, including standalone -game without GIsEditor.
+	M->SetUsageByFlag(MATUSAGE_InstancedStaticMeshes, true);
 
 	auto* Cu = AddExpr<UMaterialExpressionCustom>(M);
 	Cu->Description = TEXT("PaintedTile");
@@ -632,6 +638,8 @@ static UMaterial* BuildPaintedTile(UObject* Outer, FName Name, EObjectFlags Flag
 	AddIn(TEXT("AccentAmt"), Scalar(TEXT("AccentAmt"), .3f));
 	AddIn(TEXT("Water"), Scalar(TEXT("Water"), 0.f));
 	AddIn(TEXT("Rims"), Scalar(TEXT("Rims"), 1.f));
+	AddIn(TEXT("TopScale"), Scalar(TEXT("TopScale"), 1.f));
+	AddIn(TEXT("SideScale"), Scalar(TEXT("SideScale"), 1.f));
 	AddIn(TEXT("TopTexMix"), Scalar(TEXT("TopTexMix"), 0.f));
 	AddIn(TEXT("SideTexMix"), Scalar(TEXT("SideTexMix"), 0.f));
 	AddIn(TEXT("TopTex"), TexObj(TEXT("TopTex")));
@@ -670,8 +678,8 @@ static UMaterial* BuildHighlight(UObject* Outer, FName Name, EObjectFlags Flags)
 	M->MaterialDomain = MD_Surface;
 	M->BlendMode = BLEND_Translucent;
 	M->SetShadingModel(MSM_Unlit);
-	bool bRecompile = false;
-	M->SetMaterialUsage(bRecompile, MATUSAGE_InstancedStaticMeshes);
+	// Set before shader compilation, including standalone -game without GIsEditor.
+	M->SetUsageByFlag(MATUSAGE_InstancedStaticMeshes, true);
 
 	auto* Cu = AddExpr<UMaterialExpressionCustom>(M);
 	Cu->Description = TEXT("TileHighlight");
@@ -787,8 +795,8 @@ static UMaterial* BuildField(UObject* Outer, FName Name, EObjectFlags Flags)
 	M->MaterialDomain = MD_Surface;
 	M->BlendMode = BLEND_Translucent;
 	M->SetShadingModel(MSM_Unlit);
-	bool bRecompile = false;
-	M->SetMaterialUsage(bRecompile, MATUSAGE_InstancedStaticMeshes);
+	// Set before shader compilation, including standalone -game without GIsEditor.
+	M->SetUsageByFlag(MATUSAGE_InstancedStaticMeshes, true);
 
 	auto* Cu = AddExpr<UMaterialExpressionCustom>(M);
 	Cu->Description = TEXT("TileField");
@@ -1032,7 +1040,7 @@ UMaterialInterface* TileHighlight()
 	if (CachedGlow.IsValid()) return CachedGlow.Get();
 	UMaterialInterface* M = LoadObject<UMaterialInterface>(nullptr, GlowObject, nullptr, LOAD_NoWarn | LOAD_Quiet);
 #if WITH_EDITOR
-	if (!M) M = BuildHighlight(GetTransientPackage(), TEXT("M_TileHighlight_Transient"), RF_Transient);
+	if (!M) M = BuildHighlight(GetTransientPackage(), TEXT("M_TileHighlight2_Transient"), RF_Transient);
 #endif
 	CachedGlow = M;
 	return M;
@@ -1084,21 +1092,21 @@ void EnsureAssets()
 	{
 		UPackage* Pkg = CreatePackage(TilePackage);
 		Pkg->FullyLoad();
-		UMaterial* M = BuildPaintedTile(Pkg, TEXT("M_PaintedTile3"), RF_Public | RF_Standalone);
+		UMaterial* M = BuildPaintedTile(Pkg, TEXT("M_PaintedTile5"), RF_Public | RF_Standalone);
 		SaveAsset(Pkg, M);
 	}
 	if (!LoadObject<UMaterialInterface>(nullptr, GlowObject, nullptr, LOAD_NoWarn | LOAD_Quiet))
 	{
 		UPackage* Pkg = CreatePackage(GlowPackage);
 		Pkg->FullyLoad();
-		UMaterial* M = BuildHighlight(Pkg, TEXT("M_TileHighlight"), RF_Public | RF_Standalone);
+		UMaterial* M = BuildHighlight(Pkg, TEXT("M_TileHighlight2"), RF_Public | RF_Standalone);
 		SaveAsset(Pkg, M);
 	}
 	if (!LoadObject<UMaterialInterface>(nullptr, FieldObject, nullptr, LOAD_NoWarn | LOAD_Quiet))
 	{
 		UPackage* Pkg = CreatePackage(FieldPackage);
 		Pkg->FullyLoad();
-		UMaterial* M = BuildField(Pkg, TEXT("M_TileField1"), RF_Public | RF_Standalone);
+		UMaterial* M = BuildField(Pkg, TEXT("M_TileField2"), RF_Public | RF_Standalone);
 		SaveAsset(Pkg, M);
 	}
 	if (!LoadObject<UMaterialInterface>(nullptr, PixelObject, nullptr, LOAD_NoWarn | LOAD_Quiet))
