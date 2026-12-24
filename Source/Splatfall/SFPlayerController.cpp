@@ -69,6 +69,8 @@ void ASFPlayerController::PlayerTick(float DeltaTime)
 			if (WasInputKeyJustPressed(EKeys::MouseScrollDown)) Cam->Zoom(1.1f);
 		}
 		if (FX.Auto) return;
+		if (WasInputKeyJustPressed(EKeys::G)) { FX.Surface = (FX.Surface + 1) % 4; FX.Queue = true; }
+		if (WasInputKeyJustPressed(EKeys::F)) { FX.Formation = (FX.Formation + 1) % 3; FX.Queue = true; }
 		if (WasInputKeyJustPressed(EKeys::L)) FX.Loop = !FX.Loop;
 		if (WasInputKeyJustPressed(EKeys::SpaceBar)) FX.Queue = true;
 		const int32 Step = int32(WasInputKeyJustPressed(EKeys::Right)) - int32(WasInputKeyJustPressed(EKeys::Left));

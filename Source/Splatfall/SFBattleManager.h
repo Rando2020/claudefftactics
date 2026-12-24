@@ -121,6 +121,11 @@ public:
 		TArray<int32> Ranks;
 		TArray<FVector> Homes;
 		TSet<int32> Landed;
+		int32 Surface = 0, Formation = 0, Peak = 0, Frames = 0, StageFrame = 0;
+		float Clock = 0.f, Duration = 1.f, Rate = 1.f;
+		double LastFrame = 0., MaxMs = 0., SumMs = 0.;
+		bool Record = false, StepOnce = false;
+		FString Session;
 		int32 NextPick = 0, NextRank = 1;
 		int32 Pick = 0, Rank = 1, Hits = 0, Expected = 0, Runs = 0, Failures = 0;
 		float Hold = 0.f;

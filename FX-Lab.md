@@ -21,6 +21,19 @@ In a development build, press **F8 on the title screen**. For standalone playbac
 | H | Hide or reveal the lab panel |
 | F8 | Return to the title when the timeline finishes |
 
+### Board, formations and recording
+
+- G cycles board defaults, fire, ice and holy field visuals. F cycles skill targets, one target and an area group for compatible spells. The next cast applies the selection.
+- Use -Board 1 for Ember Ridge, 2 for Frozen Mere or 3 for Sunken Chapel. -Field accepts Board, Fire, Ice and Holy. -Formation accepts Skill, Solo and Area. These are visual fixtures and leave combat data unchanged.
+- Add -Profile for the Unreal frame timing display and an Unreal Insights trace alongside the log. The panel shows peak active Gaussian splats and elapsed time between game ticks, including loading stalls. It does not count Niagara particles. Use the GPU track in Unreal Insights for GPU timings. Headless results cannot predict GPU performance.
+- Use -Record to write one cast as a numbered sequence of PNGs at a fixed simulation step. A recording can take hundreds of MB. Load one sequence per side in [FX Review](Tools/FX-Review.html) to step, scrub, compare and export notes. Matching by percent aligns normalized duration. For different source frame rates or heavy hit-stop, compare the actual contact frames manually.
+
+```powershell
+.\Tools\Start-FXLab.ps1 -Board 2 -Skill frost -Rank 1 -Field Fire -Record
+.\Tools\Start-FXLab.ps1 -Board 2 -Skill frost -Rank 3 -Field Fire -Record
+.\Tools\Start-FXLab.ps1 -Board 3 -Skill fireball -Formation Area -Profile
+```
+
 The lab uses current stage models as stand-ins on the central tiles. It does not spend resources, apply damage, grant XP or change terrain rules. Some enemies may use another model when absent from the stage. Chain and piercing attacks use multiple targets up to the number of available models. The test compares callbacks against these fixtures. Check range, AI, environmental interactions and legal targeting separately in battle.
 
 Direct flags include `-FXLab -FXSkill=fireball -FXRank=2`, `-FXCapture`, and `-FXSuite -ExitAfterPreview`. Review logs in Saved/Logs and images in Saved/Screenshots. The existing -SkillPreview sequence remains available.

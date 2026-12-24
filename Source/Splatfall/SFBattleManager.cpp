@@ -158,6 +158,14 @@ void ASFBattleManager::BeginPlay()
 	Super::BeginPlay();
 	USFGameInstance* GI = Campaign();
 	StageIndex = GI ? FMath::Clamp(GI->StageIndex, 0, GetStageCount() - 1) : 0;
+#if !UE_BUILD_SHIPPING
+	if (FParse::Param(FCommandLine::Get(), TEXT("FXLab")) || FParse::Param(FCommandLine::Get(), TEXT("FXSuite")))
+	{
+		int32 BoardNumber = 1;
+		FParse::Value(FCommandLine::Get(), TEXT("FXBoard="), BoardNumber);
+		StageIndex = FMath::Clamp(BoardNumber, 1, GetStageCount()) - 1;
+	}
+#endif
 	if (GI) GI->PartyXpAtStart = GI->PartyXp;
 	Battle = sf::Battle::FromStage(GetStage(), static_cast<uint32_t>(FMath::Rand()), GI ? &GI->PartyXp : nullptr);
 	if (bSpawnLightingRig) SpawnLightingRig();

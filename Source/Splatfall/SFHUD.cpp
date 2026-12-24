@@ -353,6 +353,12 @@ void ASFHUD::DrawHUD()
 		if (FX.Queue && !FX.Auto) Phase = FString::Printf(TEXT("Next: %s %d"), *FX.Names[FX.NextPick], FX.NextRank);
 		TxtRight(FString::Printf(TEXT("%s     %02d / %02d     Hits %d / %d"), *Phase, FX.Pick + 1, FX.Ids.Num(), FX.Hits, FX.Expected), WidthPx-42*K, 22*K, Sans(), 23*K, Gold);
 		TxtRight(FString::Printf(TEXT("Loop %s    Camera %s    Capture %s    Runs %d"), FX.Loop ? TEXT("on") : TEXT("off"), FX.Cinema ? TEXT("III") : TEXT("fixed"), FX.Capture ? TEXT("on") : TEXT("off"), FX.Runs), WidthPx-42*K, 56*K, Sans(), 20*K, Parch);
+		const TCHAR* Grounds[] = {TEXT("Board"), TEXT("Fire"), TEXT("Ice"), TEXT("Holy")};
+		const TCHAR* Groups[] = {TEXT("Skill"), TEXT("Solo"), TEXT("Area")};
+		FadeH(0, 104*K, 560*K, 85*K, Ink, .8f, 0.f);
+		Txt(FString::Printf(TEXT("G   %s      F   %s      Peak %d splats"), Grounds[FX.Surface], Groups[FX.Formation], FX.Peak), 42*K, 114*K, Sans(), 20*K, Parch);
+		Txt(FString::Printf(TEXT("%.1f ms avg    %.1f ms max    %.2f s"), FX.SumMs / FMath::Max(FX.Frames,1), FX.MaxMs, FX.Clock), 42*K, 148*K, Sans(), 19*K, Gold);
+		DrawRect(Gold, 0, HeightPx-4*K, WidthPx*FMath::Clamp(FX.Clock / FX.Duration,0.f,1.f), 4*K);
 		FadeV(0, HeightPx-112*K, WidthPx, 112*K, WithA(Ink,0.f), WithA(Ink,.98f));
 		TxtCenter(TEXT("Left / Right   Skill       1 / 2 / 3   Rank       Space   Replay       L   Loop       T   Slow motion       C   Camera"), WidthPx*.5f, HeightPx-77*K, Sans(), 23*K, Parch);
 		TxtCenter(TEXT("Q / E   Rotate       Wheel   Zoom       P   Auto capture       H   Hide panel       F8   Title"), WidthPx*.5f, HeightPx-39*K, Sans(), 20*K, Gold);

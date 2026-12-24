@@ -16,6 +16,12 @@ void ASFBattleManager::OpenLab()
 	FParse::Value(FCommandLine::Get(), TEXT("FXSkill="), Requested);
 	Lab.Auto = FParse::Param(FCommandLine::Get(), TEXT("FXSuite"));
 	Lab.Capture = FParse::Param(FCommandLine::Get(), TEXT("FXCapture"));
+	Lab.Record = FParse::Param(FCommandLine::Get(), TEXT("FXRecord"));
+	Lab.Session = FGuid::NewGuid().ToString(EGuidFormats::Digits).Left(10);
+	FParse::Value(FCommandLine::Get(), TEXT("FXField="), Lab.Surface);
+	FParse::Value(FCommandLine::Get(), TEXT("FXFormation="), Lab.Formation);
+	Lab.Surface = FMath::Clamp(Lab.Surface, 0, 3);
+	Lab.Formation = FMath::Clamp(Lab.Formation, 0, 2);
 	Lab.Pick = Lab.Auto ? 0 : Lab.Ids.IndexOfByKey(Requested.ToLower());
 	if (Lab.Pick < 0)
 	{
@@ -37,13 +43,30 @@ void ASFBattleManager::OpenLab()
 
 void ASFBattleManager::TickLab(float Dt)
 {
+	if (Lab.Playing)
+	{
+		Lab.Clock += Dt;
+		Lab.Peak = FMath::Max(Lab.Peak, Splats ? Splats->Count() : 0);
+		const double SampleTime = FPlatformTime::Seconds();
+		const double Ms = (SampleTime - Lab.LastFrame) * 1000.;
+		Lab.LastFrame = SampleTime;
+		Lab.MaxMs = FMath::Max(Lab.MaxMs, Ms);
+		Lab.SumMs += Ms;
+		++Lab.Frames;
+		if (Lab.Record && Lab.Clock < Lab.Duration + .4f && !FScreenshotRequest::IsScreenshotRequested())
+		{
+			const FString Image = FString::Printf(TEXT("FX_%s_%03d_%s_R%d_%04d.png"), *Lab.Session, Lab.Runs,
+				*Lab.Ids[Lab.Pick], Lab.Rank, Lab.StageFrame++);
+			FScreenshotRequest::RequestScreenshot(Image, false, false);
+		}
+	}
 	Lab.Hold -= Dt;
 	if (Lab.Hold > 0.f || !SpellFX.IsIdle()) return;
 	if (Lab.Playing)
 	{
 		Lab.Playing = false;
 		if (Lab.Hits != Lab.Expected) ++Lab.Failures;
-		UE_LOG(LogTemp, Display, TEXT("FXLab %s rank=%d hits=%d/%d"), *Lab.Ids[Lab.Pick], Lab.Rank, Lab.Hits, Lab.Expected);
+		UE_LOG(LogTemp, Display, TEXT("FXLab %s rank=%d hits=%d/%d peakSplats=%d avgMs=%.2f maxMs=%.2f"), *Lab.Ids[Lab.Pick], Lab.Rank, Lab.Hits, Lab.Expected, Lab.Peak, Lab.SumMs / FMath::Max(1, Lab.Frames), Lab.MaxMs);
 		if (Lab.Auto)
 		{
 			if (++Lab.Rank > Lab.Ranks[Lab.Pick]) { Lab.Rank = 1; ++Lab.Pick; }
@@ -71,6 +94,9 @@ void ASFBattleManager::TickLab(float Dt)
 			UnitActors[I]->SetShown(false);
 		}
 		if (auto* Cam = CameraPawn()) Cam->FocusOn(FVector::ZeroVector);
+		SyncFields(false);
+		FieldStr = FieldTarget;
+		bFieldsDirty = true;
 		Lab = FLab();
 		State = ESFState::Title;
 		SceneAge = 0.f;
@@ -131,7 +157,20 @@ void ASFBattleManager::CastLab()
 			Fx.LineCoords.Add(FIntPoint(X, Fx.Tz));
 			Fx.LineTiles.Add(FVector3f(TileTop(X,Fx.Tz) / 100.));
 		}
-	const int32 Wanted = FMath::Min(UnitActors.Num() - 1, 1 + Level.chain + Level.pierce);
+	SyncFields(false);
+	const int32 Cells = sf::W * sf::D;
+	if (Lab.Surface && FieldTarget.Num() == 3 * Cells)
+	{
+		for (int32 Z = Fx.Tz - 2; Z <= Fx.Tz + 2; ++Z)
+			for (int32 X = Fx.Tx - 2; X <= Fx.Tx + 2; ++X)
+				for (int32 Layer = 0; Layer < 3; ++Layer)
+					FieldTarget[Layer * Cells + sf::Battle::Key(X,Z)] = Layer + 1 == Lab.Surface ? 1.f : 0.f;
+	}
+	FieldStr = FieldTarget;
+	bFieldsDirty = true;
+	const bool Cluster = Lab.Formation == 2 && Fx.Aoe > 0 && !Ability.leap && Id != TEXT("slam");
+	const int32 CountWanted = Lab.Formation == 1 ? 1 : Cluster ? 4 : 1 + Level.chain + Level.pierce;
+	const int32 Wanted = FMath::Min(UnitActors.Num() - 1, CountWanted);
 	for (int32 Pass = 0; Pass < 2 && Fx.Hits.Num() < Wanted; ++Pass)
 		for (int32 I = 0; I < UnitActors.Num() && Fx.Hits.Num() < Wanted; ++I)
 		{
@@ -139,8 +178,8 @@ void ASFBattleManager::CastLab()
 			const bool IsParty = Battle.units[I].team == sf::Team::Player;
 			if (I == Source || IsParty != (Pass == 0 ? PreferParty : !PreferParty)) continue;
 			const int32 J = Fx.Hits.Num();
-			const int32 X = Fx.Tx + (Ability.leap ? 1 : Level.pierce ? J : J % 2);
-			const int32 Z = Fx.Tz + (Level.chain ? J / 2 : 0);
+			const int32 X = Fx.Tx + (Cluster ? (J == 1 ? 1 : 0) : Ability.leap ? 1 : Level.pierce ? J : J % 2);
+			const int32 Z = Fx.Tz + (Cluster ? (J == 2 ? 1 : J == 3 ? -1 : 0) : Level.chain ? J / 2 : 0);
 			if (!sf::Battle::InBounds(X,Z)) continue;
 			auto& H = Fx.Hits.AddDefaulted_GetRef();
 			H.Unit = I;
@@ -177,12 +216,17 @@ void ASFBattleManager::CastLab()
 		if (Index < 0 || Index >= Lab.Expected || Lab.Landed.Contains(Index)) ++Lab.Failures;
 		Lab.Landed.Add(Index);
 		++Lab.Hits;
-		if (Lab.Capture && Lab.Hits == 1)
+		if (!Lab.Record && Lab.Capture && Lab.Hits == 1)
 		{
 			const FString File = FString::Printf(TEXT("Lab_%s_R%d_"), *Lab.Ids[Lab.Pick], Lab.Rank);
 			After(.16f, [File] { FScreenshotRequest::RequestScreenshot(File + TEXT(".png"), false, true); });
 		}
 	});
+	Lab.Peak = Lab.Frames = Lab.StageFrame = 0;
+	Lab.MaxMs = Lab.SumMs = 0.;
+	Lab.LastFrame = FPlatformTime::Seconds();
+	Lab.Clock = 0.f;
+	Lab.Duration = Length;
 	Lab.Hold = Length + 1.6f;
 	if (auto* Cam = CameraPawn())
 	{
