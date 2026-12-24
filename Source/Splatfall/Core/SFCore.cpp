@@ -92,15 +92,15 @@ const std::map<std::string, Ability>& Abilities()
 			m["fireball"] = Make("fireball", "Fireball", Kind::Mag, 5, 1, 1, {l1, l2, l3});
 		}
 		{
-			AbilityLevel l1 = Lv(7, 1.6f, "Freeze water to cross it. Ice makes units slide.");
-			AbilityLevel l2 = Lv(10, 1.75f, "Pierces through to one unit behind."); l2.pierce = 1;
-			AbilityLevel l3 = Lv(14, 1.9f, "Pierces two deep and Slows everything it hits."); l3.pierce = 2; l3.slow = 2;
+			AbilityLevel l1 = Lv(7, 1.6f, "Freeze a tile for 12 turns. Extinguishes fire and bridges water.");
+			AbilityLevel l2 = Lv(10, 1.75f, "Freeze two tiles in line. Extinguishes fire and bridges water."); l2.pierce = 1;
+			AbilityLevel l3 = Lv(14, 1.9f, "Freeze three tiles in line and Slow targets for two turns."); l3.pierce = 2; l3.slow = 2;
 			m["frost"] = Make("frost", "Frost Lance", Kind::Mag, 6, 1, 0, {l1, l2, l3});
 		}
 		{
-			AbilityLevel l1 = Lv(12, 1.15f, "Arcs to two more on the same side."); l1.chain = 2;
-			AbilityLevel l2 = Lv(15, 1.25f, "Arcs to three more."); l2.chain = 3;
-			AbilityLevel l3 = Lv(19, 1.35f, "Arcs to four more with heavier bolts."); l3.chain = 4;
+			AbilityLevel l1 = Lv(12, 1.15f, "Up to 3 targets. Jumps 3 tiles, or 5 from ice or a bridge."); l1.chain = 2;
+			AbilityLevel l2 = Lv(15, 1.25f, "Up to 4 targets. Jumps 3 tiles, or 5 from ice or a bridge."); l2.chain = 3;
+			AbilityLevel l3 = Lv(19, 1.35f, "Up to 5 targets. Jumps 3 tiles, or 5 from ice or a bridge."); l3.chain = 4;
 			m["chain"] = Make("chain", "Chain Lightning", Kind::Mag, 5, 1, 0, {l1, l2, l3});
 		}
 		{
@@ -916,7 +916,7 @@ bool Battle::Paint(int x, int z, Field f, int turns, int power, Team team, Field
 		if (out) *out = FieldChange{x, z, before, before};
 		return true;
 	}
-	if (t.water && before == Field::Ice && after == Field::Ice)
+	if ((t.water || t.fieldTurns == LASTING) && before == Field::Ice && after == Field::Ice)
 		turns = std::max(turns, t.fieldTurns);
 	if (t.water) t.blocked = after != Field::Ice;
 	t.field = after;
@@ -936,7 +936,7 @@ std::vector<FieldChange> Battle::AgeFields(int endingUnit)
 		for (int x = 0; x < W; ++x)
 		{
 			Tile& t = tiles[z][x];
-			if (t.field == Field::None) continue;
+			if (t.field == Field::None || t.fieldTurns == LASTING) continue;
 			const bool fresh = endingUnit >= 0 && t.freshCaster == endingUnit;
 			t.freshCaster = -1;
 			if (fresh || --t.fieldTurns > 0) continue;
@@ -1347,6 +1347,12 @@ std::vector<Step> Battle::AoeTiles(const Resolved& ab, int tx, int tz) const
 	return out;
 }
 
+int Battle::ChainReach(int x, int z) const
+{
+	const Tile* t = TileAt(x,z);
+	return t && (t->bridge || t->field == Field::Ice) ? 5 : 3;
+}
+
 std::vector<int> Battle::Affected(const Resolved& ab, const Unit& caster, int tx, int tz) const
 {
 	std::vector<int> list;
@@ -1377,13 +1383,14 @@ std::vector<int> Battle::Affected(const Resolved& ab, const Unit& caster, int tx
 		for (int i = 0; i < ab.chain; ++i)
 		{
 			const Unit& last = units[list.back()];
+			const int reach = ab.id == "chain" ? ChainReach(last.x, last.z) : 3;
 			const Unit* best = nullptr;
 			int bestD = 1 << 20;
 			for (const Unit& o : units)
 			{
 				if (!o.alive || o.team != primary->team || has(o.id)) continue;
 				const int d = Manh(o.x, o.z, last.x, last.z);
-				if (d <= 3 && d < bestD) { bestD = d; best = &o; }
+				if (d <= reach && d < bestD) { bestD = d; best = &o; }
 			}
 			if (!best) break;
 			list.push_back(best->id);
@@ -1395,6 +1402,12 @@ std::vector<int> Battle::Affected(const Resolved& ab, const Unit& caster, int tx
 		const int n = Manh(caster.x, caster.z, tx, tz);
 		for (int k = 1; k <= n; ++k)
 			if (const Unit* o = UnitAt(caster.x + dx * k, caster.z + dz * k)) list.push_back(o->id);
+	}
+	else if (ab.id == "frost")
+	{
+		if (!primary && !CanCastOnGround(ab,caster,tx,tz)) return list;
+		for (const Step& cell : FieldFootprint(ab,caster,tx,tz))
+			if (const Unit* o = UnitAt(cell.x,cell.z)) list.push_back(o->id);
 	}
 	else if (ab.pierce > 0)
 	{
@@ -1781,6 +1794,8 @@ ActionResult Battle::Perform(Unit& caster, const Resolved& ab, int tx, int tz)
 		auto paint = [&](int x, int z, Field f, int turns, int power) {
 			FieldChange c;
 			if (!Paint(x, z, f, turns, power, caster.team, &c)) return;
+			if (ab.id == "frost" && c.after == Field::Ice && tiles[z][x].fieldTurns == ICE_TURNS)
+				tiles[z][x].freshCaster = caster.id;
 			if (ab.id == "fireball" && c.after == Field::Fire)
 			{
 				tiles[z][x].fireball = true;

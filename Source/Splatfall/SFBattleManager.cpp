@@ -158,6 +158,7 @@ void ASFBattleManager::BeginPlay()
 		OpenLab();
 		if (Lab.Active) return;
 	}
+	if (FParse::Param(FCommandLine::Get(), TEXT("StormCombatTest"))) { TestCombatStorm(); return; }
 	if (FParse::Param(FCommandLine::Get(), TEXT("FireballCombatTest")))
 	{
 		TestCombatFireball();
@@ -1897,6 +1898,7 @@ void ASFBattleManager::BeginTarget(const std::string& AbilityId, int32 Rank)
 
 void ASFBattleManager::UpdateTargetHint()
 {
+	if (State == ESFState::SelectTarget) StormRoute.Reset();
 	AoeSet.Reset();
 	Preview = FSFPreview();
 	if (State != ESFState::SelectTarget) return;
@@ -1921,7 +1923,13 @@ void ASFBattleManager::UpdateTargetHint()
 		for (const sf::Step& St : Battle.AoeTiles(Targeting, HoverX, HoverZ)) AoeSet.Add(sf::Battle::Key(St.x, St.z));
 	if (Targeting.id == "frost")
 		for (const sf::Step& Cell : Battle.FieldFootprint(Targeting, U, HoverX, HoverZ))
+		{
 			AoeSet.Add(sf::Battle::Key(Cell.x, Cell.z));
+			StormRoute.Add(FIntPoint(Cell.x,Cell.z));
+		}
+	bIceRoute = Targeting.id == "frost";
+	if (Targeting.id == "chain")
+		for (int Id : Aff) StormRoute.Add(FIntPoint(Battle.units[Id].x,Battle.units[Id].z));
 	if (!Aff.empty())
 	{
 		// preview the unit under the cursor if it's caught, else the first one hit
@@ -2100,6 +2108,15 @@ void ASFBattleManager::ExecuteAttack(int32 CasterIdx, const sf::Resolved& Ab, in
 
 	if (Fx.Id==TEXT("runeblade"))
 		Fx.Art = Ab.burn ? TEXT("flameedge") : Ab.slow ? TEXT("frostedge") : TEXT("edge");
+	const bool Storm = Ab.id == "frost" || Ab.id == "chain";
+	StormRoute.Reset();
+	bIceRoute = Ab.id == "frost";
+	if (bIceRoute)
+		for (const auto& Cell : Battle.FieldFootprint(Ab,C,Tx,Tz))
+		{
+			Fx.LineTiles.Add(FVector3f(TileTop(Cell.x,Cell.z)/100.));
+			Fx.LineCoords.Add(FIntPoint(Cell.x,Cell.z));
+		}
 	const bool Fireball = Ab.id == "fireball";
 	if (Fireball)
 	{
@@ -2203,12 +2220,21 @@ void ASFBattleManager::ExecuteAttack(int32 CasterIdx, const sf::Resolved& Ab, in
 			if (Changed) Sfx(TEXT("terrain"), GroundOnly ? .85f : .44f);
 			if (GroundOnly) Sfx(Impact, .78f);
 			return true;
+		}) : Storm ? SpellFX.Storm(Fx,TileSize,Land,[this,Tx,Tz,Changed=!R.fields.empty()] {
+			StormRoute.Reset();
+			if (Changed) SyncFields(true,Tx,Tz);
 		}) : SpellFX.Play(Fx, Land);
-	if (!Fireball && Fx.Lv >= 3)
+	if (Storm)
+	{
+		StormRoute = Fx.LineCoords;
+		if (!bIceRoute)
+			for (const auto& H : Fx.Hits) StormRoute.Add(FIntPoint(H.Tx,H.Tz));
+	}
+	if (!Storm && !Fireball && Fx.Lv >= 3)
 		if (ASFCameraPawn* Cam = CameraPawn())
 			Cam->FrameSkill(FVector(Fx.CasterChest()) * 100., FVector(Fx.Target) * 100. + FVector(0,0,55), Duration);
 	// the ground takes the paint as the spell lands
-	if (!Fireball && !R.fields.empty()) After(Duration * .5f, [this, Impact, Tx, Tz, bGroundOnly = Hits.IsEmpty()]() {
+	if (!Storm && !Fireball && !R.fields.empty()) After(Duration * .5f, [this, Impact, Tx, Tz, bGroundOnly = Hits.IsEmpty()]() {
 		SyncFields(true, Tx, Tz);
 		Sfx(TEXT("terrain"), bGroundOnly ? .85f : .44f);
 		if (bGroundOnly && !Impact.IsNone()) Sfx(Impact, .78f);
@@ -2446,6 +2472,7 @@ void ASFBattleManager::Cancel()
 	if (State == ESFState::SelectMove) OpenMenu();
 	else if (State == ESFState::SelectTarget)
 	{
+		StormRoute.Reset();
 		if (Targeting.id == "attack") OpenAct();
 		else OpenMagic(false, sf::ElementFX(Targeting.id) != Targeting.id, sf::Battlefield(Targeting.id), sf::Ultimate(Targeting.id));
 	}

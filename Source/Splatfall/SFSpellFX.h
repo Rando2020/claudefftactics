@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 
+class UNiagaraComponent;
 class AActor;
 class APostProcessVolume;
 class ADirectionalLight;
@@ -52,6 +53,7 @@ public:
 	void Tick(float Dt);
 
 	// Plays a cast. Land(i) is called when hit i connects. Returns how long the whole thing takes.
+	float Storm(const FSFFxCast& C, float Size, TFunction<void(int32)> Land, TFunction<void()> Ground);
 	float SquareFire(const FSFFxCast& C, float Size, TFunction<void(int32)> Land, TFunction<bool()> Impact);
 	float Play(const FSFFxCast& C, TFunction<void(int32)> Land);
 	void Materialize(const TArray<FVector3f>& Pts, const TArray<FLinearColor>& Cols, float Size, const FVector3f& Feet, bool bPlayer);
@@ -128,6 +130,8 @@ private:
 	float Bomb(const FSFFxCast& C, TFunction<void(int32)> Land);
 	float Melee(const FSFFxCast& C, TFunction<void(int32)> Land);
 
+	TArray<TWeakObjectPtr<UNiagaraComponent>> StormPool;
+	void StormBurst(bool Ice, FVector3f Contact, float Size);
 	AActor* Owner = nullptr;
 	USFSplatComponent* Splats = nullptr;
 	APostProcessVolume* PPV = nullptr;
