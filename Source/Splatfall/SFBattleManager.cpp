@@ -570,7 +570,9 @@ void ASFBattleManager::RunPerf()
 		{TEXT("no depth of field"), TEXT("r.DepthOfFieldQuality 0"), TEXT("r.DepthOfFieldQuality 2")},
 		{TEXT("no post materials"), TEXT("showflag.PostProcessMaterial 0"), TEXT("showflag.PostProcessMaterial 1")},
 		{TEXT("no live sky capture"), TEXT("SF.Sky 0"), TEXT("SF.Sky 1")},
-		{TEXT("67% resolution"), TEXT("r.ScreenPercentage 67"), TEXT("r.ScreenPercentage 100")},
+		{TEXT("75% resolution"), TEXT("r.ScreenPercentage 75"), TEXT("r.ScreenPercentage 0")},
+		{TEXT("67% resolution"), TEXT("r.ScreenPercentage 67"), TEXT("r.ScreenPercentage 0")},
+		{TEXT("50% resolution"), TEXT("r.ScreenPercentage 50"), TEXT("r.ScreenPercentage 0")},
 		{TEXT("everything on again"), TEXT(""), TEXT("")},
 	};
 	auto Run = [this](const TCHAR* Line) {

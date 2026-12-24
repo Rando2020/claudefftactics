@@ -57,7 +57,19 @@ UTexture2D* Load(const FString& RelPath, bool bPixelArt)
 	if (const TStrongObjectPtr<UTexture2D>* Found = Cache.Find(RelPath)) return Found->Get();
 	UTexture2D* T = nullptr;
 	const FString File = FPaths::ProjectDir() / TEXT("RawAssets") / (RelPath + TEXT(".png"));
-	if (FPaths::FileExists(File)) T = FImageUtils::ImportFileAsTexture2D(File);
+	if (FPaths::FileExists(File))
+	{
+		// large paintings get smaller copies too, so they stay clean when a plate shows them at a fraction of their size
+		FImage Img;
+		if (!bPixelArt && FImageUtils::LoadImage(*File, Img) && FMath::Min(Img.SizeX, Img.SizeY) >= 300)
+		{
+			Img.ChangeFormat(ERawImageFormat::BGRA8, EGammaSpace::sRGB);
+			T = WithMips(RelPath, Img);
+			Cache.Add(RelPath, TStrongObjectPtr<UTexture2D>(T));
+			return T;
+		}
+		T = FImageUtils::ImportFileAsTexture2D(File);
+	}
 	if (!T)
 	{
 		const FString Indexed=FPaths::ChangeExtension(File,TEXT("xpm"));

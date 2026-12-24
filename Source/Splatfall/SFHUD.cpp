@@ -8,6 +8,9 @@
 #include "Engine/Canvas.h"
 #include "Engine/Engine.h"
 #include "Engine/Font.h"
+#include "EngineFontServices.h"
+#include "Fonts/FontMeasure.h"
+#include "Fonts/SlateFontInfo.h"
 #include "Engine/TextureRenderTarget2D.h"
 #include "EngineUtils.h"
 #include "Engine/Texture2D.h"
@@ -48,23 +51,38 @@ UFont* ASFHUD::Serif() const
 
 UFont* ASFHUD::Sans() const { return GEngine->GetMediumFont(); }
 
-static float FontScale(UFont* Font, float Px) { return Font ? Px / FMath::Max(1.f, Font->GetMaxCharHeight()) : 1.f; }
+// Letters are drawn at their exact size on screen, so they stay sharp from 1080p to 4K. Big type steps in twos and
+// stretches the last few percent, which keeps titles that grow from filling the font atlas with every size on the way.
+static FSlateFontInfo SizedFont(const UFont* Font, float Px, float& OutStretch)
+{
+	FSlateFontInfo Info = Font->GetLegacySlateFontInfo();
+	const float Want = FMath::Max(4.f, Info.Size * Px / FMath::Max(1.f, Font->GetMaxCharHeight()));
+	const float Use = Want < 40.f ? FMath::RoundToFloat(Want * 2.f) * .5f : FMath::Min(120.f, FMath::RoundToFloat(Want * .5f) * 2.f);
+	OutStretch = Want < 40.f ? 1.f : Want / Use;
+	Info.Size = Use;
+	return Info;
+}
 
 void ASFHUD::Txt(const FString& Str, float X, float Y, UFont* Font, float Px, const FLinearColor& Color, bool bShadow)
 {
 	if (!Canvas || Str.IsEmpty() || !Font) return;
-	const float Sc = FontScale(Font, Px);
-	FCanvasTextItem Item(FVector2D(X, Y), FText::FromString(Str), Font, Color);
-	Item.Scale = FVector2D(Sc, Sc);
-	if (bShadow) Item.EnableShadow(FLinearColor(0.f, 0.f, 0.f, .8f * Color.A), FVector2D(1.5f * UIScale, 1.5f * UIScale));
+	float Stretch = 1.f;
+	const FSlateFontInfo Info = SizedFont(Font, Px, Stretch);
+	// whole pixels: a letter that straddles two goes soft
+	FCanvasTextItem Item(FVector2D(FMath::RoundToFloat(X), FMath::RoundToFloat(Y)), FText::FromString(Str), Info, Color);
+	Item.Scale = FVector2D(Stretch, Stretch);
+	const float Drop = FMath::Max(1.f, FMath::RoundToFloat(1.5f * UIScale));
+	if (bShadow) Item.EnableShadow(FLinearColor(0.f, 0.f, 0.f, .8f * Color.A), FVector2D(Drop, Drop));
 	Canvas->DrawItem(Item);
 }
 
 FVector2D ASFHUD::Measure(const FString& Str, UFont* Font, float Px)
 {
-	float W = 0.f, H = 0.f;
-	if (Font) GetTextSize(Str, W, H, Font, FontScale(Font, Px));
-	return FVector2D(W, H);
+	const TSharedPtr<FSlateFontMeasure> Ruler = FEngineFontServices::Get().GetFontMeasure();
+	if (!Font || !Ruler.IsValid()) return FVector2D::ZeroVector;
+	float Stretch = 1.f;
+	const FSlateFontInfo Info = SizedFont(Font, Px, Stretch);
+	return FVector2D(Ruler->Measure(Str, Info)) * Stretch;
 }
 
 void ASFHUD::TxtRight(const FString& Str, float RightX, float Y, UFont* Font, float Px, const FLinearColor& Color, bool bShadow)
@@ -79,7 +97,7 @@ void ASFHUD::TxtCenter(const FString& Str, float CenterX, float Y, UFont* Font, 
 
 void ASFHUD::Outlined(const FString& Str, float X, float Y, UFont* Font, float Px, const FLinearColor& Color)
 {
-	const float o = 2.f * UIScale;
+	const float o = FMath::Max(1.f, FMath::RoundToFloat(2.f * UIScale));
 	const FLinearColor InkA(0.f, 0.f, 0.f, Color.A * .9f);
 	const FVector2D Offs[8] = {{-o, 0}, {o, 0}, {0, -o}, {0, o}, {-o, -o}, {o, o}, {-o, o}, {o, -o}};
 	for (const FVector2D& Of : Offs) Txt(Str, X + Of.X, Y + Of.Y, Font, Px, InkA, false);
@@ -241,6 +259,7 @@ void ASFHUD::Portrait(int32 UnitIdx, float X, float Y, float W, float H)
 	const TCHAR* Mood = M->GetState() == ESFState::Story ? TEXT("_talk") :
 		U.hp * 3 <= U.hpMax ? TEXT("_hurt") : nullptr;
 	if (Mood) Art = Panel(TEXT("Portraits/Expressions/") + UnitName + Mood);
+	if (!Art) Art = SFArt::FullPortrait(UnitName); // the large painting; the small copy is only a fallback
 	if (!Art) Art = SFArt::Portrait(UnitName);
 	if (Art)
 	{
