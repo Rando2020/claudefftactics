@@ -307,7 +307,7 @@ void ASFUnitActor::TickPuppet(float DeltaSeconds)
 	Body->SetWorldRotation(FRotationMatrix::MakeFromXZ(Right, FVector::UpVector).Rotator());
 	if (bShown)
 	{
-		if (Solid) SFModel::Build(*Solid, Bones, ViewYaw, CmPerPx, CardStretch, InkCm, Act == ESFAct::Leap, Shape);
+		if (Solid) SFModel::Build(*Solid, Bones, ViewYaw, CmPerPx, CardStretch, InkCm, Act == ESFAct::Leap || Act == ESFAct::Weak, Shape);
 		else SFPuppet::Build(*Rig, Pose, ViewYaw, CmPerPx, CardStretch, InkCm, Shape);
 		Body->UpdateMeshSection(0, Shape.Pos, Shape.Nrm, Shape.UV, Shape.Col, Shape.Tan);
 	}

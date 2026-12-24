@@ -3,7 +3,7 @@
     python Tools/build_models.py knight
 
 Art/Characters/Rigged/<class>.glb becomes RawAssets/Models/<class>.mdl and .png. A class with a model uses it on the board in
-place of its painted puppet; delete the .mdl to go back. Needs numpy and Pillow, plus gcc for the status page figure.
+place of its painted puppet; delete the .mdl to go back. Needs numpy, Pillow and meshoptimizer, plus gcc for the status page figure.
 
 The model: Y up, facing +Z, soles at 0, one skin, one painting, plain colours for the rest. Its clips are matched by name.
 """
@@ -16,6 +16,7 @@ import sys
 import tempfile
 from pathlib import Path
 
+import meshoptimizer
 import numpy as np
 from PIL import Image
 
@@ -23,6 +24,7 @@ ROOT = Path(__file__).resolve().parent.parent
 FPS = 30
 HEAD = 1.22  # the rest of the cast has storybook proportions, so the head and its hat grow to match
 CHIN = 13  # degrees
+DETAIL = .3  # share of the triangles to keep; characters are a few hundred pixels tall and skinned on the CPU
 # the game's actions, in the order of ESFClip in SFModel.h
 CLIPS = ["Breathe", "Run", "Guard", "Cut", "Heal", "Recoil", "Jump", "Weak", "Cheer"]
 TYPES = {5121: np.uint8, 5123: np.uint16, 5125: np.uint32, 5126: np.float32}
@@ -92,16 +94,21 @@ class Model:
                 continue
             for p in j["meshes"][node["mesh"]]["primitives"]:
                 a = p["attributes"]
-                v = g.read(a["POSITION"])
+                v, faces = g.read(a["POSITION"]), g.read(p["indices"]).astype(np.uint32).ravel()
+                few = np.zeros_like(faces)
+                n = meshoptimizer.simplify(few, faces, v, target_index_count=int(len(faces) * DETAIL) // 3 * 3, target_error=.02)
+                faces = few[:n]
+                used, faces = np.unique(faces, return_inverse=True)
+                v = v[used]
                 m = j["materials"][p["material"]]["pbrMetallicRoughness"]
                 painted = "baseColorTexture" in m
                 pos.append(v)
-                uv.append(g.read(a["TEXCOORD_0"]) if painted else np.zeros((len(v), 2), np.float32))
+                uv.append(g.read(a["TEXCOORD_0"])[used] if painted else np.zeros((len(v), 2), np.float32))
                 rgb = np.ones(3) if painted else np.array(m["baseColorFactor"][:3])
                 col.append(np.tile(np.append(rgb, 1. if painted else 0.), (len(v), 1)))
-                jn.append(g.read(a["JOINTS_0"]))
-                wt.append(g.read(a["WEIGHTS_0"]))
-                tri.append(g.read(p["indices"]).reshape(-1, 3).astype(np.int32) + base)
+                jn.append(g.read(a["JOINTS_0"])[used])
+                wt.append(g.read(a["WEIGHTS_0"])[used])
+                tri.append(faces.reshape(-1, 3).astype(np.int32) + base)
                 base += len(v)
         self.pos, self.uv, self.col, self.jn, self.wt, self.tri = (np.concatenate(x) for x in (pos, uv, col, jn, wt, tri))
         self.wt = self.wt / self.wt.sum(1, keepdims=True)
@@ -222,7 +229,7 @@ def raster():
 def render(m, draw, mats, yaw, size, foot, px, pitch=8., scale=2):
     """The way the game draws it: soft light and an ink outline."""
     v = m.posed(mats)
-    v[:, 1] -= min(0, v[:, 1].min())
+    v[:, 1] -= v[:, 1].min()
     y, p = np.radians(yaw), np.radians(pitch)
     x, z = v[:, 0] * np.cos(y) + v[:, 2] * np.sin(y), v[:, 2] * np.cos(y) - v[:, 0] * np.sin(y)
     s = size * scale
