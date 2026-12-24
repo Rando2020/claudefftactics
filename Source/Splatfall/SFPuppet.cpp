@@ -311,6 +311,10 @@ void SFPuppet::Build(const FSFPuppetData& D, const FSFPose& P, float Yaw, float 
 		BodyB.Turn(Q, 1.f);
 		Out.Pos[Nb + i] = Finish(Q);
 	}
+	// keep the boots on the floor: a wide stance swings a foot below it, so raise the whole body to match
+	double Low = 0.;
+	for (int32 i = 0; i < Nb; ++i) Low = FMath::Min(Low, Out.Pos[i].Z);
+	if (Low < -1.) for (int32 i = 0; i < N; ++i) Out.Pos[i].Z -= Low + 1.;
 
 	// normals from the posed surface: a soft key light, and the direction the outline grows in
 	for (int32 i = 0; i < N; ++i) Out.Nrm[i] = FVector::ZeroVector;
