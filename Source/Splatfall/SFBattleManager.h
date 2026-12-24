@@ -20,7 +20,8 @@ class APostProcessVolume;
 UENUM(BlueprintType)
 enum class ESFState : uint8
 {
-	Title,   // title screen over the first board
+	Title,
+	StageSelect,
 	Story,   // a story beat before or after a battle
 	Results, // the score after a battle (or the ending)
 	Prepare, // the party screen before a battle: check and change equipment
@@ -185,10 +186,11 @@ public:
 	void ToggleMusic();
 
 	// ---- campaign flow: title, story beats, results
-	bool InScene() const { return State == ESFState::Title || State == ESFState::Story || State == ESFState::Results; }
+	bool InScene() const { return State == ESFState::Title || State == ESFState::StageSelect || State == ESFState::Story || State == ESFState::Results; }
 	void Advance();   // click / Enter on a scene
 	void SkipScene(); // Esc: skip the rest of a story beat
 	const sf::Stage& GetStage() const;
+	int32 SelectedStage = 0;
 	int32 GetStageIndex() const { return StageIndex; }
 	int32 GetStageCount() const;
 	bool StoryIsOutro() const { return bOutro; }
@@ -252,6 +254,7 @@ public:
 	FString CutInUnit;
 	FString ReactionIcon, ReactionName;
 	float ReactionAge=99.f;
+	static constexpr float CutInDuration = .55f;
 	float CutInAge = 99.f;
 	float GetBannerAge() const { return BannerAge; }
 	const TArray<FString>& GetLog() const { return LogLines; }
@@ -290,6 +293,7 @@ private:
 	void BeginTarget(const std::string& AbilityId, int32 Rank = 1);
 	void UpdateTargetHint();
 	void Execute(int32 CasterIdx, const sf::Resolved& Ab, int32 Tx, int32 Tz);
+	void ExecuteAttack(int32 CasterIdx, const sf::Resolved& Ab, int32 Tx, int32 Tz);
 	void AfterPlayerAction();
 	void EnemyAct();
 	void FinishTurn();

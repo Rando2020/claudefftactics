@@ -171,6 +171,7 @@ struct Hit
 	int amount = 0;
 	bool heal = false, buff = false, miss = false;
 	std::string dir;
+	bool critical = false;
 };
 
 struct ActionResult
@@ -337,6 +338,7 @@ public:
 	bool ValidTarget(const Resolved& ab, const Unit& caster, int tx, int tz) const;
 	std::string RelDir(int fromX, int fromZ, const Unit& t) const;
 	Calc CalcHit(const Resolved& ab, const Unit& a, const Unit& t, int fromX, int fromZ, int idx) const;
+	bool ShouldCutIn(const Resolved& ab, const Unit& caster, int tx, int tz) const;
 	std::vector<Hit> Resolve(const Resolved& ab, const Unit& caster, int tx, int tz);
 	ActionResult Perform(Unit& caster, const Resolved& ab, int tx, int tz); // resolve + apply + xp
 

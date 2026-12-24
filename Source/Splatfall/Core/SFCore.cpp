@@ -1397,6 +1397,17 @@ Calc Battle::CalcHit(const Resolved& ab, const Unit& a, const Unit& t, int fromX
 	return r;
 }
 
+bool Battle::ShouldCutIn(const Resolved& ab, const Unit& caster, int tx, int tz) const
+{
+	if (Ultimate(ab.id)) return true;
+	// Preview the same rolls without consuming the live generator or applying the action.
+	Battle preview = *this;
+	Unit& actor = preview.units[caster.id];
+	preview.FaceToward(actor, tx, tz);
+	const auto hits = preview.Resolve(ab, actor, tx, tz);
+	return hits.size() == 1 && hits.front().critical;
+}
+
 std::vector<Hit> Battle::Resolve(const Resolved& ab, const Unit& caster, int tx, int tz)
 {
 	std::vector<Hit> hits;
@@ -1410,7 +1421,11 @@ std::vector<Hit> Battle::Resolve(const Resolved& ab, const Unit& caster, int tx,
 		h.buff = c.buff;
 		h.dir = c.dir;
 		h.miss = Rand(0.f, 100.f) >= static_cast<float>(c.hit);
-		h.amount = c.buff ? 0 : std::max(1, RoundI(c.amount * Rand(.92f, 1.08f)));
+		const float roll = c.buff ? 1.f : Rand(.92f, 1.08f);
+		h.amount = c.buff ? 0 : std::max(1, RoundI(c.amount * roll));
+		// Label the top 5% of existing damage rolls. No bonus damage or extra RNG.
+		h.critical = aff.size() == 1 && !h.miss && !c.buff && !c.heal &&
+			units[h.unit].team != caster.team && roll >= 1.072f;
 		if (ab.id=="rebirth") h.amount=c.amount;
 		hits.push_back(h);
 	}
