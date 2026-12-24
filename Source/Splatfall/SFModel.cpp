@@ -148,7 +148,9 @@ void SFModel::Build(const FSFModelData& D, const TArray<float>& Bones, float Yaw
 		// the outline: pushed out across the screen and tucked just behind
 		const FVector2D Flat(Nn.X, Nn.Z);
 		const FVector2D Dir = Flat.GetSafeNormal();
-		const float Edge = Nn.Y < -.3 ? 0.f : FMath::Clamp(static_cast<float>(Flat.Size()) * 1.6f, 0.f, 1.f);
+		// a flat top (a hat brim, a cape's shoulders) gets none: seen from above, a raised copy would lie over it
+		const float Level = static_cast<float>(FMath::SmoothStep(.55, .85, Nn.Z));
+		const float Edge = Nn.Y < -.3 ? 0.f : FMath::Clamp(static_cast<float>(Flat.Size()) * 1.6f, 0.f, 1.f) * (1.f - Level);
 		Out.Pos[N + i] = Out.Pos[i] + FVector(Dir.X * Ink * Edge, -3.2, Dir.Y * Ink * Edge);
 		Out.Nrm[N + i] = Nn;
 		Out.Col[N + i] = FColor(6, 3, 3, 0);
