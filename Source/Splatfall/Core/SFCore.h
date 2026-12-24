@@ -99,6 +99,12 @@ struct Resolved
 	std::string desc;
 };
 
+struct JobProgress
+{
+	int jp = 0;
+	std::map<std::string, int> learned;
+};
+
 struct Unit
 {
 	int id = 0;
@@ -113,7 +119,7 @@ struct Unit
 	bool alive = true;
 	int fx = 0, fz = 1; // facing (cardinal)
 	Status st;
-	std::map<std::string, int> xp;
+	JobProgress job;
 };
 
 struct Calc
@@ -138,8 +144,7 @@ struct ActionResult
 	std::vector<int> deaths;
 	std::vector<int> burned, slowed; // units that picked up a status
 	std::vector<FieldChange> fields;  // splat terrain painted, melted or put out
-	bool leveledUp = false;
-	int newLevel = 1;
+	int jpEarned = 0;
 };
 
 struct TickResult
@@ -211,11 +216,10 @@ struct Stage
 };
 const std::vector<Stage>& Stages();
 
-// Spell experience the party carries from one battle to the next: unit name -> ability id -> uses.
-using PartyXP = std::map<std::string, std::map<std::string, int>>;
+using PartyXP = std::map<std::string, JobProgress>;
 
 const std::map<std::string, Ability>& Abilities();
-extern const int LV_AT[3];
+std::string ElementFX(const std::string& id);
 
 class Battle
 {
@@ -259,7 +263,9 @@ public:
 
 	// abilities
 	int SpellLv(const Unit& u, const std::string& id) const;
-	Resolved AbFor(const Unit& u, const std::string& id) const;
+	int LearnCost(const Unit& u, const std::string& id) const;
+	bool Learn(Unit& u, const std::string& id);
+	Resolved AbFor(const Unit& u, const std::string& id, int rank = 0) const;
 	std::vector<Step> RangeTiles(const Resolved& ab, int fromX, int fromZ) const;
 	std::vector<Step> AoeTiles(const Resolved& ab, int tx, int tz) const;
 	std::vector<int> Affected(const Resolved& ab, const Unit& caster, int tx, int tz) const;

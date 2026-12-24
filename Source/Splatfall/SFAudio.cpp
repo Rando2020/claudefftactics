@@ -3,12 +3,16 @@
 #include "Components/AudioComponent.h"
 #include "Kismet/GameplayStatics.h"
 #include "Misc/App.h"
+#include "Audio.h"
+#include "Misc/ConfigCacheIni.h"
+#include "Misc/FileHelper.h"
+#include "Misc/Paths.h"
 #include "Sound/SoundWaveProcedural.h"
 
 // ------------------------------------------------------------------ tiny synthesiser
 namespace
 {
-constexpr int32 SR = 32000;
+constexpr int32 SFCueSampleRate = 32000;
 constexpr float TwoPi = 6.28318530718f;
 
 float MidiHz(float M) { return 440.f * FMath::Pow(2.f, (M - 69.f) / 12.f); }
@@ -35,7 +39,7 @@ struct FBuf
 	void Ensure(float EndSec)
 	{
 		if (Wrap > 0) return;
-		const int32 N = FMath::CeilToInt(EndSec * SR) + 1;
+		const int32 N = FMath::CeilToInt(EndSec * SFCueSampleRate) + 1;
 		if (S.Num() < N) S.SetNumZeroed(N);
 	}
 	void Add(int32 I, float V)
@@ -49,14 +53,14 @@ struct FBuf
 void Tone(FBuf& B, float T0, float Dur, float F0, float F1, EW W, float Amp, float Attack = .004f, float Pow = 1.5f, float Vib = 0.f, float VibHz = 5.5f)
 {
 	B.Ensure(T0 + Dur);
-	const int32 I0 = FMath::RoundToInt(T0 * SR), N = FMath::Max(1, FMath::RoundToInt(Dur * SR));
+	const int32 I0 = FMath::RoundToInt(T0 * SFCueSampleRate), N = FMath::Max(1, FMath::RoundToInt(Dur * SFCueSampleRate));
 	float Ph = 0.f;
 	for (int32 i = 0; i < N; ++i)
 	{
-		const float T = static_cast<float>(i) / SR, K = static_cast<float>(i) / N;
+		const float T = static_cast<float>(i) / SFCueSampleRate, K = static_cast<float>(i) / N;
 		float F = F0 * FMath::Pow(F1 / F0, K);
 		if (Vib > 0.f) F *= 1.f + Vib * FMath::Sin(TwoPi * VibHz * T);
-		Ph += F / SR;
+		Ph += F / SFCueSampleRate;
 		const float Env = FMath::Min(1.f, T / FMath::Max(Attack, 1e-4f)) * FMath::Pow(1.f - K, Pow);
 		B.Add(I0 + i, Amp * Env * Osc(W, Ph));
 	}
@@ -66,15 +70,15 @@ void Tone(FBuf& B, float T0, float Dur, float F0, float F1, EW W, float Amp, flo
 void Pad(FBuf& B, float T0, float Dur, float F, EW W, float Amp, float Attack, float Release, float DetuneCents = 7.f)
 {
 	B.Ensure(T0 + Dur);
-	const int32 I0 = FMath::RoundToInt(T0 * SR), N = FMath::Max(1, FMath::RoundToInt(Dur * SR));
+	const int32 I0 = FMath::RoundToInt(T0 * SFCueSampleRate), N = FMath::Max(1, FMath::RoundToInt(Dur * SFCueSampleRate));
 	const float Fa = F * FMath::Pow(2.f, DetuneCents / 1200.f), Fb = F / FMath::Pow(2.f, DetuneCents / 1200.f);
 	float Pa = 0.f, Pb = .37f, Lp = 0.f;
-	const float A = 1.f - FMath::Exp(-TwoPi * 2200.f / SR); // soften the edges
+	const float A = 1.f - FMath::Exp(-TwoPi * 2200.f / SFCueSampleRate); // soften the edges
 	for (int32 i = 0; i < N; ++i)
 	{
-		const float T = static_cast<float>(i) / SR;
-		Pa += Fa / SR;
-		Pb += Fb / SR;
+		const float T = static_cast<float>(i) / SFCueSampleRate;
+		Pa += Fa / SFCueSampleRate;
+		Pb += Fb / SFCueSampleRate;
 		const float Env = FMath::Min(1.f, T / Attack) * FMath::Clamp((Dur - T) / Release, 0.f, 1.f);
 		const float X = .5f * (Osc(W, Pa) + Osc(W, Pb));
 		Lp += A * (X - Lp);
@@ -87,14 +91,14 @@ void Noise(FBuf& B, float T0, float Dur, float Amp, float Attack, float Pow, flo
 {
 	B.Ensure(T0 + Dur);
 	FRandomStream R(static_cast<int32>(Seed));
-	const int32 I0 = FMath::RoundToInt(T0 * SR), N = FMath::Max(1, FMath::RoundToInt(Dur * SR));
+	const int32 I0 = FMath::RoundToInt(T0 * SFCueSampleRate), N = FMath::Max(1, FMath::RoundToInt(Dur * SFCueSampleRate));
 	float Lp = 0.f, Low = 0.f;
-	const float Ah = Hp > 0.f ? 1.f - FMath::Exp(-TwoPi * Hp / SR) : 0.f;
+	const float Ah = Hp > 0.f ? 1.f - FMath::Exp(-TwoPi * Hp / SFCueSampleRate) : 0.f;
 	for (int32 i = 0; i < N; ++i)
 	{
-		const float T = static_cast<float>(i) / SR, K = static_cast<float>(i) / N;
+		const float T = static_cast<float>(i) / SFCueSampleRate, K = static_cast<float>(i) / N;
 		const float Fc = Lp0 * FMath::Pow(Lp1 / Lp0, K);
-		const float A = 1.f - FMath::Exp(-TwoPi * Fc / SR);
+		const float A = 1.f - FMath::Exp(-TwoPi * Fc / SFCueSampleRate);
 		Lp += A * (R.FRandRange(-1.f, 1.f) - Lp);
 		float Y = Lp;
 		if (Hp > 0.f) { Low += Ah * (Y - Low); Y -= Low; }
@@ -149,7 +153,7 @@ TArray<uint8> RenderMusic()
 	const float Beat = 60.f / 96.f, Bar = Beat * 4.f;
 	const int32 Bars = 16;
 	FBuf B;
-	B.Wrap = FMath::RoundToInt(Bar * Bars * SR);
+	B.Wrap = FMath::RoundToInt(Bar * Bars * SFCueSampleRate);
 	B.S.SetNumZeroed(B.Wrap);
 
 	struct FChord { int32 T[3]; int32 Bass; };
@@ -215,31 +219,6 @@ TMap<FName, TArray<uint8>> RenderEffects()
 		Fn(B);
 		Out.Add(FName(Name), ToPcm(B, Peak));
 	};
-
-	// menu
-	Make(TEXT("menu_move"), [](FBuf& B) {
-		Tone(B, 0.f, .045f, 1320.f, 1320.f, EW::Square, .2f, .002f, 2.f);
-		Tone(B, 0.f, .045f, 2640.f, 2640.f, EW::Sine, .06f, .002f, 2.f);
-	}, .35f);
-	Make(TEXT("menu_confirm"), [](FBuf& B) {
-		Tone(B, 0.f, .06f, 880.f, 880.f, EW::Square, .18f, .002f, 1.5f);
-		Tone(B, .055f, .12f, 1320.f, 1320.f, EW::Square, .18f, .002f, 1.8f);
-	}, .4f);
-	Make(TEXT("menu_cancel"), [](FBuf& B) {
-		Tone(B, 0.f, .07f, 660.f, 660.f, EW::Square, .16f, .002f, 1.5f);
-		Tone(B, .06f, .1f, 440.f, 440.f, EW::Square, .16f, .002f, 2.f);
-	}, .35f);
-
-	// turns
-	Make(TEXT("turn_ally"), [](FBuf& B) {
-		const float N[3] = {76.f, 80.f, 83.f};
-		for (int32 i = 0; i < 3; ++i) Tone(B, i * .07f, .4f, MidiHz(N[i]), MidiHz(N[i]), EW::Tri, .2f, .003f, 1.6f);
-	}, .45f);
-	Make(TEXT("turn_enemy"), [](FBuf& B) {
-		Tone(B, 0.f, .6f, MidiHz(45.f), MidiHz(45.f), EW::Tri, .3f, .01f, 1.2f);
-		Tone(B, .12f, .6f, MidiHz(46.f), MidiHz(46.f), EW::Tri, .25f, .01f, 1.2f);
-		Noise(B, 0.f, .3f, .08f, .01f, 1.5f, 500.f, 200.f, 0.f, 7);
-	}, .5f);
 
 	// casts
 	Make(TEXT("whoosh"), [](FBuf& B) {
@@ -320,11 +299,6 @@ TMap<FName, TArray<uint8>> RenderEffects()
 		Tone(B, 0.f, .9f, MidiHz(84.f), MidiHz(60.f), EW::Tri, .14f, .01f, 1.2f);
 		Sparkle(B, 0.f, .7f, 84.f, 96.f, 10, .04f, 79);
 	}, .5f);
-	Make(TEXT("levelup"), [](FBuf& B) {
-		const float N[5] = {72.f, 76.f, 79.f, 84.f, 88.f};
-		for (int32 i = 0; i < 5; ++i) Tone(B, i * .07f, i == 4 ? .9f : .2f, MidiHz(N[i]), MidiHz(N[i]), EW::Square, .1f, .003f, i == 4 ? 1.2f : 2.f);
-		Sparkle(B, .3f, .6f, 90.f, 102.f, 12, .04f, 83);
-	}, .55f);
 	Make(TEXT("victory"), [](FBuf& B) {
 		struct FN { float T, M, D; };
 		const FN Mel[7] = {{0.f, 67.f, .14f}, {.15f, 67.f, .14f}, {.3f, 67.f, .14f}, {.45f, 72.f, .5f}, {1.f, 70.f, .4f}, {1.45f, 74.f, .4f}, {1.9f, 72.f, 1.3f}};
@@ -343,7 +317,136 @@ TMap<FName, TArray<uint8>> RenderEffects()
 		for (float M : {45.f, 48.f, 52.f}) Pad(B, 1.5f, 1.8f, MidiHz(M), EW::Saw, .05f, .2f, 1.f);
 	}, .55f);
 
+	// Cut the UI from the same impacts, air and glass as the battlefield.
+	// All edits run once at startup. Each slice fades out before its cut.
+	auto Slice = [&Out](FBuf& Dest, const TCHAR* SourceId, float Delay, float Length, float Rate, float Gain)
+	{
+		const TArray<uint8>& Bytes = Out.FindChecked(FName(SourceId));
+		const int16* Samples = reinterpret_cast<const int16*>(Bytes.GetData());
+		const int32 Offset = FMath::RoundToInt(SFCueSampleRate * Delay);
+		const int32 Count = FMath::Min(FMath::RoundToInt(SFCueSampleRate * Length), FMath::FloorToInt((Bytes.Num() / 2 - 1) / Rate));
+		Dest.Ensure(Delay + Length);
+		for (int32 i = 0; i < Count; ++i)
+		{
+			const float Pos = i * Rate;
+			const int32 J = FMath::FloorToInt(Pos);
+			const float V = FMath::Lerp(float(Samples[J]), float(Samples[J + 1]), Pos - J);
+			const float Fade = FMath::Min(1.f, (Count - i - 1) / (.35f * Count));
+			Dest.Add(Offset + i, V * Fade * Gain / 32768.f);
+		}
+	};
+
+	Make(TEXT("menu_move"), [&](FBuf& B) {
+		Slice(B, TEXT("hit"), 0.f, .046f, 1.85f, 1.f);
+		Slice(B, TEXT("ice"), 0.f, .032f, .55f, .28f);
+	}, .23f);
+	Make(TEXT("menu_open"), [&](FBuf& B) {
+		Slice(B, TEXT("menu_move"), 0.f, .05f, 1.f, 1.f);
+		Slice(B, TEXT("whoosh"), 0.f, .19f, 1.36f, .38f);
+	}, .29f);
+	Make(TEXT("menu_confirm"), [&](FBuf& B) {
+		Slice(B, TEXT("hit"), 0.f, .09f, 1.28f, .9f);
+		Slice(B, TEXT("buff"), .009f, .26f, 1.f, .62f);
+	}, .41f);
+	Make(TEXT("menu_cancel"), [&](FBuf& B) {
+		Slice(B, TEXT("whoosh"), 0.f, .14f, 1.6f, .65f);
+		Slice(B, TEXT("hit"), .042f, .12f, .92f, 1.f);
+	}, .32f);
+	Make(TEXT("menu_denied"), [&](FBuf& B) {
+		Slice(B, TEXT("hit"), 0.f, .075f, .84f, 1.f);
+		Slice(B, TEXT("hit"), .082f, .09f, .72f, .68f);
+	}, .31f);
+	Make(TEXT("turn_ally"), [&](FBuf& B) {
+		Slice(B, TEXT("menu_open"), 0.f, .23f, .78f, 1.f);
+		Slice(B, TEXT("buff"), .04f, .42f, .75f, .46f);
+	}, .34f);
+	Make(TEXT("turn_enemy"), [&](FBuf& B) {
+		Slice(B, TEXT("whoosh"), 0.f, .37f, .72f, .65f);
+		Slice(B, TEXT("hit"), .09f, .25f, .59f, 1.f);
+	}, .36f);
+	Make(TEXT("levelup"), [&](FBuf& B) {
+		Slice(B, TEXT("menu_confirm"), 0.f, .3f, .85f, 1.f);
+		Slice(B, TEXT("whoosh"), 0.f, .38f, .72f, .48f);
+		Slice(B, TEXT("holy"), .09f, 1.35f, .8f, .51f);
+		Slice(B, TEXT("ice"), .18f, 1.18f, .52f, .48f);
+		Slice(B, TEXT("buff"), .21f, 1.56f, .62f, .66f);
+	}, .59f);
+
+	// Recut existing cues. The three ranks keep the same attack for each family.
+	for (const TCHAR* Family : {TEXT("charge"), TEXT("charge_holy"), TEXT("whoosh")})
+	{
+		const FString Prefix(Family);
+		Make(*(Prefix + TEXT("_2")), [&](FBuf& B) {
+			Slice(B, Family, 0.f, .78f, 1.f, 1.f);
+			Slice(B, TEXT("ice"), .055f, .23f, .66f, .33f);
+		}, .52f);
+		Make(*(Prefix + TEXT("_3")), [&](FBuf& B) {
+			Slice(B, Family, 0.f, .8f, 1.f, 1.f);
+			Slice(B, TEXT("hit"), 0.f, .15f, .76f, .52f);
+			Slice(B, TEXT("ice"), .045f, .52f, .55f, .45f);
+			Slice(B, TEXT("buff"), .16f, .72f, .83f, .44f);
+		}, .58f);
+	}
+	Make(TEXT("armor"), [&](FBuf& B) {
+		Slice(B, TEXT("hit"), 0.f, .14f, 1.f, 1.f);
+		Slice(B, TEXT("ice"), .004f, .19f, .43f, .82f);
+	}, .65f);
+	Make(TEXT("shield"), [&](FBuf& B) {
+		Slice(B, TEXT("hit_heavy"), 0.f, .18f, .9f, 1.f);
+		Slice(B, TEXT("buff"), .015f, .43f, .64f, .91f);
+	}, .64f);
+	Make(TEXT("flesh"), [&](FBuf& B) {
+		Slice(B, TEXT("hit"), 0.f, .18f, .81f, 1.f);
+		Slice(B, TEXT("whoosh"), 0.f, .1f, 1.7f, .28f);
+	}, .58f);
+	Make(TEXT("terrain"), [&](FBuf& B) {
+		Slice(B, TEXT("quake"), 0.f, .39f, 1.f, .95f);
+		Slice(B, TEXT("hit"), .018f, .13f, .86f, .65f);
+	}, .57f);
+
+	// Keep the existing result performances intact underneath the shared seal.
+	for (const TCHAR* ResultId : {TEXT("victory"), TEXT("defeat")})
+	{
+		const bool bWon = FName(ResultId) == TEXT("victory");
+		FBuf Mix;
+		const float Seconds = Out.FindChecked(FName(ResultId)).Num() / (2.f * SFCueSampleRate);
+		Slice(Mix, ResultId, 0.f, Seconds, 1.f, .76f);
+		Slice(Mix, bWon ? TEXT("levelup") : TEXT("terrain"), 0.f, bWon ? 1.77f : .39f, 1.f, .84f);
+		Out.Add(FName(ResultId), ToPcm(Mix, .61f));
+	}
 	return Out;
+}
+
+// Load short PCM recordings once. Fold stereo to the bank's mono format.
+bool DecodeCue(const TArray<uint8>& File, TArray<uint8>& Dest)
+{
+	FWaveModInfo Info;
+	if (File.Num() < 44 || !Info.ReadWaveInfo(File.GetData(), File.Num()) ||
+		*Info.pFormatTag != FWaveModInfo::WAVE_INFO_FORMAT_PCM || *Info.pBitsPerSample != 16) return false;
+	const int32 Channels = *Info.pChannels;
+	const int32 Rate = static_cast<int32>(*Info.pSamplesPerSec);
+	if ((Channels != 1 && Channels != 2) || Rate < 8000 || Rate > 96000 || Info.SampleDataSize % (2 * Channels)) return false;
+	const int32 Frames = static_cast<int32>(Info.SampleDataSize / (2 * Channels));
+	if (Frames < 4 || Frames > Rate * 12) return false;
+	const int16* Src = reinterpret_cast<const int16*>(Info.SampleDataStart);
+	auto Read = [&](int32 Index) {
+		return (float(Src[Index * Channels]) + Src[Index * Channels + Channels - 1]) * .5f;
+	};
+	const int32 Count = int32(int64(Frames) * SFCueSampleRate / Rate);
+	TArray<uint8> Converted;
+	Converted.SetNumUninitialized(Count * 2);
+	int16* Dst = reinterpret_cast<int16*>(Converted.GetData());
+	int32 Peak = 0;
+	for (int32 i = 0; i < Count; ++i)
+	{
+		const double Pos = double(i) * Rate / SFCueSampleRate;
+		const int32 J = int32(Pos);
+		Dst[i] = int16(FMath::Lerp(Read(J), Read(FMath::Min(J + 1, Frames - 1)), float(Pos - J)));
+		Peak = FMath::Max(Peak, FMath::Abs(int32(Dst[i])));
+	}
+	if (!Peak) return false;
+	Dest = MoveTemp(Converted);
+	return true;
 }
 } // namespace
 
@@ -382,14 +485,35 @@ void USFAudioComponent::RenderAll()
 {
 	const double T0 = FPlatformTime::Seconds();
 	Pcm = RenderEffects();
+	for (auto& Pair : Pcm)
+	{
+		const FString Key = Pair.Key.ToString().ToLower();
+		// Preserve authored defaults, including a deliberate mute.
+		float Gain = 1.f;
+		if (GConfig->GetFloat(TEXT("Splatfall.CueGain"), *Key, Gain, GGameUserSettingsIni))
+			Gains.Add(Pair.Key, FMath::Clamp(Gain, 0.f, 1.25f));
+		const FString Path = FPaths::ProjectDir() / TEXT("RawAssets/Audio") / (Key + TEXT(".wav"));
+		if (!FPaths::FileExists(Path)) continue;
+		TArray<uint8> File;
+		if (FFileHelper::LoadFileToArray(File, *Path) && DecodeCue(File, Pair.Value))
+		{
+			Recordings.Add(Pair.Key);
+		}
+		else { UE_LOG(LogTemp, Warning, TEXT("Invalid PCM cue %s, keeping default"), *Key); }
+	}
+#if !UE_BUILD_SHIPPING
+	Pcm.GetKeys(CueList);
+	CueList.Sort([](const FName& A, const FName& B) { return A.LexicalLess(B); });
+	CueIndex = FMath::Max(0, CueList.IndexOfByKey(FName(TEXT("levelup"))));
+#endif
 	MusicLoop = RenderMusic();
-	UE_LOG(LogTemp, Log, TEXT("Splatfall audio: %d effects and a %.1f s theme synthesised in %.0f ms"), Pcm.Num(), MusicLoop.Num() / 2.f / SR, (FPlatformTime::Seconds() - T0) * 1000.0);
+	UE_LOG(LogTemp, Log, TEXT("Splatfall audio: %d effects and a %.1f s theme synthesised in %.0f ms"), Pcm.Num(), MusicLoop.Num() / 2.f / SFCueSampleRate, (FPlatformTime::Seconds() - T0) * 1000.0);
 }
 
 USoundWaveProcedural* USFAudioComponent::MakeWave() const
 {
 	USoundWaveProcedural* W = NewObject<USoundWaveProcedural>(const_cast<USFAudioComponent*>(this));
-	W->SetSampleRate(SR);
+	W->SetSampleRate(SFCueSampleRate);
 	W->NumChannels = 1;
 	W->Duration = INDEFINITELY_LOOPING_DURATION;
 	W->SoundGroup = SOUNDGROUP_Default;
@@ -406,23 +530,80 @@ void USFAudioComponent::FeedMusic()
 
 void USFAudioComponent::Play(FName Id, float Volume, float PitchJitter)
 {
+#if !UE_BUILD_SHIPPING
+	if (bSoundLab && PitchJitter != 0.f) return;
+#endif
+	if (const float* Gain = Gains.Find(Id)) Volume *= *Gain;
+	if (Volume <= 0.f) return;
 	const TArray<uint8>* Data = Pcm.Find(Id);
 	if (!Data || Data->Num() == 0 || !GetWorld()) return;
 
 	const double Now = FPlatformTime::Seconds();
-	if (const double* Last = LastPlayed.Find(Id); Last && Now - *Last < .03) return;
+	const double Interval = Id == TEXT("menu_move") ? .065 : (Id == TEXT("menu_denied") ? .18 : .03);
+	if (const double* Last = LastPlayed.Find(Id); Last && Now - *Last < Interval) return;
+	if (Id == TEXT("levelup") && Now >= DuckUntil) DuckMusic(.48f, 1.25f);
 	LastPlayed.Add(Id, Now);
 
 	USoundWaveProcedural* W = MakeWave();
 	W->QueueAudio(Data->GetData(), Data->Num());
-	const float Pitch = 1.f + FMath::FRandRange(-PitchJitter, PitchJitter);
+	const float Pitch = Recordings.Contains(Id) || Id == TEXT("victory") || Id == TEXT("defeat")
+		? 1.f : 1.f + FMath::FRandRange(-PitchJitter, PitchJitter);
 	UAudioComponent* C = UGameplayStatics::CreateSound2D(this, W, Volume * SfxVolume, Pitch, 0.f, nullptr, false, true);
 	if (!C) return;
 	C->bIsUISound = true;
+#if !UE_BUILD_SHIPPING
+	if (bSoundLab) Audition = C;
+#endif
 	C->Play();
 	// a procedural wave never ends by itself, so stop it once its samples have played
-	Live.Add({C, Now + Data->Num() / 2.0 / SR / Pitch + .15});
+	Live.Add({C, Now + Data->Num() / 2.0 / SFCueSampleRate / Pitch + .15});
 }
+
+void USFAudioComponent::CastCue(int32 Rank, bool bPhysical, bool bHoly)
+{
+	FString Key = bPhysical ? TEXT("whoosh") : bHoly ? TEXT("charge_holy") : TEXT("charge");
+	if (Rank >= 2) Key += Rank >= 3 ? TEXT("_3") : TEXT("_2");
+	Play(FName(*Key), .8f);
+}
+
+#if !UE_BUILD_SHIPPING
+float USFAudioComponent::CueSeconds(FName Id) const
+{
+	const auto* Data = Pcm.Find(Id);
+	return Data ? Data->Num() / (2.f * SFCueSampleRate) : 0.f;
+}
+
+void USFAudioComponent::ToggleLab()
+{
+	if (CueList.IsEmpty()) return;
+	bSoundLab = !bSoundLab;
+	if (UAudioComponent* ActivePreview = Audition.Get()) ActivePreview->Stop();
+	Audition.Reset();
+	if (!bSoundLab)
+	{
+		LastPlayed.Reset();
+		DuckTarget = Duck = 1.f;
+		DuckUntil = 0.;
+		GConfig->Flush(false, GGameUserSettingsIni);
+	}
+}
+
+void USFAudioComponent::Preview(int32 Step, float GainDelta, bool bReset)
+{
+	if (!bSoundLab || CueList.IsEmpty()) return;
+	if (UAudioComponent* ActivePreview = Audition.Get()) ActivePreview->Stop();
+	CueIndex = (CueIndex + Step + CueList.Num()) % CueList.Num();
+	const FName Key = CueList[CueIndex];
+	if (bReset || GainDelta != 0.f)
+	{
+		const float Gain = bReset ? 1.f : FMath::Clamp(FMath::RoundToFloat((CueGain(Key) + GainDelta) * 20.f) / 20.f, 0.f, 1.25f);
+		Gains.Add(Key, Gain);
+		GConfig->SetFloat(TEXT("Splatfall.CueGain"), *Key.ToString().ToLower(), Gain, GGameUserSettingsIni);
+	}
+	LastPlayed.Remove(Key);
+	Play(Key, 1.f, 0.f);
+}
+#endif
 
 void USFAudioComponent::ToggleMusic() { bMusic = !bMusic; }
 
@@ -445,9 +626,84 @@ void USFAudioComponent::TickComponent(float DeltaTime, ELevelTick TickType, FAct
 	}
 
 	FeedMusic();
+#if !UE_BUILD_SHIPPING
+	if (bSoundLab) { if (MusicComp) MusicComp->SetVolumeMultiplier(.0001f); return; }
+#endif
 	if (DuckUntil > 0.0 && Now >= DuckUntil) { DuckTarget = 1.f; DuckUntil = 0.0; }
 	// real-time smoothing, so hit-stop and slow-mo don't stall the fade
 	const float RealDt = FMath::Min(static_cast<float>(FApp::GetDeltaTime()), .1f);
 	Duck = FMath::FInterpTo(Duck, DuckTarget, RealDt, 4.f);
 	if (MusicComp) MusicComp->SetVolumeMultiplier(FMath::Max(.0001f, MusicVolume * Duck * (bMusic ? 1.f : 0.f)));
 }
+
+#if WITH_DEV_AUTOMATION_TESTS
+#include "Misc/AutomationTest.h"
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSFCueTest, "Splatfall.Audio.Interface",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FSFCueTest::RunTest(const FString&)
+{
+	const TMap<FName, TArray<uint8>> Clips = RenderEffects();
+	for (const TCHAR* Key : {TEXT("menu_move"), TEXT("menu_open"), TEXT("menu_confirm"), TEXT("menu_cancel"),
+		TEXT("menu_denied"), TEXT("turn_ally"), TEXT("turn_enemy"), TEXT("levelup"), TEXT("victory"), TEXT("defeat"),
+		TEXT("armor"), TEXT("shield"), TEXT("flesh"), TEXT("terrain"), TEXT("whoosh"), TEXT("whoosh_2"), TEXT("whoosh_3"),
+		TEXT("charge"), TEXT("charge_2"), TEXT("charge_3"), TEXT("charge_holy"), TEXT("charge_holy_2"), TEXT("charge_holy_3")})
+	{
+		const TArray<uint8>* Bytes = Clips.Find(FName(Key));
+		if (!Bytes || Bytes->Num() < 2 || Bytes->Num() % 2 != 0)
+		{
+			AddError(FString::Printf(TEXT("Missing or malformed cue %s"), Key));
+			continue;
+		}
+		const int16* Samples = reinterpret_cast<const int16*>(Bytes->GetData());
+		const int32 Count = Bytes->Num() / 2;
+		int32 Peak = 0;
+		for (int32 i = 0; i < Count; ++i) Peak = FMath::Max(Peak, FMath::Abs(int32(Samples[i])));
+		TestTrue(FString::Printf(TEXT("%s audible with headroom"), Key), Peak > 1000 && Peak < 30000);
+		TestTrue(FString::Printf(TEXT("%s ends cleanly"), Key), Samples[Count - 1] == 0);
+		AddInfo(FString::Printf(TEXT("%s: %d ms, peak %d"), Key, Count * 1000 / SFCueSampleRate, Peak));
+	}
+	for (const TCHAR* Family : {TEXT("whoosh"), TEXT("charge"), TEXT("charge_holy")})
+	{
+		const FString Key(Family);
+		const auto& First = Clips.FindChecked(FName(Family));
+		const auto& Second = Clips.FindChecked(FName(*(Key + TEXT("_2"))));
+		const auto& Third = Clips.FindChecked(FName(*(Key + TEXT("_3"))));
+		TestTrue(Key, First != Second && Second != Third && First != Third);
+	}
+	TArray<uint8> Invalid, Fallback = Clips.FindChecked(TEXT("victory"));
+	TestFalse(TEXT("Reject empty audio"), DecodeCue(Invalid, Fallback));
+	TestTrue(TEXT("Preserve result"), Fallback == Clips.FindChecked(TEXT("victory")));
+	// Wrap an existing effect as stereo PCM to exercise the same path as a recorded result.
+	const auto& Source = Clips.FindChecked(TEXT("menu_move"));
+	TArray<uint8> Wave;
+	auto Append = [&Wave](const void* Ptr, int32 Size) { Wave.Append(static_cast<const uint8*>(Ptr), Size); };
+	auto Word = [&](uint32 N) { Append(&N, 4); };
+	auto Half = [&](uint16 N) { Append(&N, 2); };
+	Append("RIFF", 4); Word(36 + Source.Num()*2); Append("WAVEfmt ", 8); Word(16);
+	Half(1); Half(2); Word(48000); Word(192000); Half(4); Half(16);
+	Append("data", 4); Word(Source.Num()*2);
+	for (int32 i = 0; i < Source.Num(); i += 2)
+	{
+		Append(Source.GetData()+i, 2);
+		Append(Source.GetData()+i, 2);
+	}
+	TArray<uint8> Loaded;
+	TestTrue(TEXT("Read stereo WAV"), DecodeCue(Wave, Loaded));
+	TestEqual(TEXT("48 to 32 kHz mono"), Loaded.Num(), (Source.Num()/3)*2);
+#if !UE_BUILD_SHIPPING
+	USFAudioComponent* Bank = NewObject<USFAudioComponent>();
+	Bank->CueList = {FName(TEXT("menu_move")), FName(TEXT("shield"))};
+	Bank->ToggleLab();
+	TestTrue(TEXT("Lab opens"), Bank->bSoundLab);
+	Bank->Preview(-1, 0.f, false);
+	TestEqual(TEXT("Wrap up"), Bank->CueIndex, 1);
+	Bank->Preview(1, 0.f, false);
+	TestEqual(TEXT("Wrap down"), Bank->CueIndex, 0);
+	Bank->ToggleLab();
+	TestFalse(TEXT("Lab closes"), Bank->bSoundLab);
+#endif
+	return !HasAnyErrors();
+}
+#endif

@@ -127,7 +127,7 @@ void ASFBattleManager::CastLab()
 		if (ToF(Battle.units[I].cls) == Job) Source = I;
 	}
 	FSFFxCast Fx;
-	Fx.Id = Id;
+	Fx.Id = ToF(sf::ElementFX(TCHAR_TO_UTF8(*Id)));
 	Fx.Lv = Lab.Rank;
 	Fx.Aoe = Level.aoe >= 0 ? Level.aoe : Ability.aoe;
 	Fx.Tx = sf::W / 2;
@@ -211,6 +211,8 @@ void ASFBattleManager::CastLab()
 	else if (Ability.leap) CasterActor->Leap(Aim);
 	else if (Close || Ability.line || Id == TEXT("bomb")) CasterActor->Lunge(Aim);
 	else CasterActor->Cast(.8f, Lab.Rank == 3);
+	if (Audio && !Lab.Auto) Audio->CastCue(Lab.Rank, Ability.leap || Ability.kind == sf::Kind::Phys || Ability.kind == sf::Kind::Thrown,
+		Ability.kind == sf::Kind::Heal || Ability.kind == sf::Kind::Buff);
 	const float Length = SpellFX.Play(Fx, [this](int32 Index)
 	{
 		if (Index < 0 || Index >= Lab.Expected || Lab.Landed.Contains(Index)) ++Lab.Failures;

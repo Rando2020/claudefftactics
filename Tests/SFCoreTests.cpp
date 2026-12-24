@@ -1,6 +1,7 @@
 // Standalone tests for the Splatfall rules. Build: see Tests/README.md (g++ or MSVC, no Unreal needed).
 #include "../Source/Splatfall/Core/SFCore.h"
 
+#include "../Source/Splatfall/SFVariation.h"
 #include <cstdio>
 #include <set>
 
@@ -89,9 +90,21 @@ static void TestAbilities()
 	Battle b = Battle::Demo();
 	Unit& m = U(b, "Seren");
 	EXPECT(b.AbFor(m, "fireball").lv == 1, "starts at Lv1");
-	m.xp["fireball"] = 1;
-	EXPECT(b.AbFor(m, "fireball").lv == 2 && b.AbFor(m, "fireball").burn == 2, "Lv2 after one use, adds burn");
-	m.xp["fireball"] = 3;
+	EXPECT(!b.Learn(m, "fireball"), "no free upgrade");
+	m.job.jp = 80;
+	EXPECT(!b.Learn(m, "renewal"), "wrong job");
+	EXPECT(b.Learn(m, "fireball") && m.job.jp == 50, "buy rank II");
+	EXPECT(b.AbFor(m, "fireball").lv == 2 && b.AbFor(m, "fireball").burn == 2, "Lv2 after purchase, adds burn");
+	EXPECT(b.Learn(m, "fireball") && m.job.jp == 0, "buy rank III");
+	EXPECT(b.AbFor(m, "fireball", 1).mp == 10 && b.AbFor(m, "fireball", 2).burn == 2, "lower ranks remain selectable");
+	m.job.jp = 100;
+	EXPECT(!b.Learn(m, "fireball") && m.job.jp == 100, "max rank cannot be rebought");
+	for (const char* id : {"cinder", "rime", "fulgur"})
+	{
+		EXPECT(!b.AbFor(m, id).lv && b.Learn(m, id), "unlock alternate spell");
+		EXPECT(!b.Learn(m, id) && b.AbFor(m, id).lv == 1, "buy once");
+	}
+	EXPECT(m.job.jp == 40 && b.AbFor(m,"cinder").burn == 3 && b.AbFor(m,"rime").slow == 2 && b.AbFor(m,"fulgur").range == 7, "variant costs and effects");
 	Resolved f3 = b.AbFor(m, "fireball");
 	EXPECT(f3.lv == 3 && f3.aoe == 2, "Lv3 widens the blast");
 	m.mp = 12;
@@ -109,7 +122,7 @@ static void TestAbilities()
 	EXPECT(!diag, "Shockwave only targets straight lines");
 
 	// pierce
-	m.xp["frost"] = 3;
+	m.job.learned["frost"] = 3;
 	Put(m, 4, 2);
 	const Resolved fr = b.AbFor(m, "frost");
 	EXPECT(fr.pierce == 2 && b.Affected(fr, m, 4, 6).size() == 2, "Frost Lv3 pierces");
@@ -117,6 +130,17 @@ static void TestAbilities()
 	// chain jumps to the same side only
 	const Resolved ch = b.AbFor(m, "chain");
 	for (int id : b.Affected(ch, m, 4, 6)) EXPECT(b.units[id].team == Team::Enemy, "chain stays on the target's side");
+
+	const auto arcs = b.Perform(m, ch, 4, 6);
+	EXPECT(arcs.hits.size() >= 2 && arcs.jpEarned == 10 && m.job.jp == 50, "multiple targets earn one reward");
+	EXPECT(b.AbFor(m, "fulgur").chain == 0 && b.AbFor(m, "cinder").aoe == 0, "single-target alternatives");
+
+	m.job.jp = 60;
+	EXPECT(b.Learn(m,"flare") && b.Learn(m,"whiteout") && b.Learn(m,"staticarc"), "three control spells");
+	const auto ring = b.AbFor(m,"flare");
+	EXPECT(ring.noSelf && ring.aoe == 1 && ring.burn == 1, "ring protects caster");
+	EXPECT(b.AbFor(m,"whiteout").aoe == 1 && b.AbFor(m,"whiteout").slow == 1, "area slow");
+	EXPECT(b.AbFor(m,"staticarc").chain == 1 && b.AbFor(m,"staticarc").slow == 1, "two-target slow");
 
 	// leap targets only empty tiles, never hits the caster
 	const Resolved lp = b.AbFor(k, "leap");
@@ -148,13 +172,19 @@ static void TestStatusesAndTurns()
 	EXPECT(c.units[first].cls == "goblin", "fastest unit acts first");
 	const std::vector<int> order = c.PredictOrder(first, 8);
 	EXPECT(order.size() == 8 && order[0] == first, "order prediction");
-	// level up through Perform
+	// Award JP through Perform
 	Battle d = Battle::Demo();
 	Unit& m = U(d, "Seren");
 	Put(U(d, "Snik"), 4, 3);
 	const ActionResult r = d.Perform(m, d.AbFor(m, "frost"), 4, 3);
-	EXPECT(!r.hits.empty() && r.leveledUp && r.newLevel == 2, "first use levels a spell to Lv2");
+	EXPECT(!r.hits.empty() && r.jpEarned == 10 && m.job.jp == 10 && d.SpellLv(m,"frost") == 1, "skill earns JP without leveling");
 	EXPECT(m.mp == 48 - 7, "MP spent");
+	Put(U(d, "Grub"), 4, 2);
+	Put(m, 4, 1);
+	EXPECT(!d.Perform(m, d.AbFor(m,"attack"), 4,2).hits.empty(), "basic attack connects");
+	EXPECT(m.job.jp == 10, "basic attack earns no JP");
+	EXPECT(d.Perform(m,d.AbFor(m,"rime"),4,2).hits.empty() && m.job.jp == 10, "locked cast rejected");
+	EXPECT(d.Perform(m,d.AbFor(m,"chain"),0,0).jpEarned == 0, "empty cast earns no JP");
 }
 
 // ------------------------------------------------------------------ splat terrain
@@ -302,7 +332,9 @@ static void TestCrossings()
 	EXPECT(lake.blocked && lake.field == Field::None, "natural thaw restores blocking");
 	b.Paint(3, 5, Field::Ice, 4, 0, m.team);
 	Put(m, 3, 5);
-	b.Paint(3, 5, Field::Fire, 4, 3, m.team);
+	FieldChange fading{};
+	EXPECT(b.Paint(3, 5, Field::Fire, 4, 3, m.team, &fading) && fading.after==Field::Ice,
+		"occupied thaw signals a visual refresh");
 	b.AgeFields();
 	EXPECT(!lake.blocked && lake.field == Field::Ice && lake.fieldTurns == 1, "occupied ice holds");
 	b.MoveUnit(m, b.PathTo(m, 2, 5));
@@ -311,11 +343,19 @@ static void TestCrossings()
 	Battle open = FlatBoard();
 	Unit& archer = U(open, "Seren");
 	Put(archer, 1, 5);
-	archer.xp["frost"] = 3;
+	archer.job.learned["frost"] = 3;
 	for (int x = 3; x <= 5; ++x) open.tiles[5][x].blocked = open.tiles[5][x].water = true;
 	const auto chain = open.Perform(archer, open.AbFor(archer, "frost"), 3, 5);
 	EXPECT(chain.fields.size() == 3 && !open.tiles[5][5].blocked, "piercing lance builds a three-tile crossing");
 	EXPECT(!open.CanPaint(4, 5, Field::Holy), "holy cannot erase a water crossing");
+	open.tiles[5][3].fieldTurns = LASTING;
+	open.Paint(3, 5, Field::Ice, 12, 0, archer.team);
+	EXPECT(open.tiles[5][3].fieldTurns == LASTING, "Frost preserves permanent ice");
+	Battle pierce = open;
+	Unit& behind = pierce.units.back();
+	Put(behind, 4, 5);
+	const auto targets = pierce.Affected(open.AbFor(archer,"frost"), U(pierce,"Seren"), 3, 5);
+	EXPECT(targets.size()==1 && targets.front()==behind.id, "piercing Frost hits behind empty water");
 	const auto blast = open.Perform(archer, open.AbFor(archer, "fireball"), 4, 5);
 	EXPECT(blast.fields.size() == 3 && open.tiles[5][5].blocked && open.tiles[5][3].blocked, "blast melts the full crossing without burning sand");
 	Battle stone = FlatBoard();
@@ -334,7 +374,7 @@ static void TestCrossings()
 	EXPECT(ridge.tiles[3][8].bridge && !ridge.tiles[3][8].blocked && !ridge.CanIgnite(8, 3), "safe bridge");
 	Unit& seren = U(ridge, "Seren");
 	Put(seren, 4, 3);
-	seren.xp["frost"] = 3;
+	seren.job.learned["frost"] = 3;
 	auto crossing = ridge.Perform(seren, ridge.AbFor(seren,"frost"), 9, 3);
 	EXPECT(crossing.fields.size() == 3 && !ridge.tiles[3][11].blocked, "Ember Ridge can freeze three stream tiles together");
 	Put(seren, 9, 2);
@@ -357,7 +397,7 @@ static void TestFieldInteractions()
 	// Lv3 frost freezes the tiles it pierces too
 	Battle b3 = FlatBoard();
 	Unit& m3 = U(b3, "Seren");
-	m3.xp["frost"] = 3;
+	m3.job.learned["frost"] = 3;
 	Put(m3, 2, 5);
 	b3.Perform(m3, b3.AbFor(m3, "frost"), 5, 5);
 	EXPECT(b3.FieldAt(5, 5) == Field::Ice && b3.FieldAt(6, 5) == Field::Ice && b3.FieldAt(7, 5) == Field::Ice && b3.FieldAt(8, 5) == Field::None,
@@ -568,11 +608,13 @@ static void TestStages()
 
 	// spell levels carry from one battle to the next
 	Battle a = Battle::FromStage(st[0], 4);
-	U(a, "Seren").xp["fireball"] = 3;
+	U(a, "Seren").job.learned["fireball"] = 3;
+	U(a, "Seren").job.jp = 20;
 	const PartyXP xp = a.CollectXP();
-	EXPECT(xp.count("Seren") && xp.at("Seren").at("fireball") == 3, "party experience is collected");
+	EXPECT(xp.count("Seren") && xp.at("Seren").learned.at("fireball") == 3, "party experience is collected");
 	EXPECT(!xp.count("Snik"), "enemy experience is not");
 	Battle next = Battle::FromStage(st[1], 4, &xp);
+	EXPECT(U(next, "Seren").job.jp == 20, "JP carries forward");
 	EXPECT(next.SpellLv(U(next, "Seren"), "fireball") == 3, "Seren keeps Fireball Lv 3");
 	EXPECT(next.SpellLv(U(next, "Vael"), "fireball") == 1, "enemies don't get the party's levels");
 
@@ -593,8 +635,102 @@ static void TestStages()
 	}
 }
 
+static void TestElementVariants()
+{
+	for (const char* id : {"whiteout","rime","cinder","flare"})
+	{
+		Battle b = FlatBoard();
+		Unit& m = U(b,"Seren");
+		Put(m,4,4);
+		m.job.learned[id] = 1;
+		const auto spell = b.AbFor(m,id);
+		const bool cold = ElementFX(id) == "frost";
+		const int x = spell.noSelf ? 4 : 5;
+		if (cold) b.tiles[4][x].water = b.tiles[4][x].blocked = true;
+		const auto action = b.Perform(m,spell,x,4);
+		EXPECT(action.jpEarned == 10, "one award per terrain cast");
+		EXPECT(action.fields.size() == (spell.noSelf ? 4u : spell.aoe ? 5u : 1u), "variant footprint");
+		if (cold)
+			EXPECT(!b.tiles[4][x].blocked && b.FieldAt(x,4)==Field::Ice,"cold variant opens water");
+		else
+			EXPECT(b.FieldAt(5,4)==Field::Fire && b.FieldAt(4,4)==Field::None,"fire variant spares caster");
+	}
+}
+
+static void TestTileKit()
+{
+	using namespace SFHighlands;
+	using SFVariation::Atlas;
+	Battle board{};
+	int kinds[W*D]{};
+	for (int i=0; i<4; ++i) board.tiles[0][i].h=i;
+	EXPECT(SFVariation::Stair(board,2,0,-1,0), "rotated chapel approach");
+	board.tiles[0][0].bridge=true;
+	EXPECT(!SFVariation::Stair(board,2,0,-1,0), "no steps on timber");
+	board.tiles[0][0].bridge=false;
+	board.tiles[3][3].bridge = true;
+	board.tiles[3][4].water = board.tiles[3][2].water = true;
+	EXPECT(!SFVariation::AcrossX(board,3,3), "deck spans north to south");
+	board.tiles[3][4].water = board.tiles[3][2].water = false;
+	board.tiles[4][3].water = board.tiles[2][3].water = true;
+	EXPECT(SFVariation::AcrossX(board,3,3), "deck spans east to west");
+
+	for (Region area : {Region::Ridge, Region::Mere, Region::Chapel})
+	{
+		for (unsigned seed=1; seed<=32; ++seed)
+		{
+			for (int z=0; z<D; ++z)
+			for (int x=0; x<W; ++x)
+			{
+				int k = int(SFVariation::Roll(seed,x,z,9)%7);
+				kinds[z*W+x] = k;
+				board.tiles[z][x].h = k <= Grass || k == Sand ? 0 : 2;
+			}
+			Atlas a(board,kinds,area,seed);
+			bool valid=true;
+			for (int z=0; z<D; ++z)
+			for (int x=0; x<W; ++x)
+			{
+				int p=a.Pick[z][x];
+				valid &= p>=0 && p<16 && (!x || p!=a.Pick[z][x-1]) && (!z || p!=a.Pick[z-1][x]);
+			}
+			EXPECT(valid, "no repeated neighbours on a mixed board");
+			if (seed==1)
+			{
+				EXPECT(a.Pixels==Atlas(board,kinds,area,seed).Pixels, "seed replays exactly");
+				EXPECT(a.Pixels!=Atlas(board,kinds,area,seed+1).Pixels, "seed changes painting");
+			}
+		}
+		for (int& kind : kinds) kind=Grass;
+		kinds[1]=Sand;
+		board.tiles[0][0].h=board.tiles[0][1].h=0;
+		const int edgeX=Atlas::Offset(63), edgeZ=Atlas::Offset(32);
+		const int idx=edgeZ*Atlas::Width+edgeX, src=(edgeZ%256)*256+edgeX%256;
+		EXPECT(Atlas(board,kinds,area,117).Pixels[idx]==Sheet(Sand,false,area).Pixels[src],
+			"level grass borrows the beach rim");
+		board.tiles[0][0].h=1;
+		EXPECT(Atlas(board,kinds,area,117).Pixels[idx]==Sheet(Grass,false,area).Pixels[src],
+			"beach stops at a ledge");
+
+		for (int k=0; k<=Water; ++k)
+		{
+			for (int& kind : kinds) kind=k;
+			Atlas a(board,kinds,area,117);
+			Sheet base(k,false,area);
+			bool rim=true;
+			for (int v=0; v<Atlas::Width; ++v)
+			for (int u=0; u<Atlas::Width; ++u)
+				if (u%64==31 || u%64==32 || v%64==31 || v%64==32)
+					rim &= a.Pixels[v*Atlas::Width+u]==base.Pixels[(v%256)*256+u%256];
+			EXPECT(rim,"edges match continuous painting in both axes");
+		}
+	}
+}
+
 int main()
 {
+	TestElementVariants();
+	TestTileKit();
 	TestMap();
 	TestMovement();
 	TestCombatMath();

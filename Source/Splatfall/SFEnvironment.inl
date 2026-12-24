@@ -127,25 +127,26 @@ struct FKit
 		}
 	}
 
-	void Bridge(V P)
+	void Bridge(V P, bool bAcrossX)
 	{
+		auto Local = [bAcrossX](double X, double Y, double Z) { return bAcrossX ? V(Y,-X,Z) : V(X,Y,Z); };
 		for (int32 Sign : {-1,1})
 		{
-			Beam(P+V(Sign*35,-53,-9),P+V(Sign*35,53,-9),10,13,Bark);
+			Beam(P+Local(Sign*35,-53,-9),P+Local(Sign*35,53,-9),10,13,Bark);
 			for (int32 End : {-1,1})
 			{
-				const V Post=P+V(Sign*44,End*43,0);
-				Band(Post-V(0,0,27),Post+V(0,0,30),V(6,6,0),.94f,Wood,7);
-				Band(Post+V(0,0,21),Post+V(0,0,26),V(7,7,0),1,Brass,7);
+				const V Post=P+Local(Sign*44,End*43,0);
+				Band(Post-Local(0,0,27),Post+Local(0,0,30),V(6,6,0),.94f,Wood,7);
+				Band(Post+Local(0,0,21),Post+Local(0,0,26),V(7,7,0),1,Brass,7);
 			}
-			Beam(P+V(Sign*44,-44,19),P+V(Sign*44,44,19),4,5,Wood);
+			Beam(P+Local(Sign*44,-44,19),P+Local(Sign*44,44,19),4,5,Wood);
 		}
 		for (int32 J=0; J<9; ++J)
 		{
-			const V C=P+V(0,(J-4)*11.1,-3);
-			Beam(C-V(48,0,0),C+V(48,0,0),10,6,J%3 ? Wood : Grain);
+			const V C=P+Local(0,(J-4)*11.1,-3);
+			Beam(C-Local(48,0,0),C+Local(48,0,0),10,6,J%3 ? Wood : Grain);
 			for (int32 Sign : {-1,1})
-				Band(C+V(Sign*35,0,3),C+V(Sign*35,0,4),V(1.6,1.6,0),1,Iron,5);
+				Band(C+Local(Sign*35,0,3),C+Local(Sign*35,0,4),V(1.6,1.6,0),1,Iron,5);
 		}
 	}
 
@@ -216,13 +217,14 @@ struct FKit
 		}
 	}
 
-	void Finish(AActor* OwnerActor, UMaterialInterface* Material)
+	void Finish(AActor* OwnerActor, UMaterialInterface* Material, const V& ScaleXY)
 	{
 		if (!Material) return;
 		const uint32 Palette[InkCount] = {0x443029,0x865333,0xb17b49,0x214839,0x477336,0x839e38,
 			0xbed6df,0x534b47,0x817564,0xb8a480,0x626931,0xd49a47,0x13747e,0x32c9cc,0xb5ffff,0x292835};
 		auto* Mesh=NewObject<UProceduralMeshComponent>(OwnerActor);
 		Mesh->SetupAttachment(OwnerActor->GetRootComponent());
+		Mesh->SetRelativeScale3D(ScaleXY);
 		Mesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 		Mesh->SetCanEverAffectNavigation(false);
 		Mesh->SetRenderCustomDepth(true);

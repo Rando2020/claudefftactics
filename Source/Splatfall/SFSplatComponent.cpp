@@ -343,8 +343,8 @@ static TWeakObjectPtr<UMaterialInterface> CachedTile;
 static const TCHAR* GlowPackage = TEXT("/Game/Splatfall/Materials/M_TileHighlight2");
 static const TCHAR* GlowObject = TEXT("/Game/Splatfall/Materials/M_TileHighlight2.M_TileHighlight2");
 static TWeakObjectPtr<UMaterialInterface> CachedGlow;
-static const TCHAR* FieldPackage = TEXT("/Game/Splatfall/Materials/M_TileField2");
-static const TCHAR* FieldObject = TEXT("/Game/Splatfall/Materials/M_TileField2.M_TileField2");
+static const TCHAR* FieldPackage = TEXT("/Game/Splatfall/Materials/M_TileField3");
+static const TCHAR* FieldObject = TEXT("/Game/Splatfall/Materials/M_TileField3.M_TileField3");
 static TWeakObjectPtr<UMaterialInterface> CachedField;
 static const TCHAR* PixelPackage = TEXT("/Game/Splatfall/Materials/PP_PixelUnits2");
 static const TCHAR* PixelObject = TEXT("/Game/Splatfall/Materials/PP_PixelUnits2.PP_PixelUnits2");
@@ -756,21 +756,55 @@ float3 col = 0;
 float a = 0;
 if (Kind < 0.5)
 {
-	float shape = smoothstep(0.32, 0.6, m * 0.72 + n * 0.55);
-	float cr = 1.0 - smoothstep(0.0, 0.07, abs(SFN(w * 4.3 + 1.7) - 0.5));
-	float flick = 0.65 + 0.35 * sin(Time * 6.3 + n * 21.0);
-	float hot = smoothstep(0.58, 0.86, n);
-	col = lerp(float3(0.05, 0.025, 0.02), float3(3.4, 1.05, 0.22) * flick, saturate(cr * 0.9 + hot * 0.5));
-	a = shape * (0.6 + cr * 0.35) * Str;
+	// Scorch grows from the impact, with a hot leading edge and a bed of coals.
+	float grain = SFN(w * 24.0);
+	float fuel = SFN(w * 5.2 + float2(Time * 0.23, -Time * 0.41));
+	float heat = fuel * 0.55 + n * 0.23 + grain * 0.22;
+	float front = m + (n - 0.5) * 0.55 - (1.0 - Str) * 0.77;
+	float shape = smoothstep(0.02, 0.25, front);
+	float edge = 1.0 - smoothstep(0.13, 0.36, front);
+	float pulse = 0.78 + 0.22 * sin(Time * 7.0 + n * 24.0);
+	float coal = smoothstep(0.46, 0.74, heat) * pulse;
+	float flame = smoothstep(0.64, 0.79, heat + edge * 0.11);
+	float3 ash = lerp(float3(0.009,0.004,0.008),float3(0.09,0.031,0.016),grain);
+	col = ash + float3(1.65,0.135,0.012) * (coal + edge * grain * 0.46)
+		+ float3(3.8,1.58,0.16) * flame;
+	a = shape * (0.84 + 0.15 * coal) * Str;
 }
 else if (Kind < 1.5)
 {
-	float shape = smoothstep(0.3, 0.56, m * 0.78 + n * 0.4);
-	float frost = smoothstep(0.35, 0.85, n);
-	float cr = 1.0 - smoothstep(0.0, 0.03, abs(SFN(w * 3.6 + 3.7) - 0.5));
-	float glint = pow(saturate(sin(dot(w, float2(3.1, 1.7)) * 5.0 - Time * 1.4)), 28.0) * frost;
-	col = lerp(float3(0.5, 0.78, 1.0), float3(0.95, 1.0, 1.0), frost) * 1.15 + cr * float3(0.9, 1.3, 1.8) + glint * 2.0;
-	a = shape * (0.42 + frost * 0.25 + cr * 0.3) * Str;
+	// A world-space fracture network stays stationary as adjacent tiles freeze.
+	float2 q = w / TileM * 1.86 + (n-0.5)*0.13;
+	float nearest = 10.0, second = 10.0, tint = 0.0;
+	[unroll] for (int j=-1; j<=1; ++j)
+	[unroll] for (int i=-1; i<=1; ++i)
+	{
+		float2 cell = float2(i,j);
+		float2 id = floor(q) + cell;
+		float2 site = cell + 0.16 + 0.68 * float2(SFH(id), SFH(id + 13.23));
+		float2 delta = site - frac(q);
+		float dist2 = dot(delta,delta);
+		if (dist2 < nearest)
+		{
+			second = nearest;
+			nearest = dist2;
+			tint = frac(site.x * 5.0 + site.y * 3.0);
+		}
+		else second = min(second,dist2);
+	}
+	float gap = sqrt(second) - sqrt(nearest);
+	float aa = clamp(fwidth(gap),0.008,0.085);
+	float crack = (1.0 - smoothstep(0.009,0.021+aa,gap)) * smoothstep(0.23,0.76,n);
+	float bevel = 1.0 - smoothstep(0.015,0.105+aa,gap);
+	float rim = 1.0 - smoothstep(0.01,0.39,m+n*0.16);
+	float glint = pow(saturate(cos(dot(w,float2(2.7,4.9)) - Time*0.74 + n)),18.0);
+	float3 blue = lerp(float3(0.036,0.16,0.27),float3(0.27,0.65,0.81),saturate(n*0.86+tint*0.32));
+	col = blue + float3(0.17,0.25,0.30)*bevel + float3(0.68,0.93,1.0)*crack
+		+ float3(0.4,0.55,0.62)*rim + float3(0.3,0.45,0.48)*glint*(0.16+bevel);
+	// Solid, bank-to-bank on water. A thinner irregular coating on soil.
+	float shape = smoothstep(0.10,0.44,m+n*0.25);
+	float growth = smoothstep(0.0,0.21,Str*1.65 - 0.58 + n*0.39 + m*0.19);
+	a = lerp(shape*0.72,0.94,Lake) * Str * growth;
 }
 else
 {
@@ -815,7 +849,7 @@ static UMaterial* BuildField(UObject* Outer, FName Name, EObjectFlags Flags)
 		V->DefaultValue = Def;
 		return V;
 	};
-	// per-instance data: 0 Str, 1 CX, 2 CY, 3..6 neighbours +X -X +Y -Y
+	// per-instance data: 0 Str, 1 CX, 2 CY, 3..6 neighbours +X -X +Y -Y, 7 water
 	auto Data = [M, &Scalar](int32 Index, const TCHAR* Fallback) -> UMaterialExpression* {
 		UMaterialExpression* E = AddExprOfClass(M, TEXT("/Script/Engine.MaterialExpressionPerInstanceCustomData"));
 		if (!E) return Scalar(Fallback, 0.f);
@@ -831,6 +865,7 @@ static UMaterial* BuildField(UObject* Outer, FName Name, EObjectFlags Flags)
 	AddIn(TEXT("NNX"), Data(4, TEXT("NNXFallback")));
 	AddIn(TEXT("NPY"), Data(5, TEXT("NPYFallback")));
 	AddIn(TEXT("NNY"), Data(6, TEXT("NNYFallback")));
+	AddIn(TEXT("Lake"), Data(7, TEXT("LakeFallback")));
 	AddIn(TEXT("Kind"), Scalar(TEXT("Kind"), 0.f));
 	AddIn(TEXT("TileM"), Scalar(TEXT("TileM"), 1.f));
 	AddIn(TEXT("Time"), AddExpr<UMaterialExpressionTime>(M));
@@ -1106,7 +1141,7 @@ void EnsureAssets()
 	{
 		UPackage* Pkg = CreatePackage(FieldPackage);
 		Pkg->FullyLoad();
-		UMaterial* M = BuildField(Pkg, TEXT("M_TileField2"), RF_Public | RF_Standalone);
+		UMaterial* M = BuildField(Pkg, TEXT("M_TileField3"), RF_Public | RF_Standalone);
 		SaveAsset(Pkg, M);
 	}
 	if (!LoadObject<UMaterialInterface>(nullptr, PixelObject, nullptr, LOAD_NoWarn | LOAD_Quiet))

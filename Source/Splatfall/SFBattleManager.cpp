@@ -1,10 +1,11 @@
 #include "SFBattleManager.h"
-#include "SFHighlands.h"
+#include "SFVariation.h"
 #include "Engine/Texture2D.h"
 #include "UnrealClient.h"
 #include "ProceduralMeshComponent.h"
 
 #include "Components/DirectionalLightComponent.h"
+#include "Components/BoxComponent.h"
 #include "Components/ExponentialHeightFogComponent.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Components/PointLightComponent.h"
@@ -202,6 +203,9 @@ void ASFBattleManager::BeginPlay()
 		SceneAge = 0.f;
 	}
 	else StartStory(false);
+#if !UE_BUILD_SHIPPING
+	if (State == ESFState::Title && Audio && FParse::Param(FCommandLine::Get(), TEXT("SoundLab"))) Audio->ToggleLab();
+#endif
 }
 
 // ------------------------------------------------------------------ campaign flow
@@ -335,7 +339,7 @@ void ASFBattleManager::Advance()
 	{
 		if (SceneAge < .6f) return;
 		if (GI) GI->bShowTitle = false;
-		Sfx(TEXT("menu_confirm"));
+		Sfx(TEXT("menu_open"));
 		StartStory(false);
 	}
 	else if (State == ESFState::Story)
@@ -427,10 +431,10 @@ const TCHAR* ASFBattleManager::TerrainName(ESFTerrain T)
 	}
 }
 
-static UTexture2D* MakeHighlandsTexture(int32 Kind, bool bWall, SFHighlands::Region Region)
+template<class TPainting>
+static UTexture2D* MakeHighlandsTexture(const TPainting& Sheet)
 {
 	static_assert(static_cast<int32>(ESFTerrain::Count) == SFHighlands::Water + 1);
-	const SFHighlands::Sheet Sheet(Kind, bWall, Region);
 	UTexture2D* Tex = UTexture2D::CreateTransient(Sheet.Width, Sheet.Height, PF_B8G8R8A8);
 	if (!Tex) return nullptr;
 	Tex->SRGB = true;
@@ -452,6 +456,12 @@ void ASFBattleManager::BuildBoard()
 	const bool bFrost = Area == Region::Mere;
 	const bool bAbbey = Area == Region::Chapel;
 	// terrain kinds: height decides the band, shores turn to sand
+	int32 TerrainSeed = 0;
+	if (!FParse::Value(FCommandLine::Get(), TEXT("TerrainSeed="), TerrainSeed))
+		TerrainSeed = FGuid::NewGuid().A & 0x7fffffff;
+	const uint32 ArtSeed = SFVariation::Roll(TerrainSeed, StageIndex, 0, 7);
+	UE_LOG(LogTemp, Display, TEXT("Board art -TerrainSeed=%d"), TerrainSeed);
+	int Kinds[sf::W * sf::D];
 	Terrain.SetNum(sf::W * sf::D);
 	for (int32 Z = 0; Z < sf::D; ++Z)
 		for (int32 X = 0; X < sf::W; ++X)
@@ -466,8 +476,10 @@ void ASFBattleManager::BuildBoard()
 			if (Battle.IsShore(X, Z)) K = ESFTerrain::Sand;
 			if (T.bridge) K = ESFTerrain::Water;
 			Terrain[Z * sf::W + X] = K;
+			Kinds[Z * sf::W + X] = static_cast<int>(K);
 		}
 
+	UTexture2D* GeneratedTop = nullptr;
 	// one painted-tile instance set per terrain kind; your own isometric art can replace the painting
 	if (!TileMaterial) TileMaterial = SFMaterials::PaintedTile();
 	struct FPal
@@ -509,13 +521,17 @@ void ASFBattleManager::BuildBoard()
 			// drop T_<Kind>_Top / T_<Kind>_Side textures into /Game/Splatfall/Tiles to paint tiles with your own art
 			UTexture* TopTex = LoadObject<UTexture>(nullptr, *FString::Printf(TEXT("/Game/Splatfall/Tiles/T_%s_Top.T_%s_Top"), KindKey[k], KindKey[k]), nullptr, LOAD_NoWarn | LOAD_Quiet);
 			UTexture* SideTex = LoadObject<UTexture>(nullptr, *FString::Printf(TEXT("/Game/Splatfall/Tiles/T_%s_Side.T_%s_Side"), KindKey[k], KindKey[k]), nullptr, LOAD_NoWarn | LOAD_Quiet);
-			// Imported art uses one cell. Fallback sheets span four cells without seams.
-			M->SetScalarParameterValue(TEXT("TopScale"), TopTex ? 1.f : .25f);
+			// Imported art uses one cell. Generated tops cover the board and walls repeat every four cells.
+			M->SetScalarParameterValue(TEXT("TopScale"), TopTex ? 1.f : 100.f / (sf::W * TileSize));
 			M->SetScalarParameterValue(TEXT("SideScale"), SideTex ? 1.f : .25f);
 			const bool bImportedTop = TopTex != nullptr;
 			const bool bImportedSide = SideTex != nullptr;
-			if (!TopTex) TopTex = MakeHighlandsTexture(k, false, Area);
-			if (!SideTex) SideTex = MakeHighlandsTexture(k, true, Area);
+			if (!TopTex)
+			{
+				if (!GeneratedTop) GeneratedTop = MakeHighlandsTexture(SFVariation::Atlas(Battle, Kinds, Area, ArtSeed));
+				TopTex = GeneratedTop;
+			}
+			if (!SideTex) SideTex = MakeHighlandsTexture(SFHighlands::Sheet(k, true, Area));
 			if (TopTex) M->SetTextureParameterValue(TEXT("TopTex"), TopTex);
 			if (SideTex) M->SetTextureParameterValue(TEXT("SideTex"), SideTex);
 			M->SetScalarParameterValue(TEXT("TopTexMix"), TopTex ? (bImportedTop ? 1.f : (Area == Region::Ridge ? .76f : .93f)) : 0.f);
@@ -530,6 +546,8 @@ void ASFBattleManager::BuildBoard()
 	}
 
 	SFEnvironment::FKit Kit(bFrost, bAbbey);
+	// Author scenery in 100-unit cells, scale XY once on the finished mesh.
+	const FVector KitScale(TileSize / 100.f, TileSize / 100.f, 1.f);
 	auto Prop = [this](UStaticMesh* Mesh, const FVector& At, const FRotator& Rot, const FVector& Scale, const FLinearColor& Color, bool bShadow = true) {
 		UStaticMeshComponent* C = NewObject<UStaticMeshComponent>(this);
 		C->SetStaticMesh(Mesh);
@@ -566,7 +584,23 @@ void ASFBattleManager::BuildBoard()
 			I->SetCustomDataValue(Idx, 0, Top.Z / 100.f, false);
 
 			const FVector Center = TileTop(X, Z);
-			if (T.bridge) { Kit.Bridge(Center); continue; }
+			const FVector KitCenter = Center / KitScale;
+			if (T.bridge)
+			{
+				Kit.Bridge(KitCenter, SFVariation::AcrossX(Battle, X, Z));
+				// The water cube below the boards is too low for cursor traces.
+				auto* Deck = NewObject<UBoxComponent>(this);
+				Deck->SetupAttachment(RootComponent);
+				Deck->SetRelativeLocation(Center - FVector(0,0,3));
+				Deck->SetBoxExtent(FVector(TileSize*.5f,TileSize*.5f,3));
+				Deck->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
+				Deck->SetCollisionResponseToAllChannels(ECR_Ignore);
+				Deck->SetCollisionResponseToChannel(ECC_Visibility, ECR_Block);
+				Deck->SetCanEverAffectNavigation(false);
+				Deck->RegisterComponent();
+				AddInstanceComponent(Deck);
+				continue;
+			}
 			if (T.water) continue;
 			const int32 DX[] = {1, 0, -1, 0}, DZ[] = {0, 1, 0, -1};
 			for (int32 Edge = 0; Edge < 4; ++Edge)
@@ -576,45 +610,48 @@ void ASFBattleManager::BuildBoard()
 				const bool bBank = !bOutside && Battle.tiles[Ez][Ex].water;
 				const float Drop = bOutside ? 155.f : float(Top.Z - TileTop(Ex, Ez).Z);
 				if (Drop < 15.f) continue;
-				const bool bSteps = bAbbey && (X == 5 || X == 6) && Edge == 3 && Drop == LevelHeight;
-				Kit.Edge(Top, FVector(DX[Edge], DZ[Edge], 0), Drop, bBank, bSteps);
+				const bool bSteps = bAbbey && SFVariation::Stair(Battle, X, Z, DX[Edge], DZ[Edge]);
+				Kit.Dice.Initialize(SFVariation::Roll(ArtSeed, X, Z, 2 + Edge));
+				Kit.Edge(KitCenter, FVector(DX[Edge], DZ[Edge], 0), Drop, bBank, bSteps);
 			}
-			FRandomStream R(X * 7919 + Z * 104729 + 17);
+			Kit.Dice.Initialize(SFVariation::Roll(ArtSeed, X, Z, 6));
+			FRandomStream R(SFVariation::Roll(ArtSeed, X, Z, 7));
 			if (T.tree)
 			{
-				if (bAbbey) Kit.Pillar(Center, X == 0 ? 116.f : 83.f);
-				else Kit.Tree(Center, bFrost || T.h >= 3);
+				if (bAbbey) Kit.Pillar(KitCenter, R.FRandRange(78.f, 116.f));
+				else Kit.Tree(KitCenter, bFrost || T.h >= 3);
 			}
-			else if (T.crystal) Kit.Crystal(Center);
-			else if (T.blocked) Kit.Rock(Center, 39, 37, 46, SFEnvironment::FKit::Slate);
+			else if (T.crystal) Kit.Crystal(KitCenter);
+			else if (T.blocked) Kit.Rock(KitCenter, 39, 37, 46, SFEnvironment::FKit::Slate);
 			else if (T.field == sf::Field::None && R.FRand() < (bAbbey ? .11f : bFrost ? .18f : .45f))
 			{
 				// little set dressing, kept low so it never hides a unit
 				const int32 Kind = static_cast<int32>(K);
 				if (!bAbbey && Kind <= static_cast<int32>(ESFTerrain::Earth))
 				{
-					for (int32 t = 0; t < 3; ++t)
+					for (int32 t = 0; t < (K == ESFTerrain::Lush ? 3 : 2); ++t)
 					{
-						const FVector P = Center + FVector(R.FRandRange(-38, 38), R.FRandRange(-38, 38), 6);
+						const FVector P = Center + KitScale * FVector(R.FRandRange(-38, 38), R.FRandRange(-38, 38), 6);
 						for (int32 b = 0; b < 3; ++b)
 							Prop(ConeMesh, P + FVector(b * 4 - 4, (b % 2) * 4, 0), FRotator(R.FRandRange(-18, 18), 0, R.FRandRange(-18, 18)), FVector(.05f, .05f, .16f),
 								bFrost ? FLinearColor(.18f, .23f, .25f) : FLinearColor(.12f, .4f + b * .06f, .08f), false);
 					}
 					if (!bFrost && K == ESFTerrain::Lush)
 						for (int32 f = 0; f < 3; ++f)
-							Prop(SphereMesh, Center + FVector(R.FRandRange(-40, 40), R.FRandRange(-40, 40), 4), FRotator::ZeroRotator, FVector(.06f),
+							Prop(SphereMesh, Center + KitScale * FVector(R.FRandRange(-40, 40), R.FRandRange(-40, 40), 4), FRotator::ZeroRotator, FVector(.06f),
 								f % 2 ? FLinearColor(1.f, .92f, .45f) : FLinearColor(1.f, .55f, .7f), false);
 				}
 				else
 				{
 					for (int32 pbl = 0; pbl < 3; ++pbl)
-						Kit.Rock(Center + FVector(R.FRandRange(-38,38),R.FRandRange(-38,38),-1),
+						Kit.Rock(KitCenter + FVector(R.FRandRange(-38,38),R.FRandRange(-38,38),-1),
 							7, 6, 7, SFEnvironment::FKit::Shale);
 				}
 			}
 		}
 	}
 
+	Kit.Dice.Initialize(SFVariation::Roll(ArtSeed, 0, 0, 8));
 	// The arcades sit on narrow plinths beyond the playable rim.
 	if (bAbbey)
 	{
@@ -632,7 +669,7 @@ void ASFBattleManager::BuildBoard()
 			Kit.Pillar(BasePoint + FVector(0,94,0), 58);
 		}
 	}
-	Kit.Finish(this, BaseMaterial.Get());
+	Kit.Finish(this, BaseMaterial.Get(), KitScale);
 
 	// highlight slabs: move (blue), range (red), area (orange), cursor (white)
 	UMaterialInterface* Glow = SFMaterials::TileHighlight();
@@ -675,7 +712,7 @@ void ASFBattleManager::BuildFieldLayers()
 		UInstancedStaticMeshComponent* I = NewObject<UInstancedStaticMeshComponent>(this);
 		I->SetStaticMesh(CubeMesh);
 		I->SetupAttachment(RootComponent);
-		I->SetNumCustomDataFloats(7);
+		I->SetNumCustomDataFloats(8);
 		if (Mat)
 		{
 			UMaterialInstanceDynamic* M = UMaterialInstanceDynamic::Create(Mat, this);
@@ -722,7 +759,8 @@ void ASFBattleManager::FieldBurst(int32 X, int32 Z, int32 Layer)
 	const float Tm = TileSize / 100.f;
 	const FFieldRamps& R = FieldRamps();
 	const bool bSteam = Layer < 2 && FieldTarget[Layer * sf::W * sf::D + sf::Battle::Key(X, Z)] > 0.f; // field going away
-	for (int32 i = 0; i < 10; ++i)
+	const int32 BurstCount = bSteam || Layer == 2 ? 10 : 20;
+	for (int32 i = 0; i < BurstCount; ++i)
 	{
 		const FVector3f P = C + FVector3f(FMath::FRandRange(-.4f, .4f) * Tm, FMath::FRandRange(-.4f, .4f) * Tm, .04f);
 		if (bSteam)
@@ -732,7 +770,8 @@ void ASFBattleManager::FieldBurst(int32 X, int32 Z, int32 Layer)
 			Splats->Add(FSplat(P).Vel(FVector3f(FMath::FRandRange(-.3f, .3f), FMath::FRandRange(-.3f, .3f), FMath::FRandRange(.6f, 1.4f))).Grav(-.6f)
 							.Lifetime(FMath::FRandRange(.4f, .8f)).Rad(.03f, .015f).WithRamp(R.Ember).Flicker(.4f).Fade(.02f, .5f));
 		else if (Layer == 1)
-			Splats->Add(FSplat(P).Lifetime(FMath::FRandRange(.3f, .6f)).Delay(FMath::FRandRange(0.f, .3f)).Rad(.035f, 0.f)
+			Splats->Add(FSplat(P).Vel(FVector3f(.12f, -.08f, FMath::FRandRange(.45f, 1.2f))).Grav(-2.5f)
+							.Lifetime(.44f).Delay((P-C).Size()*.38f).Rad(.025f, 0.f).Stretch(2.1f, 1)
 							.Color(FLinearColor(2.6f, 3.2f, 3.8f)).Alpha(.9f).Fade(.15f, .6f));
 		else
 			Splats->Add(FSplat(P).Vel(FVector3f(0.f, 0.f, FMath::FRandRange(.3f, .7f))).Lifetime(FMath::FRandRange(.8f, 1.4f)).Rad(.03f, .01f)
@@ -764,10 +803,7 @@ void ASFBattleManager::RebuildFieldInstances()
 	bFieldsDirty = false;
 	if (FieldISMs.Num() < 3) return;
 	const int32 N = sf::W * sf::D;
-	auto Has = [this, N](int32 L, int32 X, int32 Z) {
-		return sf::Battle::InBounds(X, Z) && FieldStr[L * N + sf::Battle::Key(X, Z)] > .05f ? 1.f : 0.f;
-	};
-	for (int32 L = 0; L < 3; ++L)
+		for (int32 L = 0; L < 3; ++L)
 	{
 		UInstancedStaticMeshComponent* I = FieldISMs[L];
 		I->ClearInstances();
@@ -777,9 +813,17 @@ void ASFBattleManager::RebuildFieldInstances()
 			if (S <= .004f) continue;
 			const int32 X = K % sf::W, Z = K / sf::W;
 			const FVector Top = TileTop(X, Z);
-			const int32 Idx = I->AddInstance(FTransform(FRotator::ZeroRotator, Top + FVector(0, 0, 1.2f), FVector(TileSize / 100.f, TileSize / 100.f, .01f)), false);
-			const float Data[7] = {S, static_cast<float>(Top.X / 100.f), static_cast<float>(Top.Y / 100.f), Has(L, X + 1, Z), Has(L, X - 1, Z), Has(L, X, Z + 1), Has(L, X, Z - 1)};
-			I->SetCustomData(Idx, TArrayView<const float>(Data, 7), false);
+			const bool bLake = L == 1 && Battle.tiles[Z][X].water;
+			auto Has = [this, N, Top, L](int32 A, int32 B) {
+				return sf::Battle::InBounds(A,B) && TileTop(A,B).Z == Top.Z &&
+					FieldStr[L*N + sf::Battle::Key(A,B)] > .05f ? 1.f : 0.f;
+			};
+			// Give a frozen crossing a visible edge down to the waterline.
+			const float Thickness = bLake ? 13.7f : 1.f;
+			const int32 Idx = I->AddInstance(FTransform(FRotator::ZeroRotator, Top + FVector(0, 0, 1.7f - Thickness*.5f),
+				FVector(TileSize / 100.f, TileSize / 100.f, Thickness/100.f)), false);
+			const float Data[8] = {S, static_cast<float>(Top.X / 100.f), static_cast<float>(Top.Y / 100.f), Has(X + 1, Z), Has(X - 1, Z), Has(X, Z + 1), Has(X, Z - 1), bLake ? 1.f : 0.f};
+			I->SetCustomData(Idx, TArrayView<const float>(Data, 8), false);
 		}
 		I->MarkRenderStateDirty();
 	}
@@ -798,18 +842,18 @@ void ASFBattleManager::EmitFieldSplats(int32 Layer, int32 X, int32 Z, float Str,
 		if (Chance(9.f)) // embers drifting up off the scorch
 			Splats->Add(FSplat(Spot(.03f)).Vel(FVector3f(FMath::FRandRange(-.08f, .08f), FMath::FRandRange(-.08f, .08f), FMath::FRandRange(.45f, 1.f)))
 							.Lifetime(FMath::FRandRange(.6f, 1.1f)).Rad(.02f, .01f).WithRamp(R.Ember).Flicker(.5f).Fade(.05f, .5f));
-		if (Chance(4.f)) // low flame licks
-			Splats->Add(FSplat(Spot(.02f)).Vel(FVector3f(0.f, 0.f, FMath::FRandRange(.5f, .8f))).Damp(1.5f)
-							.Lifetime(FMath::FRandRange(.35f, .55f)).Rad(.055f, .02f).Stretch(2.2f, 1).WithRamp(R.Ember).Alpha(.7f).Flicker(.3f).Fade(.08f, .5f));
+		if (Chance(13.f)) // wind-bent tongues above the coal bed
+			Splats->Add(FSplat(Spot(.02f)).Vel(FVector3f(.12f, -.04f, FMath::FRandRange(.7f, 1.18f))).Damp(1.6f)
+							.Lifetime(FMath::FRandRange(.35f, .55f)).Rad(.086f, .012f).Stretch(2.65f, 1).WithRamp(R.Ember).Alpha(.94f).Flicker(.3f).Fade(.08f, .5f));
 		if (Chance(1.2f)) // a thin smoke
 			Splats->Add(FSplat(Spot(.15f)).Vel(FVector3f(FMath::FRandRange(-.05f, .05f), FMath::FRandRange(-.05f, .05f), .32f))
 							.Lifetime(FMath::FRandRange(1.4f, 2.f)).Rad(.06f, .2f).WithRamp(R.Smoke).Alpha(.22f).Fade(.2f, .6f));
 	}
 	else if (Layer == 1)
 	{
-		if (Chance(2.5f)) // frost glints
+		if (Chance(.62f)) // frost glints
 			Splats->Add(FSplat(Spot(.02f)).Lifetime(FMath::FRandRange(.25f, .45f)).Rad(.018f, 0.f).Color(FLinearColor(2.5f, 3.f, 3.6f)).Alpha(.9f).Fade(.3f, .6f));
-		if (Chance(1.3f)) // cold mist hugging the ice
+		if (Chance(.36f)) // cold mist hugging the ice
 			Splats->Add(FSplat(Spot(.06f)).Vel(FVector3f(FMath::FRandRange(-.06f, .06f), FMath::FRandRange(-.06f, .06f), .03f))
 							.Lifetime(FMath::FRandRange(1.8f, 2.6f)).Rad(.12f, .24f).Color(FLinearColor(.6f, .8f, 1.f)).Alpha(.1f).Fade(.3f, .6f));
 	}
@@ -1228,10 +1272,14 @@ void ASFBattleManager::OpenAct()
 	State = ESFState::Menu;
 	bSubMenu = true;
 	MenuDepth = 1;
-	MenuTitle = TEXT("Act");
+	MenuTitle = FString::Printf(TEXT("Act    %d JP"), U.job.jp);
 	Menu.Reset();
 	Menu.Add({TEXT("Attack"), TEXT(""), TEXT("attack"), !bActed});
 	if (!U.spells.empty()) Menu.Add({SkillsetName(U.cls), TEXT(""), TEXT("skills"), !bActed});
+	for (const auto& Id : U.spells)
+		if (sf::ElementFX(Id) != Id && Battle.SpellLv(U, Id)) { Menu.Add({TEXT("Variants"), TEXT(""), TEXT("variants"), !bActed}); break; }
+	for (const auto& Id : U.spells)
+		if (Battle.LearnCost(U, Id)) { Menu.Add({TEXT("Learn"), TEXT(""), TEXT("learn"), !bActed}); break; }
 	MenuSel = 0;
 	RangeSet.Reset();
 	AoeSet.Reset();
@@ -1240,30 +1288,41 @@ void ASFBattleManager::OpenAct()
 	RefreshHighlights();
 }
 
-void ASFBattleManager::OpenMagic()
+void ASFBattleManager::OpenMagic(bool Learn, bool Variants)
 {
 	const sf::Unit& U = Battle.units[Active];
 	State = ESFState::Menu;
 	bSubMenu = true;
 	MenuDepth = 2;
-	MenuTitle = SkillsetName(U.cls);
+	MenuTitle = FString::Printf(TEXT("%s    %d JP"), Learn ? TEXT("Learn") : Variants ? TEXT("Variants") : *SkillsetName(U.cls), U.job.jp);
 	Menu.Reset();
 	for (const std::string& Id : U.spells)
 	{
-		const sf::Resolved R = Battle.AbFor(U, Id);
-		FSFMenuEntry E{ToF(R.name), TEXT(""), FString(TEXT("ab:")) + ToF(Id), U.mp >= R.mp};
-		E.Lv = R.lv;
-		E.MaxLv = R.maxLv;
-		E.Mp = R.mp;
-		E.Desc = ToF(R.desc);
-		Menu.Add(E);
+		const auto& Ability = sf::Abilities().at(Id);
+		const int32 Known = Battle.SpellLv(U, Id);
+		const int32 Cost = Battle.LearnCost(U, Id);
+		if (Learn && !Cost) continue;
+		if (!Learn && Variants != (sf::ElementFX(Id) != Id)) continue;
+		for (int32 Rank = Learn ? Known + 1 : 1; Rank <= (Learn ? Known + 1 : Known); ++Rank)
+		{
+			const auto& Level = Ability.levels[Rank - 1];
+			FString Label = ToF(Ability.name);
+			if (Ability.levels.size() > 1) Label += Rank == 3 ? TEXT(" III") : Rank == 2 ? TEXT(" II") : TEXT(" I");
+			FSFMenuEntry E{Label, TEXT(""), FString(Learn ? TEXT("buy:") : TEXT("ab:")) + ToF(Id),
+				Learn ? U.job.jp >= Cost : U.mp >= Level.mp};
+			E.Lv = Rank;
+			E.MaxLv = static_cast<int32>(Ability.levels.size());
+			E.Mp = Learn ? Cost : Level.mp;
+			E.Desc = Learn ? FString::Printf(TEXT("%d MP   %s"), Level.mp, *ToF(Level.desc)) : ToF(Level.desc);
+			Menu.Add(E);
+		}
 	}
 	MenuSel = 0;
 	while (MenuSel < Menu.Num() - 1 && !Menu[MenuSel].bEnabled) ++MenuSel;
 	RangeSet.Reset();
 	AoeSet.Reset();
 	Preview = FSFPreview();
-	Hint = TEXT("Choose an ability");
+	Hint = Learn ? TEXT("Spend JP to learn. No action required.") : TEXT("Choose an ability");
 	RefreshHighlights();
 }
 
@@ -1303,6 +1362,7 @@ void ASFBattleManager::FaceToward(const FVector2D& WorldDir)
 		const float Dot = FVector2D(D.X, D.Y) | WorldDir.GetSafeNormal();
 		if (Dot > BestDot) { BestDot = Dot; Best = i; }
 	}
+	if (Best != FacingIdx) Sfx(TEXT("menu_move"), .75f);
 	FacingIdx = Best;
 	const FIntPoint D = FacingDir(FacingIdx);
 	UnitActors[Active]->SetFacing(D.X, D.Y);
@@ -1311,6 +1371,7 @@ void ASFBattleManager::FaceToward(const FVector2D& WorldDir)
 void ASFBattleManager::FacingRotate(int32 Delta)
 {
 	if (State != ESFState::SelectFacing) return;
+	Sfx(TEXT("menu_move"), .75f);
 	FacingIdx = ((FacingIdx + Delta) % 4 + 4) % 4;
 	const FIntPoint D = FacingDir(FacingIdx);
 	UnitActors[Active]->SetFacing(D.X, D.Y);
@@ -1319,6 +1380,7 @@ void ASFBattleManager::FacingRotate(int32 Delta)
 void ASFBattleManager::ConfirmFacing()
 {
 	if (State != ESFState::SelectFacing) return;
+	Sfx(TEXT("menu_confirm"));
 	bFacingChosen = true;
 	FinishTurn();
 }
@@ -1333,10 +1395,10 @@ void ASFBattleManager::BeginMove()
 	RefreshHighlights();
 }
 
-void ASFBattleManager::BeginTarget(const std::string& AbilityId)
+void ASFBattleManager::BeginTarget(const std::string& AbilityId, int32 Rank)
 {
 	const sf::Unit& U = Battle.units[Active];
-	Targeting = Battle.AbFor(U, AbilityId);
+	Targeting = Battle.AbFor(U, AbilityId, Rank);
 	State = ESFState::SelectTarget;
 	RangeSet.Reset();
 	AoeSet.Reset();
@@ -1397,7 +1459,8 @@ void ASFBattleManager::UpdateTargetHint()
 	if (Aff.empty()) Line += Targeting.leap ? TEXT("  leap here") : TEXT("  no one there");
 	if (Battle.PaintsField(Targeting))
 	{
-		const bool bFire = Targeting.id == "fireball" || Targeting.id == "bomb", bIce = Targeting.id == "frost";
+		const auto FieldElement = sf::ElementFX(Targeting.id);
+		const bool bFire = FieldElement == "fireball" || Targeting.id == "bomb", bIce = FieldElement == "frost";
 		int32 Melts = 0, Painted = 0, Crossings = 0, Held = 0;
 		const sf::Field Kind = bFire ? sf::Field::Fire : bIce ? sf::Field::Ice : sf::Field::Holy;
 		for (const sf::Step& Cell : Battle.FieldFootprint(Targeting, U, HoverX, HoverZ))
@@ -1465,7 +1528,7 @@ void ASFBattleManager::Execute(int32 CasterIdx, const sf::Resolved& Ab, int32 Tx
 
 	// the spell's view of the board, taken before the rules move anyone (Skybreaker relocates the caster)
 	FSFFxCast Fx;
-	Fx.Id = ToF(Ab.id);
+	Fx.Id = ToF(sf::ElementFX(Ab.id));
 	Fx.Lv = Ab.lv;
 	Fx.Aoe = Ab.aoe;
 	Fx.CasterClass = ToF(C.cls);
@@ -1524,15 +1587,15 @@ void ASFBattleManager::Execute(int32 CasterIdx, const sf::Resolved& Ab, int32 Tx
 	else if (Ab.kind == sf::Kind::Phys || Ab.kind == sf::Kind::Thrown) CA->Lunge(Target);
 	else CA->Cast(.8f, Ab.lv >= 3);
 
-	// cast sound: a whoosh for weapons and throws, a rising charge for magic
-	if (Ab.leap || Ab.kind == sf::Kind::Phys || Ab.kind == sf::Kind::Thrown) Sfx(TEXT("whoosh"), .8f);
-	else Sfx(Ab.kind == sf::Kind::Heal || Ab.kind == sf::Kind::Buff ? FName(TEXT("charge_holy")) : FName(TEXT("charge")), .8f);
+	// Each family keeps its attack as higher ranks gain glass and weight.
+	if (Audio) Audio->CastCue(Ab.lv, Ab.leap || Ab.kind == sf::Kind::Phys || Ab.kind == sf::Kind::Thrown,
+		Ab.kind == sf::Kind::Heal || Ab.kind == sf::Kind::Buff);
 
 	// the element's impact sound, played once when the first hit connects
 	FName Impact = NAME_None;
-	if (Ab.id == "fireball" || Ab.id == "bomb") Impact = TEXT("boom");
-	else if (Ab.id == "frost") Impact = TEXT("ice");
-	else if (Ab.id == "chain") Impact = TEXT("zap");
+	if (Fx.Id == TEXT("fireball") || Ab.id == "bomb") Impact = TEXT("boom");
+	else if (Fx.Id == TEXT("frost")) Impact = TEXT("ice");
+	else if (Fx.Id == TEXT("chain")) Impact = TEXT("zap");
 	else if (Ab.id == "sunlance" || Ab.id == "sanctuary") Impact = TEXT("holy");
 	else if (Ab.id == "voidbolt" || Ab.id == "hex") Impact = TEXT("void");
 	else if (Ab.id == "shockwave" || Ab.id == "slam" || Ab.leap) Impact = TEXT("quake");
@@ -1561,7 +1624,10 @@ void ASFBattleManager::Execute(int32 CasterIdx, const sf::Resolved& Ab, int32 Tx
 		{
 			AddFloater(H.unit, FString::FromInt(H.amount), DmgColor, H.dir == "front" || H.dir.empty() ? FString() : ToF(H.dir).ToUpper());
 			UnitActors[H.unit]->Flash();
-			Sfx(H.amount >= 14 || Deaths.Contains(H.unit) ? FName(TEXT("hit_heavy")) : FName(TEXT("hit")));
+			const sf::Unit& Struck = Battle.units[H.unit];
+			const FName MaterialCue = Struck.st.protect > 0 ? TEXT("shield") : Struck.cls == "knight" ? TEXT("armor") : TEXT("flesh");
+			Sfx(MaterialCue, Impact.IsNone() ? 1.f : .68f);
+			if (H.amount >= 14 || Deaths.Contains(H.unit)) Sfx(TEXT("hit_heavy"), .46f);
 		}
 		if (Deaths.Contains(H.unit)) After(.12f, [this, U = H.unit]() { DissolveUnit(U); });
 	};
@@ -1570,7 +1636,11 @@ void ASFBattleManager::Execute(int32 CasterIdx, const sf::Resolved& Ab, int32 Tx
 		if (ASFCameraPawn* Cam = CameraPawn())
 			Cam->FrameSkill(FVector(Fx.CasterChest()) * 100., FVector(Fx.Target) * 100. + FVector(0,0,55), Duration);
 	// the ground takes the paint as the spell lands
-	if (!R.fields.empty()) After(Duration * .5f, [this]() { SyncFields(true); });
+	if (!R.fields.empty()) After(Duration * .5f, [this, Impact, bGroundOnly = Hits.IsEmpty()]() {
+		SyncFields(true);
+		Sfx(TEXT("terrain"), bGroundOnly ? .85f : .44f);
+		if (bGroundOnly && !Impact.IsNone()) Sfx(Impact, .78f);
+	});
 	// safety net: anything a timeline didn't land, lands at the end
 	After(Duration, [Land, N = Hits.Num()]() { for (int32 i = 0; i < N; ++i) Land(i); });
 	for (int Id : R.deaths) if (!Hits.ContainsByPredicate([Id](const sf::Hit& H) { return H.unit == Id; })) After(Duration * .6f, [this, Id]() { DissolveUnit(Id); });
@@ -1580,20 +1650,11 @@ void ASFBattleManager::Execute(int32 CasterIdx, const sf::Resolved& Ab, int32 Tx
 		Line += H.miss ? FString::Printf(TEXT(" %s dodges"), *ToF(Battle.units[H.unit].name))
 			: H.buff   ? FString::Printf(TEXT(" %s protected"), *ToF(Battle.units[H.unit].name))
 					   : FString::Printf(TEXT(" %s %s%d"), *ToF(Battle.units[H.unit].name), H.heal ? TEXT("+") : TEXT("-"), H.amount);
+	if (R.jpEarned) Line += FString::Printf(TEXT("  +%d JP"), R.jpEarned);
 	AddLog(Line);
 	for (int Id : R.deaths) AddLog(FString::Printf(TEXT("%s is defeated."), *ToF(Battle.units[Id].name)));
-	if (R.leveledUp && C.team == sf::Team::Player) Results.LevelUps.Add(FString::Printf(TEXT("%s's %s reached Lv %d"), *ToF(C.name), *ToF(Ab.name), R.newLevel));
-	if (R.leveledUp)
-	{
-		After(Duration, [this, CasterIdx, Name = ToF(Ab.name), Lv = R.newLevel, Who = ToF(C.name)]() {
-			SetBanner(FString::Printf(TEXT("%s  Lv %d"), *Name, Lv), FString::Printf(TEXT("%s levels up"), *Who));
-			AddLog(FString::Printf(TEXT("%s's %s reached Lv %d."), *Who, *Name, Lv));
-			SpellFX.LevelUp(FVector3f(UnitActors[CasterIdx]->GetActorLocation() / 100.f));
-			Sfx(TEXT("levelup"));
-		});
-	}
 	State = ESFState::Animating;
-	WaitT = Duration + (R.leveledUp ? 1.2f : 0.f);
+	WaitT = Duration;
 }
 
 void ASFBattleManager::AfterPlayerAction()
@@ -1676,6 +1737,7 @@ void ASFBattleManager::ClickTile(int32 X, int32 Z)
 	{
 		const std::vector<sf::Step> Path = Battle.PathTo(U, X, Z);
 		if (Path.empty()) return;
+		Sfx(TEXT("menu_confirm"), .8f);
 		MoveWithTerrain(Active, Path);
 		MoveSet.Reset();
 		MovePreview = FSFMovePreview();
@@ -1697,11 +1759,13 @@ void ASFBattleManager::ClickTile(int32 X, int32 Z)
 		AfterAnim = [this]() { AfterPlayerAction(); };
 		if (ASFCameraPawn* Cam = CameraPawn()) Cam->FocusOn(TileTop(X, Z));
 	}
+	else if (State == ESFState::SelectMove || State == ESFState::SelectTarget) Sfx(TEXT("menu_denied"));
 }
 
 void ASFBattleManager::MenuSelect(int32 Index)
 {
-	if (State != ESFState::Menu || !Menu.IsValidIndex(Index) || !Menu[Index].bEnabled) return;
+	if (State != ESFState::Menu || !Menu.IsValidIndex(Index)) return;
+	if (!Menu[Index].bEnabled) { Sfx(TEXT("menu_denied")); return; }
 	MenuSel = Index;
 	MenuConfirm();
 }
@@ -1730,23 +1794,41 @@ void ASFBattleManager::MenuHover(int32 Index)
 
 void ASFBattleManager::MenuConfirm()
 {
-	if (State == ESFState::SelectFacing) { Sfx(TEXT("menu_confirm")); ConfirmFacing(); return; }
+	if (State == ESFState::SelectFacing) { ConfirmFacing(); return; }
 	if (State == ESFState::Menu && bStatus) { Sfx(TEXT("menu_cancel")); bStatus = false; return; }
-	if (State != ESFState::Menu || !Menu.IsValidIndex(MenuSel) || !Menu[MenuSel].bEnabled) return;
-	Sfx(TEXT("menu_confirm"));
+	if (State != ESFState::Menu || !Menu.IsValidIndex(MenuSel)) return;
+	if (!Menu[MenuSel].bEnabled) { Sfx(TEXT("menu_denied")); return; }
 	const FString A = Menu[MenuSel].Action;
+	const bool bOpensPanel = A == TEXT("act") || A == TEXT("skills") || A == TEXT("status");
+	Sfx(bOpensPanel ? FName(TEXT("menu_open")) : FName(TEXT("menu_confirm")));
 	if (A == TEXT("move")) BeginMove();
 	else if (A == TEXT("act")) OpenAct();
 	else if (A == TEXT("wait")) BeginFacing();
 	else if (A == TEXT("status")) bStatus = true;
 	else if (A == TEXT("attack")) BeginTarget("attack");
 	else if (A == TEXT("skills")) OpenMagic();
-	else if (A.StartsWith(TEXT("ab:"))) BeginTarget(std::string(TCHAR_TO_UTF8(*A.Mid(3))));
+	else if (A == TEXT("variants")) OpenMagic(false, true);
+	else if (A == TEXT("learn")) OpenMagic(true);
+	else if (A.StartsWith(TEXT("buy:")))
+	{
+		auto& U = Battle.units[Active];
+		if (Battle.Learn(U, std::string(TCHAR_TO_UTF8(*A.Mid(4)))))
+		{
+			const FString Msg = ToF(U.name) + TEXT(" learned ") + Menu[MenuSel].Label;
+			Results.LevelUps.Add(Msg);
+			AddLog(Msg);
+			Sfx(TEXT("levelup"));
+			SpellFX.LevelUp(FVector3f(UnitActors[Active]->GetActorLocation() / 100.f));
+			OpenAct();
+			Hint = Msg;
+		}
+	}
+	else if (A.StartsWith(TEXT("ab:"))) BeginTarget(std::string(TCHAR_TO_UTF8(*A.Mid(3))), Menu[MenuSel].Lv);
 }
 
 void ASFBattleManager::MenuWait()
 {
-	if (State == ESFState::Menu) BeginFacing();
+	if (State == ESFState::Menu) { Sfx(TEXT("menu_confirm")); BeginFacing(); }
 	else if (State == ESFState::SelectFacing) ConfirmFacing();
 }
 
@@ -1764,7 +1846,7 @@ void ASFBattleManager::Cancel()
 	else if (State == ESFState::SelectTarget)
 	{
 		if (Targeting.id == "attack") OpenAct();
-		else OpenMagic();
+		else OpenMagic(false, sf::ElementFX(Targeting.id) != Targeting.id);
 	}
 	else if (State == ESFState::Menu && MenuDepth == 2) OpenAct();
 	else if (State == ESFState::Menu && MenuDepth == 1) OpenMenu();

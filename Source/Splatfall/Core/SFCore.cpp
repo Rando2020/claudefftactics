@@ -1,13 +1,13 @@
 // Splatfall tactics rules. A straight port of the web demo's rules so both builds play the same.
 #include "SFCore.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <limits>
 
 namespace sf
 {
-const int LV_AT[3] = {0, 1, 3}; // uses needed to reach Lv 1 / 2 / 3
 
 namespace
 {
@@ -40,7 +40,7 @@ const std::map<std::string, ClassDef>& Classes()
 {
 	static const std::map<std::string, ClassDef> C = {
 		{"knight", {"Knight", 46, 24, 13, 3, 7, 3, 8, 4, 3, 1.f, {"shockwave", "leap"}}},
-		{"mage", {"Arcanist", 28, 48, 5, 15, 3, 8, 7, 3, 2, 1.f, {"fireball", "frost", "chain"}}},
+		{"mage", {"Arcanist", 28, 48, 5, 15, 3, 8, 7, 3, 2, 1.f, {"fireball", "frost", "chain", "cinder", "rime", "fulgur", "flare", "whiteout", "staticarc"}}},
 		{"cleric", {"Cleric", 34, 40, 7, 12, 4, 8, 6, 4, 2, 1.f, {"renewal", "sunlance", "sanctuary"}}},
 		{"goblin", {"Goblin", 34, 12, 11, 0, 4, 2, 9, 4, 3, .86f, {"bomb"}}},
 		{"brute", {"Ogre Brute", 56, 12, 16, 0, 8, 2, 5, 3, 2, 1.22f, {"slam"}}},
@@ -101,6 +101,27 @@ const std::map<std::string, Ability>& Abilities()
 			AbilityLevel l2 = Lv(15, 1.25f, "Arcs to three more."); l2.chain = 3;
 			AbilityLevel l3 = Lv(19, 1.35f, "Arcs to four more with heavier bolts."); l3.chain = 4;
 			m["chain"] = Make("chain", "Chain Lightning", Kind::Mag, 5, 1, 0, {l1, l2, l3});
+		}
+		{
+			AbilityLevel nova = Lv(12, 1.25f, "Close blast. Burns adjacent units, sparing the caster.");
+			nova.burn = 1;
+			m["flare"] = Make("flare", "Flare Ring", Kind::Mag, 1, 0, 1, {nova});
+			m["flare"].noSelf = true;
+			AbilityLevel snow = Lv(15, .75f, "Slows a cross for one turn. Can hit allies.");
+			snow.slow = 1;
+			m["whiteout"] = Make("whiteout", "Whiteout", Kind::Mag, 4, 1, 1, {snow});
+			AbilityLevel arc = Lv(11, .95f, "One bounce. Slows both targets for one turn.");
+			arc.chain = 1;
+			arc.slow = 1;
+			m["staticarc"] = Make("staticarc", "Static Arc", Kind::Mag, 5, 1, 0, {arc});
+			AbilityLevel ember = Lv(6, 1.05f, "Single target. Burns for three turns without splash.");
+			ember.burn = 3;
+			m["cinder"] = Make("cinder", "Cinder Mark", Kind::Mag, 4, 1, 0, {ember});
+			AbilityLevel ice = Lv(9, .85f, "Short range. Halves speed for two turns.");
+			ice.slow = 2;
+			m["rime"] = Make("rime", "Rime Bind", Kind::Mag, 3, 1, 0, {ice});
+			m["fulgur"] = Make("fulgur", "Sky Pierce", Kind::Mag, 7, 2, 0,
+				{Lv(13, 1.85f, "Long-range lightning strike. No bounces.")});
 		}
 		{
 			AbilityLevel l1 = Lv(8, 1.6f, "Restores HP to everyone in a cross."); l1.aoe = 1;
@@ -219,7 +240,7 @@ Battle BuildBattle(uint32_t seed, const char* const* rows, const std::vector<std
 		u.ct = static_cast<float>(c.spd * 3);
 		u.fx = 0;
 		u.fz = r.team == Team::Player ? 1 : -1;
-		if (u.cls == "hexer") u.xp["voidbolt"] = 1;
+		if (u.cls == "hexer") u.job.learned["voidbolt"] = 2;
 		b.units.push_back(u);
 	}
 	return b;
@@ -256,7 +277,7 @@ Battle Battle::FromStage(const Stage& s, uint32_t seed, const PartyXP* xp)
 			if (u.team != Team::Player) continue;
 			auto it = xp->find(u.name);
 			if (it != xp->end())
-				for (const auto& kv : it->second) u.xp[kv.first] = std::max(u.xp[kv.first], kv.second);
+				u.job = it->second;
 		}
 	return b;
 }
@@ -265,7 +286,7 @@ PartyXP Battle::CollectXP() const
 {
 	PartyXP out;
 	for (const Unit& u : units)
-		if (u.team == Team::Player) out[u.name] = u.xp;
+		if (u.team == Team::Player) out[u.name] = u.job;
 	return out;
 }
 
@@ -526,7 +547,8 @@ MoveResult Battle::MoveUnit(Unit& u, const std::vector<Step>& path)
 // ------------------------------------------------------------------ splat terrain
 bool Battle::PaintsField(const Resolved& ab) const
 {
-	return ab.id == "fireball" || ab.id == "bomb" || ab.id == "frost" || ab.id == "sanctuary";
+	const auto element = ElementFX(ab.id);
+	return element == "fireball" || ab.id == "bomb" || element == "frost" || ab.id == "sanctuary";
 }
 
 bool Battle::IsShore(int x, int z) const
@@ -561,7 +583,15 @@ bool Battle::CanPaint(int x, int z, Field f) const
 std::vector<Step> Battle::FieldFootprint(const Resolved& ab, const Unit& caster, int tx, int tz) const
 {
 	if (!InBounds(tx, tz) || !PaintsField(ab)) return {};
-	if (ab.id != "frost") return AoeTiles(ab, tx, tz);
+	if (ab.id != "frost")
+	{
+		auto area = AoeTiles(ab, tx, tz);
+		if (ab.id == "flare")
+			area.erase(std::remove_if(area.begin(), area.end(), [&](const Step& s) {
+				return s.x == caster.x && s.z == caster.z;
+			}), area.end());
+		return area;
+	}
 	const int vx = tx - caster.x, vz = tz - caster.z;
 	const int dx = std::abs(vx) >= std::abs(vz) ? Sign(vx) : 0;
 	const int dz = dx ? 0 : Sign(vz);
@@ -577,7 +607,7 @@ std::vector<Step> Battle::FieldFootprint(const Resolved& ab, const Unit& caster,
 bool Battle::CanCastOnGround(const Resolved& ab, const Unit& caster, int tx, int tz) const
 {
 	if (!PaintsField(ab)) return false;
-	const Field f = ab.id == "frost" ? Field::Ice : ab.id == "sanctuary" ? Field::Holy : Field::Fire;
+	const Field f = ElementFX(ab.id) == "frost" ? Field::Ice : ab.id == "sanctuary" ? Field::Holy : Field::Fire;
 	for (const Step& s : FieldFootprint(ab, caster, tx, tz))
 		if (CanPaint(s.x, s.z, f)) return true;
 	return false;
@@ -594,9 +624,13 @@ bool Battle::Paint(int x, int z, Field f, int turns, int power, Team team, Field
 	// A unit on a thawing crossing keeps its footing through its next move.
 	if (t.water && after == Field::None && UnitAt(x, z))
 	{
+		if (t.fieldTurns == 1) return false;
 		t.fieldTurns = 1;
-		return false;
+		if (out) *out = FieldChange{x, z, before, before};
+		return true;
 	}
+	if (t.water && before == Field::Ice && after == Field::Ice)
+		turns = std::max(turns, t.fieldTurns);
 	if (t.water) t.blocked = after != Field::Ice;
 	t.field = after;
 	t.fieldTurns = after == Field::None ? 0 : turns;
@@ -624,14 +658,40 @@ std::vector<FieldChange> Battle::AgeFields()
 }
 
 // ------------------------------------------------------------------ abilities
-int Battle::SpellLv(const Unit& u, const std::string& id) const
+std::string ElementFX(const std::string& id)
 {
-	auto it = u.xp.find(id);
-	const int x = it == u.xp.end() ? 0 : it->second;
-	return x >= LV_AT[2] ? 3 : x >= LV_AT[1] ? 2 : 1;
+	if (id == "cinder" || id == "flare") return "fireball";
+	if (id == "rime" || id == "whiteout") return "frost";
+	if (id == "fulgur" || id == "staticarc") return "chain";
+	return id;
 }
 
-Resolved Battle::AbFor(const Unit& u, const std::string& id) const
+int Battle::SpellLv(const Unit& u, const std::string& id) const
+{
+	auto it = u.job.learned.find(id);
+	if (it != u.job.learned.end()) return it->second;
+	return ElementFX(id) == id ? 1 : 0;
+}
+
+int Battle::LearnCost(const Unit& u, const std::string& id) const
+{
+	if (u.team != Team::Player || std::find(u.spells.begin(), u.spells.end(), id) == u.spells.end()) return 0;
+	const int known = SpellLv(u, id);
+	if (known >= static_cast<int>(Abilities().at(id).levels.size())) return 0;
+	return known == 0 ? 20 : known == 1 ? 30 : 50;
+}
+
+bool Battle::Learn(Unit& u, const std::string& id)
+{
+	const int cost = LearnCost(u, id);
+	if (!cost || u.job.jp < cost) return false;
+	const int next = SpellLv(u, id) + 1;
+	u.job.jp -= cost;
+	u.job.learned[id] = next;
+	return true;
+}
+
+Resolved Battle::AbFor(const Unit& u, const std::string& id, int rank) const
 {
 	const Ability& a = Abilities().at(id);
 	Resolved r;
@@ -648,10 +708,11 @@ Resolved Battle::AbFor(const Unit& u, const std::string& id) const
 	r.leap = a.leap;
 	r.noSelf = a.noSelf;
 	const int nLevels = static_cast<int>(a.levels.size());
-	int top = nLevels > 1 ? std::min(SpellLv(u, id), nLevels) : 1;
+	const int top = std::min(SpellLv(u, id), nLevels);
 	r.maxLv = top;
-	int lv = top;
-	while (lv > 1 && u.mp < a.levels[lv - 1].mp) --lv; // cast at the highest level we can afford
+	int lv = rank > 0 ? std::min(rank, top) : top;
+	if (!lv) { r.lv = 0; return r; }
+	while (!rank && lv > 1 && u.mp < a.levels[lv - 1].mp) --lv; // cast at the highest level we can afford
 	r.lv = lv;
 	const AbilityLevel& L = a.levels[lv - 1];
 	r.mp = L.mp;
@@ -727,8 +788,8 @@ std::vector<int> Battle::Affected(const Resolved& ab, const Unit& caster, int tx
 	}
 	else if (ab.pierce > 0)
 	{
-		if (!primary) return list;
-		list.push_back(primary->id);
+		if (primary) list.push_back(primary->id);
+		else if (!CanCastOnGround(ab, caster, tx, tz)) return list;
 		const int vx = tx - caster.x, vz = tz - caster.z;
 		const int dx = std::abs(vx) >= std::abs(vz) ? Sign(vx) : 0;
 		const int dz = dx ? 0 : Sign(vz);
@@ -749,6 +810,7 @@ std::vector<int> Battle::Affected(const Resolved& ab, const Unit& caster, int tx
 
 bool Battle::ValidTarget(const Resolved& ab, const Unit& caster, int tx, int tz) const
 {
+	if (!ab.lv) return false;
 	if (ab.leap)
 	{
 		const Tile* t = TileAt(tx, tz);
@@ -820,6 +882,7 @@ std::vector<Hit> Battle::Resolve(const Resolved& ab, const Unit& caster, int tx,
 ActionResult Battle::Perform(Unit& caster, const Resolved& ab, int tx, int tz)
 {
 	ActionResult res;
+	if (!ab.lv || ab.lv > SpellLv(caster, ab.id) || ab.mp > caster.mp) return res;
 	FaceToward(caster, tx, tz);
 	res.hits = Resolve(ab, caster, tx, tz);
 	const bool paints = CanCastOnGround(ab, caster, tx, tz);
@@ -862,25 +925,23 @@ ActionResult Battle::Perform(Unit& caster, const Resolved& ab, int tx, int tz)
 			FieldChange c;
 			if (Paint(x, z, f, turns, power, caster.team, &c)) res.fields.push_back(c);
 		};
-		if (ab.id == "fireball")
-			for (const Step& s : AoeTiles(ab, tx, tz)) paint(s.x, s.z, Field::Fire, FIRE_TURNS, std::max(2, RoundI(caster.ma * .25f)));
+		if (ElementFX(ab.id) == "fireball")
+			for (const Step& s : FieldFootprint(ab, caster, tx, tz)) paint(s.x, s.z, Field::Fire, FIRE_TURNS, std::max(2, RoundI(caster.ma * .25f)));
 		else if (ab.id == "bomb")
 			paint(tx, tz, Field::Fire, BOMB_FIRE_TURNS, std::max(2, RoundI(caster.pa * .25f)));
 		else if (ab.id == "sanctuary")
 			for (const Step& s : AoeTiles(ab, tx, tz)) paint(s.x, s.z, Field::Holy, HOLY_TURNS, std::max(3, RoundI(caster.ma * .35f)));
-		else if (ab.id == "frost")
+		else if (ElementFX(ab.id) == "frost")
 		{
 			for (const Step& s : FieldFootprint(ab, caster, tx, tz)) paint(s.x, s.z, Field::Ice, ICE_TURNS, 0);
 		}
 	}
 	if (ab.leap) FaceNearestFoe(caster);
-	// experience: spells and skills level up with use
-	if (ab.id != "attack" && caster.alive && ab.base && ab.base->levels.size() > 1)
+	// One reward per committed action, independent of hits, targets or terrain.
+	if (caster.team == Team::Player && ab.id != "attack")
 	{
-		const int before = SpellLv(caster, ab.id);
-		caster.xp[ab.id] += 1;
-		const int after = SpellLv(caster, ab.id);
-		if (after > before) { res.leveledUp = true; res.newLevel = after; }
+		res.jpEarned = 10;
+		caster.job.jp += res.jpEarned;
 	}
 	return res;
 }
@@ -1023,7 +1084,7 @@ AIPlan Battle::PlanAI(int unitIdx)
 	for (const std::string& id : u.spells)
 	{
 		Resolved r = AbFor(u, id);
-		if (u.mp >= r.mp) options.push_back(r);
+		if (r.lv && u.mp >= r.mp) options.push_back(r);
 	}
 
 	const int ox = u.x, oz = u.z;

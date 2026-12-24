@@ -1,4 +1,5 @@
 #include "SFHUD.h"
+#include "SFAudio.h"
 
 #include "CanvasItem.h"
 #include "Components/SceneCaptureComponent2D.h"
@@ -340,6 +341,53 @@ void ASFHUD::DrawHUD()
 	UIScale = Canvas->ClipY / 1080.f;
 	HudTime += GetWorld() ? GetWorld()->GetDeltaSeconds() : 1.f / 60.f;
 #if !UE_BUILD_SHIPPING
+	if (const USFAudioComponent* Bank = M->Audio.Get(); Bank && Bank->bSoundLab && Bank->CueList.IsValidIndex(Bank->CueIndex))
+	{
+		const float W = Canvas->ClipX, H = Canvas->ClipY;
+		const float K = FMath::Min(UIScale, W / 1520.f);
+		const float X = W * .5f - 646*K, Y = H * .5f - 404*K;
+		const FLinearColor Crystal(.38f, .88f, .97f);
+		FadeV(0, 0, W, H, WithA(Ink, .96f), FLinearColor(.009f,.02f,.038f,.99f));
+		Txt(TEXT("S P L A T F A L L     /     S O U N D   L A B"), X, Y, Sans(), 23*K, Gold);
+		TxtRight(TEXT("CRYSTALLINE RESONANCE"), X+1292*K, Y, Sans(), 23*K, Crystal);
+		Hair(X, Y+60*K, 1292*K, .9f, .24f, Gold);
+		const int32 Selected = Bank->CueIndex;
+		const int32 Total = Bank->CueList.Num();
+		const int32 First = FMath::Clamp(Selected - 5, 0, FMath::Max(0, Total - 11));
+		auto Label = [](FName Id) {
+			FString Name = Id.ToString().Replace(TEXT("_"), TEXT(" ")).ToUpper();
+			if (Name.StartsWith(TEXT("CHARGE")) || Name.StartsWith(TEXT("WHOOSH")))
+			{
+				if (Name.EndsWith(TEXT(" 2"))) Name = Name.LeftChop(2) + TEXT("  II");
+				else if (Name.EndsWith(TEXT(" 3"))) Name = Name.LeftChop(2) + TEXT("  III");
+				else Name += TEXT("  I");
+			}
+			return Name;
+		};
+		for (int32 I = First; I < FMath::Min(Total, First+11); ++I)
+		{
+			const float RowY = Y+(100+I*54-First*54)*K;
+			if (I == Selected)
+			{
+				FadeH(X, RowY-7*K, 520*K, 46*K, Crystal, .24f, 0.f);
+				Diamond(X+18*K, RowY+15*K, 7*K, Crystal);
+			}
+			Txt(Label(Bank->CueList[I]), X+46*K, RowY, Sans(), 25*K, I == Selected ? Crystal : ParchDim);
+		}
+		const FName Id = Bank->CueList[Selected];
+		const float Gain = Bank->CueGain(Id);
+		const float L = X+580*K;
+		Txt(FString::Printf(TEXT("CUE   %02d   /   %02d"), Selected+1, Total), L, Y+170*K, Sans(), 23*K, Gold);
+		Txt(Label(Id), L, Y+224*K, Serif(), 49*K, Parch);
+		Txt(FString::Printf(TEXT("%.2f s     /     %s"), Bank->CueSeconds(Id), Bank->IsRecording(Id) ? TEXT("WAV") : TEXT("BUILT IN")), L, Y+310*K, Sans(), 23*K, ParchDim);
+		Txt(TEXT("CUE VOLUME"), L, Y+442*K, Sans(), 22*K, Gold);
+		TxtRight(FString::Printf(TEXT("%d%%"), FMath::RoundToInt(Gain*100)), X+1292*K, Y+434*K, Sans(), 31*K, Crystal);
+		Bar(L, Y+500*K, 712*K, 12*K, Gain/1.25f, Ally, Crystal);
+		Txt(TEXT("Music muted while auditioning. Changes save on exit."), L, Y+556*K, Sans(), 21*K, ParchDim);
+		Hair(X, Y+722*K, 1292*K, .85f, .22f, Gold);
+		TxtCenter(TEXT("Up / Down   Audition      Space   Replay      Left / Right   Volume      R   Reset cue      Esc   Save and close"), W*.5f, Y+760*K, Sans(), 23*K, Parch);
+		return;
+	}
 	if (M->Lab.Active)
 	{
 		const auto& FX = M->Lab;
@@ -678,7 +726,7 @@ void ASFHUD::DrawCommandMenu(ASFBattleManager* M)
 	UFont* Sf = Serif();
 	const int32 Depth = M->GetMenuDepth();
 	const bool bAbilities = Depth == 2;
-	const float W = (bAbilities ? 500.f : 320.f) * s, RowH = 54.f * s;
+	const float W = (bAbilities ? 600.f : 320.f) * s, RowH = 54.f * s;
 	const float X = (190.f + Depth * 36.f) * s, Y = 300.f * s + Depth * 26.f * s;
 
 	// title, on a gold hairline
@@ -704,7 +752,7 @@ void ASFHUD::DrawCommandMenu(ASFBattleManager* M)
 		const FLinearColor C = E.bEnabled ? Parch : Grey;
 		// the ability's icon, when its art exists
 		float LabelX = X + 30.f * s;
-		const FString IconId = E.Action.StartsWith(TEXT("ab:")) ? E.Action.Mid(3) : E.Action == TEXT("attack") ? FString(TEXT("attack")) : FString();
+		const FString IconId = E.Action.StartsWith(TEXT("ab:")) ? HudStr(sf::ElementFX(TCHAR_TO_UTF8(*E.Action.Mid(3)))) : E.Action == TEXT("attack") ? FString(TEXT("attack")) : FString();
 		if (!IconId.IsEmpty())
 		{
 			if (UTexture2D* Ic = PaintedIcon(IconId))
@@ -720,7 +768,7 @@ void ASFHUD::DrawCommandMenu(ASFBattleManager* M)
 			for (int32 p = 0; p < 3; ++p)
 				Diamond(X + W - 175.f * s + p * 20.f * s, Ry + RowH * .5f, 7.f * s,
 					p < E.Lv ? Gold : p < E.MaxLv ? FLinearColor(.5f, .48f, .42f, 1.f) : FLinearColor(.25f, .24f, .22f, .6f));
-			TxtRight(E.Mp > 0 ? FString::Printf(TEXT("%d MP"), E.Mp) : TEXT("-"), X + W - 20.f * s, Ry + 13.f * s, Sans(), 22.f * s, E.bEnabled ? MpB : Grey);
+			TxtRight(E.Mp > 0 ? FString::Printf(TEXT("%d %s"), E.Mp, E.Action.StartsWith(TEXT("buy:")) ? TEXT("JP") : TEXT("MP")) : TEXT("-"), X + W - 20.f * s, Ry + 13.f * s, Sans(), 22.f * s, E.bEnabled ? MpB : Grey);
 		}
 		else if (E.Action == TEXT("act") || E.Action == TEXT("skills"))
 			TxtRight(TEXT("\u203A"), X + W - 24.f * s, Ry + 6.f * s, Sf, 34.f * s, C);
@@ -747,7 +795,7 @@ void ASFHUD::DrawStatus(ASFBattleManager* M)
 	const sf::Unit& U = B.units[Idx];
 	const float s = UIScale, SW = Canvas->ClipX, SH = Canvas->ClipY;
 	UFont* Sf = Serif();
-	const float W = 760.f * s, H = 470.f * s, X = SW * .5f - W * .5f, Y = SH * .5f - H * .5f - 80.f * s;
+	const float W = 760.f * s, H = (U.spells.size() > 3 ? 595.f : 470.f) * s, X = SW * .5f - W * .5f, Y = SH * .5f - H * .5f - 80.f * s;
 	DrawRect(FLinearColor(0.f, 0.f, 0.f, .35f), 0.f, 0.f, SW, SH);
 	FadeV(X, Y, W, H, WithA(Ink, .95f), WithA(Ink, .88f));
 	Hair(X, Y, W, .1f, .7f, Gold);
@@ -765,15 +813,16 @@ void ASFHUD::DrawStatus(ASFBattleManager* M)
 		TxtRight(Vals[i], Cx + 160.f * s, Ry - 2.f * s, Sf, 28.f * s, Parch);
 	}
 	Hair(X + 30.f * s, Y + 280.f * s, W - 60.f * s, .5f, 0.f, Parch);
-	Txt(TEXT("Abilities"), X + 30.f * s, Y + 292.f * s, Sf, 26.f * s, Gold);
+	Txt(FString::Printf(TEXT("Abilities    %d JP"), U.job.jp), X + 30.f * s, Y + 292.f * s, Sf, 26.f * s, Gold);
 	float Ry = Y + 330.f * s;
 	for (const std::string& Id : U.spells)
 	{
 		const sf::Resolved R = B.AbFor(U, Id);
-		if (UTexture2D* Ic = PaintedIcon(HudStr(Id))) DrawTexture(Ic, X + 40.f * s, Ry, 28.f * s, 28.f * s, 0.f, 0.f, 1.f, 1.f, FLinearColor::White, BLEND_Translucent);
+		if (!R.lv) continue;
+		if (UTexture2D* Ic = PaintedIcon(HudStr(sf::ElementFX(Id)))) DrawTexture(Ic, X + 40.f * s, Ry, 28.f * s, 28.f * s, 0.f, 0.f, 1.f, 1.f, FLinearColor::White, BLEND_Translucent);
 		Txt(HudStr(R.name), X + 76.f * s, Ry, Sf, 24.f * s, Parch);
 		for (int32 p = 0; p < 3; ++p) Diamond(X + 300.f * s + p * 18.f * s, Ry + 13.f * s, 6.f * s, p < R.lv ? Gold : p < R.maxLv ? FLinearColor(.5f, .48f, .42f, 1.f) : FLinearColor(.25f, .24f, .22f, .6f));
-		Ry += 32.f * s;
+		Ry += (U.spells.size() > 3 ? 27.f : 32.f) * s;
 	}
 	Txt(TEXT("Status"), X + 420.f * s, Y + 292.f * s, Sf, 26.f * s, Gold);
 	FString St;
@@ -908,7 +957,7 @@ void ASFHUD::DrawTitle(ASFBattleManager* M)
 		TxtCenter(TEXT("Click or press Enter to begin"), SW * .5f, SH * .68f, Sf, 32.f * s, WithA(Parch, Blink));
 	}
 #if !UE_BUILD_SHIPPING
-	TxtCenter(TEXT("F8    /    Splatfall FX Lab"), SW * .5f, SH * .79f, Sans(), 23.f * s, WithA(Gold, A));
+	TxtCenter(TEXT("F7    Sound Lab           F8    FX Lab"), SW * .5f, SH * .79f, Sans(), 23.f * s, WithA(Gold, A));
 #endif
 	TxtCenter(TEXT("Vertical slice  \u00B7  three chapters"), SW * .5f, SH - 70.f * s, Sans(), 20.f * s, WithA(ParchDim, .8f * A));
 }
