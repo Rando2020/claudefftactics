@@ -29,7 +29,7 @@ public:
 	void Leap(const FVector& To, float Seconds = .6f, float Height = 240.f);
 	void Flash() { FlashT = 1.f; }
 	void Die();
-	void Cast(float Seconds) { CastT = Seconds; }
+	void Cast(float Seconds, bool bEmpowered = false) { CastT = CastDuration = Seconds; bGrandCast = bEmpowered; }
 	bool IsBusy() const { return Path.Num() > 0 || LungeT >= 0.f || LeapT >= 0.f; }
 	FVector Chest() const { return GetActorLocation() + FVector(0, 0, Height * .5f); }
 	FVector HeadTop() const { return GetActorLocation() + FVector(0, 0, Height + 25.f); }
@@ -87,6 +87,8 @@ private:
 	float LeapT = -1.f, LeapDur = .6f, LeapHeight = 240.f;
 
 	float FlashT = 0.f;
+	bool bGrandCast = false;
+	float CastDuration = 1.f;
 	float CastT = 0.f;
 	float DeathT = -1.f;
 };
