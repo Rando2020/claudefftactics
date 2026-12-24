@@ -769,6 +769,50 @@ void ASFHUD::DrawCommandMenu(ASFBattleManager* M)
 	const float s = UIScale;
 	UFont* Sf = Serif();
 	const int32 Depth = M->GetMenuDepth();
+	if (Depth == 3 && Menu.Num() == 12)
+	{
+		const float K = FMath::Min(s,Canvas->ClipX / 1420.f);
+		const float Left = Canvas->ClipX*.5f-640*K, Top = Canvas->ClipY*.5f-390*K;
+		const FLinearColor Hues[] = {FLinearColor(1.f,.39f,.13f),FLinearColor(.24f,.82f,1.f),FLinearColor(.76f,.47f,1.f)};
+		const TCHAR* Elements[] = {TEXT("FIRE"), TEXT("ICE"), TEXT("LIGHTNING")};
+		const TCHAR* Partners[] = {TEXT("Fire + Ice"),TEXT("Ice + Lightning"),TEXT("Lightning + Fire")};
+		DrawRect(FLinearColor(.005f,.007f,.018f,.73f),0,0,Canvas->ClipX,Canvas->ClipY);
+		DrawRect(FLinearColor(.018f,.024f,.045f,.99f),Left,Top,1280*K,780*K);
+		Hair(Left,Top,1280*K,1.f,1.f,Gold);
+		Hair(Left,Top+780*K,1280*K,1.f,1.f,Gold);
+		Txt(M->GetMenuTitle(),Left+44*K,Top+21*K,Sf,38*K,Gold);
+		TxtRight(TEXT("ELEMENTAL MASTERY"),Left+1235*K,Top+32*K,Sans(),21*K,Parch);
+		for (int32 Col=0; Col<3; ++Col)
+		{
+			const float Mid = Left+(240+400*Col)*K;
+			TxtCenter(Elements[Col],Mid,Top+90*K,Sans(),23*K,Hues[Col]);
+			DrawRect(WithA(Hues[Col],.6f),Mid-K,Top+120*K,2*K,446*K);
+		}
+		for (int32 I=0; I<12; ++I)
+		{
+			const auto& Node = Menu[I];
+			const int32 Row = I/3, Col = I%3;
+			const float NX = Left+(53+400*Col)*K, NY = Top+(138+124*Row)*K;
+			const bool Selected = I == M->GetMenuSel();
+			const bool Known = Node.Mp == 0;
+			const auto Tint = Hues[Col];
+			MenuRows.Add(FBox2D(FVector2D(NX,NY),FVector2D(NX+374*K,NY+92*K)));
+			DrawRect(Selected ? Gold : WithA(Tint,Known ? .95f : .42f),NX,NY,374*K,92*K);
+			DrawRect(Selected ? FLinearColor(.078f,.082f,.12f) : FLinearColor(.026f,.036f,.065f),NX+2*K,NY+2*K,370*K,88*K);
+			Diamond(NX+23*K,NY+26*K,8*K,Known ? Gold : Tint);
+			Txt(Node.Label,NX+42*K,NY+9*K,Sf,27*K,Known ? Gold : Parch);
+			if (Row == 2)
+			{
+				Txt(Partners[Col],NX+16*K,NY+54*K,Sans(),17*K,Tint);
+				DrawRect(Hues[(Col+1)%3],NX+187*K,NY+89*K,187*K,3*K);
+			}
+			else if (Row == 3) Txt(TEXT("ULTIMATE"),NX+16*K,NY+54*K,Sans(),17*K,Tint);
+			TxtRight(Node.Detail,NX+355*K,NY+53*K,Sans(),19*K,Known ? Gold : Node.bEnabled ? Tint : Grey);
+		}
+		TxtCenter(TEXT("An ultimate needs rank III or rank II with either matching mastery."),Left+640*K,Top+628*K,Sf,27*K,Gold);
+		TxtCenter(Menu[M->GetMenuSel()].Desc,Left+640*K,Top+690*K,Sans(),22*K,Parch);
+		return;
+	}
 	const bool bAbilities = Depth == 2;
 	const float W = (bAbilities ? 600.f : 320.f) * s, RowH = 54.f * s;
 	const float X = (190.f + Depth * 36.f) * s, Y = 300.f * s + Depth * 26.f * s;
@@ -862,6 +906,7 @@ void ASFHUD::DrawStatus(ASFBattleManager* M)
 	int32 ArtCount = 0;
 	for (const std::string& Id : U.spells)
 	{
+		if (sf::Ultimate(Id)) continue;
 		if (sf::Battlefield(Id)) { if (B.SpellLv(U,Id)) ++ArtCount; continue; }
 		const sf::Resolved R = B.AbFor(U, Id);
 		if (!R.lv) continue;

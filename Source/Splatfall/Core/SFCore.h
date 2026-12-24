@@ -147,7 +147,7 @@ struct ActionResult
 	std::vector<int> deaths;
 	std::vector<int> burned, slowed; // units that picked up a status
 	std::vector<FieldChange> fields;  // splat terrain painted, melted or put out
-	int jpEarned = 0;
+	int jpEarned = 0, mpReturned = 0;
 };
 
 struct TickResult
@@ -222,6 +222,8 @@ const std::vector<Stage>& Stages();
 using PartyXP = std::map<std::string, JobProgress>;
 
 const std::map<std::string, Ability>& Abilities();
+bool Ultimate(const std::string& id);
+bool Mastery(const std::string& id);
 bool Battlefield(const std::string& id);
 std::string ElementFX(const std::string& id);
 
@@ -262,6 +264,8 @@ public:
 
 	// abilities
 	int SpellLv(const Unit& u, const std::string& id) const;
+	bool Linked(const Unit& u, const std::string& element) const;
+	bool Prerequisite(const Unit& u, const std::string& id) const;
 	int LearnCost(const Unit& u, const std::string& id) const;
 	bool Learn(Unit& u, const std::string& id);
 	Resolved AbFor(const Unit& u, const std::string& id, int rank = 0) const;
