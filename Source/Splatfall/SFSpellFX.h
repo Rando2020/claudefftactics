@@ -55,6 +55,7 @@ public:
 	// Plays a cast. Land(i) is called when hit i connects. Returns how long the whole thing takes.
 	float Storm(const FSFFxCast& C, float Size, TFunction<void(int32)> Land, TFunction<void()> Ground);
 	float SquareFire(const FSFFxCast& C, float Size, TFunction<void(int32)> Land, TFunction<bool()> Impact);
+	void RankSeal(const FSFFxCast& C, const FString& AbilityId);
 	float Play(const FSFFxCast& C, TFunction<void(int32)> Land);
 	void Materialize(const TArray<FVector3f>& Pts, const TArray<FLinearColor>& Cols, float Size, const FVector3f& Feet, bool bPlayer);
 	void Dissolve(const TArray<FVector3f>& Pts, const TArray<FLinearColor>& Cols, float Size, const FVector3f& Feet);

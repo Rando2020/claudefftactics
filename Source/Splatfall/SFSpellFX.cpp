@@ -1,4 +1,5 @@
 #include "SFSpellFX.h"
+#include "SFSpellStyle.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
 #include "Materials/MaterialInstanceDynamic.h"
@@ -262,6 +263,40 @@ void FSFSpellFX::CamBasis(FVector3f& Right, FVector3f& Upv) const
 
 // ------------------------------------------------------------------ building blocks
 void FSFSpellFX::Emit(const FSplat& S) { if (Splats) Splats->Add(S); }
+
+// A short caster-only motif. Never use a decorative radius for the target footprint.
+// One orbit, two opposed orbits, then an outer ring that contracts into the hand.
+void FSFSpellFX::RankSeal(const FSFFxCast& C, const FString& AbilityId)
+{
+	const auto* Style = sf::StyleFor(TCHAR_TO_UTF8(*AbilityId), TCHAR_TO_UTF8(*C.CasterClass));
+	if (!Style || !Splats || FParse::Param(FCommandLine::Get(),TEXT("FXNoParticles"))) return;
+	const int32 Rank = FMath::Clamp(C.Lv,1,3);
+	const auto Body = L(UTF8_TO_TCHAR(Style->color),1.65f);
+	const auto Edge = L(UTF8_TO_TCHAR(Style->highlight),2.1f);
+	const float Spin = (Style->pattern % 2 ? -1.f : 1.f) * (1.6f + .32f * Style->pattern);
+	const float Life = C.CasterClass==TEXT("knight") ? .33f : .40f;
+	// At most 48 small marks. Pair each spoke with a contrasting tip.
+	for (int32 Layer=0; Layer<Rank; ++Layer)
+	{
+		const bool Gather = Layer==2;
+		const FVector3f Pivot = Gather ? C.Hand(C.Target) : Up(C.CasterFeet,.09f+.13f*Layer);
+		const float Radius = .46f+.17f*Layer;
+		for (int32 I=0; I<Style->points; ++I)
+		{
+			const float Angle = (I+.5f*Layer)*UE_TWO_PI/Style->points;
+			for (int32 Tip=0; Tip<2; ++Tip)
+			{
+				const float A = Angle + Tip*.045f*(Style->pattern/2+1);
+				const float R = Radius - .11f*Tip;
+				const auto P = Pivot + FVector3f(FMath::Cos(A)*R,FMath::Sin(A)*R,0.f);
+				Emit(FSplat(P).Lifetime(Life).Delay(.03f*Layer).Rad(Tip?.038f:.06f,.018f)
+					.Stretch(.12f+.025f*Layer,2).Color(Tip?Edge:Body).Alpha(.78f).Fade(.13f,.6f)
+					.Motion(Gather ? ESplatFn::ChargeSpiral : ESplatFn::Orbit,Pivot)
+					.Param(0,A).Param(1,R).Param(2,Layer==1 ? -Spin : Spin));
+			}
+		}
+	}
+}
 
 void FSFSpellFX::Glyph(const FVector3f& C, float Radius, const FLinearColor& Col, float Life, float Spin)
 {
@@ -1144,7 +1179,7 @@ float FSFSpellFX::Play(const FSFFxCast& C, TFunction<void(int32)> Land)
 		const auto Hue = L(FireArt ? TEXT("#ff7324") : IceArt ? TEXT("#87ebff") : TEXT("#c69aff"), 2.f);
 		if (C.Art == TEXT("strike"))
 		{
-			DrawBolt(BoltPts(Up(C.Target,4.5f), C.Target, 13,.22f),.058f,.25f,true);
+			DrawBolt(BoltPts(Up(C.Target,4.5f), C.Target, 13,.22f),.058f+.012f*(C.Lv-1),.25f,true);
 			Flash(Up(C.Target,.4f),.72f,Hue);
 			return .4f;
 		}

@@ -27,6 +27,7 @@
 #include "Materials/MaterialInterface.h"
 #include "Misc/ScopeExit.h"
 #include "SFAudio.h"
+#include "SFSpellStyle.h"
 #include "SFCameraPawn.h"
 #include "SFGameInstance.h"
 #include "SFSplatComponent.h"
@@ -1730,7 +1731,7 @@ void ASFBattleManager::OpenTree(int32 Selected)
 	{
 		const std::string Id = Knight ? KnightIds[I] : White ? WhiteIds[I] : Ids[I];
 		const int32 Known = Battle.SpellLv(U,Id);
-		const int32 Rank = I < 3 ? 2 : I < 6 ? 3 : 1;
+		const int32 Rank = I < 3 ? 2 : I < 6 ? 3 : I < 9 ? 1 : FMath::Min(Known+1,3);
 		const bool Owned = Known >= Rank;
 		const bool Ready = Known + 1 == Rank && Battle.Prerequisite(U,Id);
 		const int32 Cost = Owned ? 0 : !Ready && Rank == 3 ? 50 : Battle.LearnCost(U,Id);
@@ -2058,7 +2059,7 @@ void ASFBattleManager::ExecuteAttack(int32 CasterIdx, const sf::Resolved& Ab, in
 	Fx.Id = ToF(sf::ElementFX(Ab.id));
 	if (Ab.id=="anchorfall" || Ab.id=="stormdebt" || Ab.id=="sunthread") Fx.Id=ToF(Ab.id);
 	if (sf::Battlefield(Ab.id) || sf::Ultimate(Ab.id)) Fx.Art = ToF(Ab.id);
-	Fx.Lv = sf::Ultimate(Ab.id) ? 3 : Ab.lv;
+	Fx.Lv = Ab.lv;
 	Fx.Aoe = Ab.aoe;
 	Fx.CasterClass = ToF(C.cls);
 	Fx.CasterFeet = FVector3f(CA->GetActorLocation() / 100.f);
@@ -2169,15 +2170,16 @@ void ASFBattleManager::ExecuteAttack(int32 CasterIdx, const sf::Resolved& Ab, in
 		Ab.kind == sf::Kind::Heal || Ab.kind == sf::Kind::Buff);
 
 	// the element's impact sound, played once when the first hit connects
-	FName Impact = NAME_None;
-	if (Fx.Id == TEXT("fireball") || Ab.id == "bomb") Impact = TEXT("boom");
-	else if (Fx.Id == TEXT("frost")) Impact = TEXT("ice");
-	else if (Fx.Id == TEXT("chain")) Impact = TEXT("zap");
-	else if (Fx.Id == TEXT("sunlance") || Fx.Id == TEXT("sanctuary")) Impact = TEXT("holy");
-	else if (Ab.id == "voidbolt" || Ab.id == "hex") Impact = TEXT("void");
-	else if (Fx.Id==TEXT("guard")) Impact = TEXT("shield");
-	else if (Fx.Id == TEXT("shockwave") || Ab.id == "slam" || Ab.leap) Impact = TEXT("quake");
-	TSharedPtr<bool> bImpactPlayed = MakeShared<bool>(false);
+	const FString SpellId = ToF(Ab.id);
+	SpellFX.RankSeal(Fx,SpellId);
+	const bool Ranked = sf::StyleFor(Ab.id,C.cls)!=nullptr;
+	auto ImpactOnce = [this, SpellId, Job=Fx.CasterClass, Rank=Fx.Lv, Played=MakeShared<bool>(false)] {
+		if (*Played || !Audio) return;
+		*Played=true;
+		if (SpellId==TEXT("bomb")) Sfx(TEXT("boom"));
+		else if (SpellId==TEXT("slam")) Sfx(TEXT("quake"));
+		else Audio->SpellImpact(SpellId,Job,Rank);
+	};
 
 	// each hit's number pops the moment its splats connect
 	const TArray<sf::Hit> Hits(R.hits.data(), static_cast<int32>(R.hits.size()));
@@ -2186,10 +2188,10 @@ void ASFBattleManager::ExecuteAttack(int32 CasterIdx, const sf::Resolved& Ab, in
 	TSharedPtr<TSet<int32>> LandedHits = MakeShared<TSet<int32>>();
 	const auto Pushed = R.pushed;
 	const FString BuffLabel = ToF(Ab.name).ToUpper();
-	auto Land = [this, Hits, Deaths, LandedHits, Impact, bImpactPlayed, Pushed, BuffLabel](int32 I) {
+	auto Land = [this, Hits, Deaths, LandedHits, ImpactOnce, Ranked, Pushed, BuffLabel](int32 I) {
 		if (!Hits.IsValidIndex(I) || LandedHits->Contains(I)) return;
 		LandedHits->Add(I);
-		if (!*bImpactPlayed && !Impact.IsNone()) { *bImpactPlayed = true; Sfx(Impact); }
+		ImpactOnce();
 		const sf::Hit& H = Hits[I];
 		if (!H.miss && !H.buff)
 		{
@@ -2208,19 +2210,20 @@ void ASFBattleManager::ExecuteAttack(int32 CasterIdx, const sf::Resolved& Ab, in
 			if (std::find(Pushed.begin(),Pushed.end(),H.unit)!=Pushed.end())
 				UnitActors[H.unit]->PlayPath(PathWorld({sf::Step{Struck.x,Struck.z}}), TArray<bool>{true});
 			const FName MaterialCue = Struck.st.protect > 0 ? TEXT("shield") : Struck.cls == "knight" ? TEXT("armor") : TEXT("flesh");
-			Sfx(MaterialCue, Impact.IsNone() ? 1.f : .68f);
+			Sfx(MaterialCue, Ranked ? .48f : 1.f);
 			if (H.amount >= 14 || Deaths.Contains(H.unit)) Sfx(TEXT("hit_heavy"), .46f);
 		}
 		if (Deaths.Contains(H.unit)) After(.12f, [this, U = H.unit]() { DissolveUnit(U); });
 	};
 	const float Duration = Fireball ? SpellFX.SquareFire(Fx, TileSize, Land,
-		[this, Tx, Tz, Impact, GroundOnly = Hits.IsEmpty(), Changed = !R.fields.empty()] {
+		[this, Tx, Tz, ImpactOnce, GroundOnly = Hits.IsEmpty(), Changed = !R.fields.empty()] {
 			LandFire();
 			if (Changed) SyncFields(true, Tx, Tz);
 			if (Changed) Sfx(TEXT("terrain"), GroundOnly ? .85f : .44f);
-			if (GroundOnly) Sfx(Impact, .78f);
+			if (GroundOnly) ImpactOnce();
 			return true;
-		}) : Storm ? SpellFX.Storm(Fx,TileSize,Land,[this,Tx,Tz,Changed=!R.fields.empty()] {
+		}) : Storm ? SpellFX.Storm(Fx,TileSize,Land,[this,Tx,Tz,ImpactOnce,GroundOnly=Hits.IsEmpty(),Changed=!R.fields.empty()] {
+			if (GroundOnly) ImpactOnce();
 			StormRoute.Reset();
 			if (Changed) SyncFields(true,Tx,Tz);
 		}) : SpellFX.Play(Fx, Land);
@@ -2234,11 +2237,13 @@ void ASFBattleManager::ExecuteAttack(int32 CasterIdx, const sf::Resolved& Ab, in
 		if (ASFCameraPawn* Cam = CameraPawn())
 			Cam->FrameSkill(FVector(Fx.CasterChest()) * 100., FVector(Fx.Target) * 100. + FVector(0,0,55), Duration);
 	// the ground takes the paint as the spell lands
-	if (!Storm && !Fireball && !R.fields.empty()) After(Duration * .5f, [this, Impact, Tx, Tz, bGroundOnly = Hits.IsEmpty()]() {
+	if (!Storm && !Fireball && !R.fields.empty()) After(Duration * .5f, [this, Tx, Tz, bGroundOnly = Hits.IsEmpty()]() {
 		SyncFields(true, Tx, Tz);
 		Sfx(TEXT("terrain"), bGroundOnly ? .85f : .44f);
-		if (bGroundOnly && !Impact.IsNone()) Sfx(Impact, .78f);
 	});
+	// Placement casts can have neither a victim nor a field delta (Ice Wall, Storm Beacon).
+	if (Hits.IsEmpty() && Ranked && !Fireball && !Storm)
+		After(sf::Battlefield(Ab.id) ? .4f : Duration*.5f, ImpactOnce);
 	// safety net: anything a timeline didn't land, lands at the end
 	After(Duration, [Land, N = Hits.Num()]() { for (int32 i = 0; i < N; ++i) Land(i); });
 	for (int Id : R.deaths) if (!Hits.ContainsByPredicate([Id](const sf::Hit& H) { return H.unit == Id; })) After(Duration * .6f, [this, Id]() { DissolveUnit(Id); });
@@ -2285,9 +2290,10 @@ void ASFBattleManager::FinishTurn()
 				FSFFxCast Strike;
 				Strike.Id = TEXT("chain");
 				Strike.Art = TEXT("strike");
+				Strike.Lv = Battle.tiles[Z][X].beaconRank;
 				Strike.Target = FVector3f(TileTop(X,Z) / 100.f);
 				SpellFX.Play(Strike, [](int32){});
-				Sfx(TEXT("zap"));
+				if (Audio) Audio->SpellImpact(TEXT("beacon"),TEXT("mage"),Strike.Lv);
 			}
 	const auto Bolts = Battle.EndTurn(U, bMoved, bActed);
 	for (const auto& Bolt : Bolts)

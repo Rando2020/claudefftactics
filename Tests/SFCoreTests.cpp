@@ -1,5 +1,6 @@
 // Standalone tests for the Splatfall rules. Build: see Tests/README.md (g++ or MSVC, no Unreal needed).
 #include "../Source/Splatfall/Core/SFCore.h"
+#include "../Source/Splatfall/SFSpellStyle.h"
 
 #include "../Source/Splatfall/SFVariation.h"
 #include <cstdio>
@@ -102,7 +103,7 @@ static void TestAbilities()
 	for (const char* id : {"cinder", "rime", "fulgur"})
 	{
 		EXPECT(!b.AbFor(m, id).lv && b.Learn(m, id), "unlock alternate spell");
-		EXPECT(!b.Learn(m, id) && b.AbFor(m, id).lv == 1, "buy once");
+		EXPECT(b.LearnCost(m,id)==30 && b.AbFor(m, id).lv == 1, "unlock before rank II");
 	}
 	EXPECT(m.job.jp == 40 && b.AbFor(m,"cinder").burn == 3 && b.AbFor(m,"rime").slow == 2 && b.AbFor(m,"fulgur").range == 7, "variant costs and effects");
 	Resolved f3 = b.AbFor(m, "fireball");
@@ -933,7 +934,7 @@ static void TestMastery()
 	EXPECT(b.Learn(m,"frost") && b.Learn(m,"steam") && m.job.jp == 230,"two II branches connect");
 	EXPECT(!b.Learn(m,"steam") && !b.Learn(m,"thundercrown"),"no duplicate or unrelated unlock");
 	EXPECT(b.Learn(m,"sunfall") && b.Learn(m,"winterhold") && m.job.jp == 170,"linked ultimates");
-	EXPECT(!b.Learn(m,"sunfall") && b.AbFor(m,"fireball",1).mp == 10,"retain base skill");
+	EXPECT(b.LearnCost(m,"sunfall")==30 && b.AbFor(m,"fireball",1).mp == 10,"retain base skill");
 	EXPECT(b.Learn(m,"chain") && b.Learn(m,"plasma") && b.Learn(m,"sleet"),"complete links");
 	EXPECT(b.Learn(m,"thundercrown") && m.job.jp == 90,"full tree cost");
 	auto& foe = U(b,"Snik");
@@ -1004,7 +1005,7 @@ static void TestWhiteMastery()
 	EXPECT(b.Learn(lys,"renewal") && b.Learn(lys,"sunlance") && b.Learn(lys,"grace"),"white hybrid path");
 	EXPECT(b.Learn(lys,"daybreak") && b.Learn(lys,"judgment") && !b.Learn(lys,"haven"),"only linked ultimates");
 	EXPECT(b.Learn(lys,"sanctuary") && b.Learn(lys,"refuge") && b.Learn(lys,"vigil") && b.Learn(lys,"haven"),"complete tree");
-	EXPECT(lys.job.jp==90 && !b.Learn(lys,"haven"),"correct JP spent once");
+	EXPECT(lys.job.jp==90 && b.LearnCost(lys,"haven")==30,"correct JP spent once");
 	EXPECT(!b.Concord(lys,"renewal"),"no free combo");
 	for (const char* id : {"fireball","frost","chain"}) EXPECT(b.Learn(mage,id),"partner trained");
 	for (const char* id : {"renewal","sunlance","sanctuary"}) EXPECT(b.Concord(lys,id),"combo active");
@@ -1139,11 +1140,11 @@ static void TestValorGrace()
 			if (FocusCost(id)==3) EXPECT(!b.Learn(*hero,id),"no bypassing finisher gate");
 		}
 		for (auto& id : hero->spells)
-			if (!Ultimate(id)) while (b.Learn(*hero,id)) {}
+			if (!Ultimate(id)) while (b.SpellLv(*hero,id)<(ElementFX(id)==id ? 3 : 1) && b.Learn(*hero,id)) {}
 		for (auto& id : hero->spells)
 			if (Ultimate(id) && id!="trinity") EXPECT(b.Learn(*hero,id),"finisher purchased");
 		EXPECT(b.Learn(*hero,"trinity"),"team finisher purchased");
-		EXPECT(!b.Learn(*hero,"trinity"),"no duplicate purchase");
+		EXPECT(b.LearnCost(*hero,"trinity")==30,"next team rank available");
 		for (auto& id:hero->spells) EXPECT(b.AbFor(*hero,id).lv>0,"learned skill resolves");
 	}
 	auto cast=[&](Unit& u,const char* id,int x,int z) {
@@ -1294,8 +1295,94 @@ static void TestTraining()
 	EXPECT(!Train(b,foe,gear,1,0),"enemies cannot change jobs");
 }
 
+static void TestRankEffects()
+{
+	for (int rank=1;rank<=3;++rank)
+	{
+		auto b=Battle::Demo();
+		for (auto& row:b.tiles) for (auto& tile:row) { tile.blocked=tile.water=tile.tree=tile.crystal=tile.bridge=false; tile.h=0; }
+		auto& mage=U(b,"Seren");
+		auto& knight=U(b,"Aldric");
+		auto& lys=U(b,"Lys");
+		Put(mage,2,3); Put(lys,2,4); Put(knight,3,4);
+		auto cast=[&](Unit& u,const char* id,int x,int z) {
+			u.mp=u.mpMax;
+			u.job.learned[id]=3;
+			return b.Perform(u,b.AbFor(u,id,rank),x,z);
+		};
+		cast(mage,"icewall",5,3);
+		auto& wall=b.tiles[3][5];
+		EXPECT(wall.wall==7+2*(rank-1) && wall.blocked,"ranked wall created");
+		cast(mage,"beacon",4,3);
+		auto& beacon=b.tiles[3][4];
+		EXPECT(beacon.beaconRank==rank && beacon.boltPower==mage.ma*(rank+3)/2,"beacon stores cast strength");
+		auto& target=U(b,"Snik");
+		Put(target,4,3);
+		const int damage=beacon.boltPower-target.mdef/2;
+		for (int i=0;i<2;++i) EXPECT(b.EndTurn(mage,false,false).empty(),"beacon waits");
+		auto hits=b.EndTurn(mage,false,false);
+		EXPECT(hits.size()==1 && hits[0].amount==damage && !beacon.beaconRank,"beacon strikes once and clears rank");
+		for (int i=3;i<7+2*(rank-1);++i) b.EndTurn(mage,false,false);
+		EXPECT(!wall.blocked && !wall.wall,"ranked wall expires");
+		knight.alive=false; knight.hp=0;
+		cast(lys,"rebirth",3,4);
+		EXPECT(knight.alive && knight.hp==knight.hpMax*(1+rank)/5,"rebirth scales restored health");
+		cast(lys,"veil",3,4);
+		EXPECT(knight.st.barrier==14+6*(rank-1),"veil absorbs more damage");
+		cast(knight,"intercept",2,4);
+		EXPECT(knight.st.cover==rank && knight.st.wardTarget==lys.id,"intercept gains charges");
+		cast(knight,"sentinel",3,4);
+		EXPECT(knight.st.sentinel==rank,"sentinel gains counters");
+	}
+}
+
+static void TestRankCoverage()
+{
+	Battle b=Battle::Demo();
+	std::set<std::string> sounds, seals;
+	for (Unit u : b.units)
+	{
+		if (u.cls=="goblin" || u.cls=="brute") continue;
+		for (const auto& id : u.spells)
+		{
+			const auto& levels=Abilities().at(id).levels;
+			EXPECT(levels.size()==3,"each class skill has three ranks");
+			const auto* style=StyleFor(id,u.cls);
+			EXPECT(style,"each class skill has an impact");
+			if (!style || levels.size()!=3) continue;
+			EXPECT(sounds.insert(std::string(style->body)+"/"+style->accent).second,"unique impact pair");
+			EXPECT(seals.insert(std::to_string(style->points)+"/"+std::to_string(style->pattern)).second,"unique seal");
+			Unit hero=u;
+			hero.mp=hero.mpMax;
+			for (const auto& school : u.spells) hero.job.learned[school]=3;
+			hero.job.learned[id]=1;
+			if (hero.team==Team::Player)
+			{
+				hero.job.jp=29;
+				EXPECT(!b.Learn(hero,id) && hero.job.jp==29,"insufficient JP leaves rank I unchanged");
+				hero.job.jp=80;
+				EXPECT(b.Learn(hero,id) && hero.job.jp==50,"rank II costs 30");
+				EXPECT(b.Learn(hero,id) && !hero.job.jp,"rank III costs 50");
+				hero.job.jp=100;
+				EXPECT(!b.Learn(hero,id) && hero.job.jp==100,"rank cap");
+			}
+			else hero.job.learned[id]=3;
+			for(int rank=1;rank<=3;++rank)
+			{
+				auto ab=b.AbFor(hero,id,rank);
+				EXPECT(ab.lv==rank && ab.mp<=hero.mpMax && ab.mp==levels[rank-1].mp,"selectable and affordable at full MP");
+				if(rank>1) EXPECT(ab.mp>levels[rank-2].mp,"increasing MP");
+				hero.mp=ab.mp;
+				EXPECT(b.AbFor(hero,id).lv==rank,"auto rank respects MP");
+			}
+		}
+	}
+}
+
 int main()
 {
+	TestRankEffects();
+	TestRankCoverage();
 	TestTraining();
 	TestCutIn();
 	TestValorGrace();

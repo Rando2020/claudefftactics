@@ -1,4 +1,5 @@
 #include "SFAudio.h"
+#include "SFSpellStyle.h"
 
 #include "Components/AudioComponent.h"
 #include "Kismet/GameplayStatics.h"
@@ -681,7 +682,7 @@ void USFAudioComponent::FeedMusic()
 	MusicWave->QueueAudio(reinterpret_cast<uint8*>(Block.GetData()), Missing * 4);
 }
 
-void USFAudioComponent::Play(FName Id, float Volume, float PitchJitter)
+void USFAudioComponent::Play(FName Id, float Volume, float PitchJitter, float Rate)
 {
 #if !UE_BUILD_SHIPPING
 	if (bSoundLab && PitchJitter != 0.f) return;
@@ -699,7 +700,7 @@ void USFAudioComponent::Play(FName Id, float Volume, float PitchJitter)
 
 	USoundWaveProcedural* W = MakeWave();
 	W->QueueAudio(Data->GetData(), Data->Num());
-	const float Pitch = Recordings.Contains(Id) || Id == TEXT("victory") || Id == TEXT("defeat")
+	const float Pitch = Rate != 1.f ? FMath::Clamp(Rate,.25f,4.f) : Recordings.Contains(Id) || Id == TEXT("victory") || Id == TEXT("defeat")
 		? 1.f : 1.f + FMath::FRandRange(-PitchJitter, PitchJitter);
 	UAudioComponent* C = UGameplayStatics::CreateSound2D(this, W, Volume * SfxVolume, Pitch, 0.f, nullptr, false, true);
 	if (!C) return;
@@ -710,6 +711,20 @@ void USFAudioComponent::Play(FName Id, float Volume, float PitchJitter)
 	C->Play();
 	// a procedural wave never ends by itself, so stop it once its samples have played
 	Live.Add({C, Now + Data->Num() / 2.0 / SFCueSampleRate / Pitch + .15});
+}
+
+void USFAudioComponent::SpellImpact(const FString& AbilityId, const FString& Job, int32 Rank)
+{
+	const auto* Style = sf::StyleFor(TCHAR_TO_UTF8(*AbilityId), TCHAR_TO_UTF8(*Job));
+	if (!Style) return;
+	// Use the game's existing recorded overrides and mixer. A light click, balanced
+	// double transient, or heavy low impact with a bright edge. No per-target stacking.
+	const int32 Tier = FMath::Clamp(Rank,1,3)-1;
+	static constexpr float BodyRate[] = {1.16f, 1.f, .79f};
+	static constexpr float EdgeRate[] = {.92f, 1.16f, 1.42f};
+	static constexpr float EdgeGain[] = {.25f, .42f, .58f};
+	Play(FName(UTF8_TO_TCHAR(Style->body)), .72f, 0.f, BodyRate[Tier]);
+	Play(FName(UTF8_TO_TCHAR(Style->accent)), EdgeGain[Tier], 0.f, EdgeRate[Tier]);
 }
 
 void USFAudioComponent::CastCue(int32 Rank, bool bPhysical, bool bHoly)

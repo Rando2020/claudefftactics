@@ -130,9 +130,13 @@ void ASFBattleManager::CastLab()
 	const bool Friendly = School==TEXT("guard") || School == TEXT("renewal") || School == TEXT("sanctuary");
 	const bool Close = Id==TEXT("anchorfall") || School==TEXT("runeblade") || Id == TEXT("attack") || Id == TEXT("slam");
 	const bool Enemy = Id == TEXT("hex") || Id == TEXT("voidbolt") || Id == TEXT("bomb") || Id == TEXT("slam");
-	const FString Job = Knight ? TEXT("knight") : Id == TEXT("slam") ? TEXT("brute") : Id == TEXT("bomb") ? TEXT("goblin")
+	FString Job = Knight ? TEXT("knight") : Id == TEXT("slam") ? TEXT("brute") : Id == TEXT("bomb") ? TEXT("goblin")
 		: Enemy ? TEXT("hexer") : Friendly || School == TEXT("sunlance") ? TEXT("cleric")
 		: Close || Ability.line || Ability.leap ? TEXT("knight") : TEXT("mage");
+	// The school alone cannot distinguish Knight variants from Cleric finishers.
+	for (const auto& Unit : Battle.units)
+		if (std::find(Unit.spells.begin(),Unit.spells.end(),TCHAR_TO_UTF8(*Id))!=Unit.spells.end())
+		{ Job=ToF(Unit.cls); break; }
 	int32 Source = 0;
 	for (int32 I = 0; I < UnitActors.Num(); ++I)
 	{
@@ -145,13 +149,13 @@ void ASFBattleManager::CastLab()
 	const bool Grand = sf::Ultimate(TCHAR_TO_UTF8(*Id));
 	if (Grand) Fx.Art = Id;
 	if (School==TEXT("runeblade")) Fx.Art = Lab.Rank==2 ? TEXT("frostedge") : TEXT("flameedge");
-	Fx.Lv = Grand ? 3 : Lab.Rank;
+	Fx.Lv = Lab.Rank;
 	Fx.Aoe = Level.aoe >= 0 ? Level.aoe : Ability.aoe;
 	Fx.Tx = sf::W / 2;
 	Fx.Tz = sf::D / 2;
 	Fx.Cx = School==TEXT("guard") ? Fx.Tx : Fx.Tx - (Close ? 1 : 3);
 	Fx.Cz = Fx.Tz;
-	Fx.CasterClass = ToF(Battle.units[Source].cls);
+	Fx.CasterClass = Job;
 	auto* CasterActor = UnitActors[Source].Get();
 	const FVector Origin = TileTop(Fx.Cx, Fx.Cz), Aim = TileTop(Fx.Tx, Fx.Tz);
 	CasterActor->SetActorLocation(Origin);
@@ -271,11 +275,17 @@ void ASFBattleManager::CastLab()
 		const FString File = FString::Printf(TEXT("Lab_%s_R%d_"), *Id, Lab.Rank);
 		After(.6f,[File]{ FScreenshotRequest::RequestScreenshot(File + TEXT(".png"),false,true); });
 	}
-	auto OnHit = [this](int32 Index)
+	SpellFX.RankSeal(Fx,Id);
+	auto ImpactOnce = [this, Id, Job, Rank=Fx.Lv, Played=MakeShared<bool>(false)] {
+		if (!Lab.Auto && !*Played && Audio) { *Played=true; Audio->SpellImpact(Id,Job,Rank); }
+	};
+	if (!Lab.Expected && !Lab.Auto) After(.4f,ImpactOnce);
+	auto OnHit = [this,ImpactOnce](int32 Index)
 	{
 		if (Index < 0 || Index >= Lab.Expected || Lab.Landed.Contains(Index)) ++Lab.Failures;
 		Lab.Landed.Add(Index);
 		++Lab.Hits;
+		ImpactOnce();
 		if (!Lab.Record && Lab.Capture && Lab.Hits == 1)
 		{
 			const FString File = FString::Printf(TEXT("Lab_%s_R%d_"), *Lab.Ids[Lab.Pick], Lab.Rank);
