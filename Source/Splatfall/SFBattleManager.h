@@ -274,7 +274,8 @@ private:
 	void UpdateMoods();
 	void RunTour(); // -SFTour: plays itself through the screens and saves screenshots
 	void OpenAct();
-	void OpenMagic(bool Learn = false, bool Variants = false, bool Arts = false);
+	void OpenTree(int32 Selected = 0);
+	void OpenMagic(bool Learn = false, bool Variants = false, bool Arts = false, bool Ultimates = false);
 	void BeginFacing();
 	void ConfirmFacing();
 	void Sfx(FName Id, float Volume = 1.f);

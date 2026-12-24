@@ -662,6 +662,59 @@ static void TestBattlefield()
 	EXPECT(b.Perform(m,spell("conduction"),3,4).hits.size()==2, "connected banks include caster and foe");
 }
 
+static void TestMastery()
+{
+	Battle b = Battle::Demo();
+	Unit& m = U(b,"Seren");
+	m.job.jp = 300;
+	EXPECT(!b.Learn(m,"steam") && !b.Learn(m,"sunfall") && m.job.jp==300,"no prerequisites, no debit");
+	U(b,"Aldric").job.jp=100;
+	EXPECT(!b.Learn(U(b,"Aldric"),"plasma"),"mage only");
+	EXPECT(b.Learn(m,"fireball") && !b.Learn(m,"steam") && !b.Learn(m,"sunfall"),"one branch II insufficient");
+	EXPECT(b.Learn(m,"frost") && b.Learn(m,"steam") && m.job.jp == 230,"two II branches connect");
+	EXPECT(!b.Learn(m,"steam") && !b.Learn(m,"thundercrown"),"no duplicate or unrelated unlock");
+	EXPECT(b.Learn(m,"sunfall") && b.Learn(m,"winterhold") && m.job.jp == 170,"linked ultimates");
+	EXPECT(!b.Learn(m,"sunfall") && b.AbFor(m,"fireball",1).mp == 10,"retain base skill");
+	EXPECT(b.Learn(m,"chain") && b.Learn(m,"plasma") && b.Learn(m,"sleet"),"complete links");
+	EXPECT(b.Learn(m,"thundercrown") && m.job.jp == 90,"full tree cost");
+	auto& foe = U(b,"Snik");
+	auto& ally = U(b,"Aldric");
+	Put(m,1,4); Put(foe,5,4); Put(ally,5,5);
+	for (auto& u : b.units) { u.hp=400; u.mdef=0; }
+	for (auto& row : b.tiles) for (auto& t : row) { t.blocked=t.water=false; t.grass=true; t.field=Field::None; }
+	b.tiles[5][5].grass=false;
+	const int before=m.mp;
+	const auto sun = b.Perform(m,b.AbFor(m,"sunfall"),5,4);
+	EXPECT(sun.jpEarned==10 && sun.mpReturned==2 && m.mp==before-24,"links refund once per action");
+	EXPECT(foe.st.burn && ally.st.burn && b.tiles[4][5].field==Field::Fire && b.tiles[5][5].field==Field::None,"sunfall burns units, grass only for terrain");
+	m.mp=48;
+	const auto ice=b.Perform(m,b.AbFor(m,"winterhold"),5,4);
+	EXPECT(ice.mpReturned==2 && foe.st.prison && ally.st.prison && b.tiles[4][5].field==Field::None && b.tiles[5][5].field==Field::Ice,"winterhold roots and extinguishes");
+	Put(U(b,"Grub"),6,4);
+	m.mp=48;
+	const auto thunder=b.Perform(m,b.AbFor(m,"thundercrown"),5,4);
+	EXPECT(thunder.hits.size()>=2,"thundercrown chains");
+	// Resolve applies independent damage variance. Compare base damage before that roll.
+	const auto crown=b.AbFor(m,"thundercrown");
+	EXPECT(b.CalcHit(crown,m,foe,1,4,0).amount==b.CalcHit(crown,m,foe,1,4,5).amount,"no bounce falloff");
+	const auto basic=b.AbFor(m,"chain",1);
+	EXPECT(b.CalcHit(basic,m,foe,1,4,0).amount>b.CalcHit(basic,m,foe,1,4,1).amount,"normal chain retains falloff");
+	for (auto& hit : thunder.hits) EXPECT(b.units[hit.unit].team==Team::Enemy,"lightning stays on one side");
+	const auto progress = b.CollectXP();
+	Battle next=Battle::FromStage(Stages()[1],2,&progress);
+	auto& hero=U(next,"Seren");
+	EXPECT(next.Linked(hero,"frost") && next.SpellLv(hero,"winterhold")==1,"masteries survive victory");
+	for (const char* id : {"sunfall","winterhold","thundercrown"})
+	{
+		hero.job = {};
+		hero.job.jp=109;
+		EXPECT(next.Learn(hero,ElementFX(id)) && next.Learn(hero,ElementFX(id)),"single specialization");
+		EXPECT(!next.Learn(hero,id) && hero.job.jp==29,"insufficient JP preserved");
+		hero.job.jp++;
+		EXPECT(next.Learn(hero,id) && hero.job.jp==0,"rank III solo path");
+	}
+}
+
 int main()
 {
 	TestMap();
@@ -669,6 +722,7 @@ int main()
 	TestCombatMath();
 	TestAbilities();
 	TestBattlefield();
+	TestMastery();
 	TestStatusesAndTurns();
 	TestFieldsPainting();
 	TestFireDamage();

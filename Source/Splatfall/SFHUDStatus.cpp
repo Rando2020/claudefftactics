@@ -76,8 +76,8 @@ const TCHAR* KindName(const sf::Resolved& R)
 // what a skill leaves on the ground
 bool GroundEffect(const std::string& Id, FString& Text, FString& IconId, FLinearColor& Col)
 {
-	if (Id == "fireball" || Id == "bomb" || Id == "firewall") { Text = TEXT("Sets the ground on fire"); IconId = TEXT("fx_fire"); Col = FLinearColor(1.f, .5f, .2f); return true; }
-	if (Id == "frost" || Id == "tempest") { Text = TEXT("Freezes the ground: units slide"); IconId = TEXT("fx_ice"); Col = FLinearColor(.6f, .88f, 1.f); return true; }
+	if (Id == "fireball" || Id == "bomb" || Id == "firewall" || Id == "sunfall") { Text = TEXT("Sets the ground on fire"); IconId = TEXT("fx_fire"); Col = FLinearColor(1.f, .5f, .2f); return true; }
+	if (Id == "frost" || Id == "tempest" || Id == "winterhold") { Text = TEXT("Freezes the ground: units slide"); IconId = TEXT("fx_ice"); Col = FLinearColor(.6f, .88f, 1.f); return true; }
 	if (Id == "sanctuary") { Text = TEXT("Consecrates the ground: heals your side"); IconId = TEXT("fx_holy"); Col = FLinearColor(1.f, .86f, .45f); return true; }
 	return false;
 }
@@ -416,7 +416,7 @@ void ASFHUD::StatusSkills(ASFBattleManager* M, float X, float Y, float W)
 				if (Levels > 1) for (int32 p = 0; p < Levels; ++p) Diamond(X + 370.f * s + p * 23.f * s, Yy + Rh * .5f, 8.f * s, p < Known ? WithA(Gold, In) : FLinearColor(.22f, .21f, .2f, In));
 				TxtRight(FString::Printf(TEXT("%d MP"), R.mp), X + List - 14.f * s, Yy + 9.f * s, Sf, 25.f * s, MpCol);
 			}
-			else if (Cost > 0) TxtRight(FString::Printf(TEXT("Learn for %d JP"), Cost), X + List - 14.f * s, Yy + 10.f * s, Sf, 23.f * s, WithA(U.job.jp >= Cost ? UpGreen : ParchDim, In));
+			else if (Cost > 0) TxtRight(FString::Printf(TEXT("%s   %d JP"), B.Prerequisite(U, Id) ? TEXT("Learn") : TEXT("Locked"), Cost), X + List - 14.f * s, Yy + 10.f * s, Sf, 23.f * s, WithA(U.job.jp >= Cost && B.Prerequisite(U, Id) ? UpGreen : ParchDim, In));
 			continue;
 		}
 		Txt(ToStr(R.name), Tx, Yy + 6.f * s, Sf, 32.f * s, WithA(Parch, Lit));
@@ -504,6 +504,7 @@ void ASFHUD::StatusDetail(ASFBattleManager* M, float X, float Y, float W, float 
 	if (Cost > 0 && Known < static_cast<int32>(R.base->levels.size()))
 	{
 		const FString Next = Known > 0 ? FString::Printf(TEXT("Rank %d: %s"), Known + 1, *ToStr(R.base->levels[Known].desc))
+			: sf::Ultimate(Id) ? FString::Printf(TEXT("Unlock it in battle from the Skill Tree, for %d JP"), Cost)
 			: FString::Printf(TEXT("Learn it in battle from the Act menu, for %d JP"), Cost);
 		if (Bx + Measure(Next, Sf, 24.f * s).X < X + W - 190.f * s) Txt(Next, Bx, Y + 102.f * s, Sf, 24.f * s, ParchDim);
 	}
