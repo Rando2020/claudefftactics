@@ -9,78 +9,18 @@
 #include "Engine/TextureRenderTarget2D.h"
 #include "EngineUtils.h"
 #include "Engine/Texture2D.h"
-#include "ImageUtils.h"
 #include "Misc/Paths.h"
-#include "UObject/StrongObjectPtr.h"
 #include "RenderUtils.h"
+#include "SFArt.h"
 #include "SFBattleManager.h"
 #include "SFSplatComponent.h"
 #include "SFUnitActor.h"
 
+using namespace SFArt;
+
 namespace
 {
-FString HudStr(const std::string& In) { return FString(UTF8_TO_TCHAR(In.c_str())); }
-
-// palette, sampled from the remaster: charcoal panels, parchment type, muted gold, green height digits
-const FLinearColor Ink(.035f, .038f, .045f);
-const FLinearColor Parch(.93f, .9f, .82f), ParchDim(.66f, .64f, .58f), Grey(.45f, .45f, .44f);
-const FLinearColor Gold(.95f, .76f, .3f), GoldDeep(.55f, .4f, .12f);
-const FLinearColor Ally(.38f, .72f, 1.f), Foe(1.f, .36f, .3f);
-const FLinearColor HpA(.36f, .62f, .16f), HpB(.62f, .86f, .3f);
-const FLinearColor MpA(.78f, .38f, .32f), MpB(.95f, .66f, .52f);
-const FLinearColor CtA(.62f, .46f, .12f), CtB(.95f, .78f, .3f);
-const FLinearColor HeightGreen(.2f, .72f, .45f);
-
-FLinearColor ClassColor(const std::string& Cls)
-{
-	if (Cls == "knight") return FLinearColor(.3f, .42f, .7f);
-	if (Cls == "mage") return FLinearColor(.45f, .28f, .66f);
-	if (Cls == "cleric") return FLinearColor(.75f, .66f, .4f);
-	if (Cls == "goblin") return FLinearColor(.32f, .55f, .28f);
-	if (Cls == "brute") return FLinearColor(.6f, .3f, .22f);
-	if (Cls == "hexer") return FLinearColor(.38f, .2f, .5f);
-	return FLinearColor(.45f, .45f, .5f);
-}
-// Painted portraits: RawAssets/Portraits/<UnitName>.png, loaded once and kept crisp (nearest filtering).
-UTexture2D* PaintedPortrait(const FString& Name)
-{
-	static TMap<FString, TStrongObjectPtr<UTexture2D>> Cache;
-	if (const TStrongObjectPtr<UTexture2D>* Found = Cache.Find(Name)) return Found->Get();
-	UTexture2D* T = nullptr;
-	const FString File = FPaths::ProjectDir() / TEXT("RawAssets/Portraits") / (Name + TEXT(".png"));
-	if (FPaths::FileExists(File)) T = FImageUtils::ImportFileAsTexture2D(File);
-	if (T)
-	{
-		T->Filter = TF_Nearest;
-		T->LODGroup = TEXTUREGROUP_UI;
-		T->UpdateResource();
-	}
-	Cache.Add(Name, TStrongObjectPtr<UTexture2D>(T));
-	return T;
-}
-// Ability icons: RawAssets/Icons/<ability id>.png (painted, so smooth filtering).
-UTexture2D* PaintedIcon(const FString& Id)
-{
-	static TMap<FString, TStrongObjectPtr<UTexture2D>> Cache;
-	if (const TStrongObjectPtr<UTexture2D>* Found = Cache.Find(Id)) return Found->Get();
-	UTexture2D* T = nullptr;
-	const FString File = FPaths::ProjectDir() / TEXT("RawAssets/Icons") / (Id + TEXT(".png"));
-	if (FPaths::FileExists(File)) T = FImageUtils::ImportFileAsTexture2D(File);
-	if (T)
-	{
-		T->LODGroup = TEXTUREGROUP_UI;
-		T->UpdateResource();
-	}
-	Cache.Add(Id, TStrongObjectPtr<UTexture2D>(T));
-	return T;
-}
 bool GFlipPortrait = false; // enemies in the right-hand panel face inward
-
-FLinearColor WithA(FLinearColor C, float A)
-{
-	C.A = A;
-	return C;
-}
 } // namespace
 
 ASFBattleManager* ASFHUD::Manager()
@@ -145,22 +85,33 @@ void ASFHUD::Outlined(const FString& Str, float X, float Y, UFont* Font, float P
 }
 
 // ------------------------------------------------------------------ shapes
-void ASFHUD::FadeH(float X, float Y, float W, float H, const FLinearColor& C, float AlphaL, float AlphaR)
+// one rectangle with a colour at each corner, so fades are smooth instead of a row of strips
+void ASFHUD::Quad(float X, float Y, float W, float H, const FLinearColor& TL, const FLinearColor& TR, const FLinearColor& BR, const FLinearColor& BL)
 {
-	const int32 N = FMath::Clamp(FMath::RoundToInt(W / (10.f * UIScale)), 2, 48);
-	for (int32 i = 0; i < N; ++i)
+	if (!Canvas || W <= 0.f || H <= 0.f) return;
+	const FVector2D P[4] = {FVector2D(X, Y), FVector2D(X + W, Y), FVector2D(X + W, Y + H), FVector2D(X, Y + H)};
+	const FLinearColor C[4] = {TL, TR, BR, BL};
+	TArray<FCanvasUVTri> Tris;
+	for (int32 t = 0; t < 2; ++t)
 	{
-		const float K = (i + .5f) / N;
-		DrawRect(WithA(C, FMath::Lerp(AlphaL, AlphaR, K)), X + W * i / N, Y, W / N + .5f, H);
+		FCanvasUVTri Q;
+		Q.V0_Pos = P[0]; Q.V0_Color = C[0];
+		Q.V1_Pos = P[t + 1]; Q.V1_Color = C[t + 1];
+		Q.V2_Pos = P[t + 2]; Q.V2_Color = C[t + 2];
+		Q.V0_UV = Q.V1_UV = Q.V2_UV = FVector2D::ZeroVector;
+		Tris.Add(Q);
 	}
+	FCanvasTriangleItem Item(Tris, GWhiteTexture);
+	Item.BlendMode = SE_BLEND_Translucent;
+	Canvas->DrawItem(Item);
 }
 
-void ASFHUD::FadeV(float X, float Y, float W, float H, const FLinearColor& Top, const FLinearColor& Bottom)
+void ASFHUD::FadeH(float X, float Y, float W, float H, const FLinearColor& C, float AlphaL, float AlphaR)
 {
-	const int32 N = FMath::Clamp(FMath::RoundToInt(H / (6.f * UIScale)), 2, 40);
-	for (int32 i = 0; i < N; ++i)
-		DrawRect(FMath::Lerp(Top, Bottom, (i + .5f) / N), X, Y + H * i / N, W, H / N + .5f);
+	Quad(X, Y, W, H, WithA(C, AlphaL), WithA(C, AlphaR), WithA(C, AlphaR), WithA(C, AlphaL));
 }
+
+void ASFHUD::FadeV(float X, float Y, float W, float H, const FLinearColor& Top, const FLinearColor& Bottom) { Quad(X, Y, W, H, Top, Top, Bottom, Bottom); }
 
 void ASFHUD::Hair(float X, float Y, float W, float AlphaL, float AlphaR, const FLinearColor& C) { FadeH(X, Y, W, FMath::Max(1.f, UIScale), C, AlphaL, AlphaR); }
 
@@ -170,8 +121,7 @@ void ASFHUD::Bar(float X, float Y, float W, float H, float Pct, const FLinearCol
 	DrawRect(FLinearColor(.12f, .11f, .1f, .9f), X, Y, W, H);
 	const float Fw = W * FMath::Clamp(Pct, 0.f, 1.f);
 	if (Fw <= 0.f) return;
-	const int32 N = FMath::Clamp(FMath::RoundToInt(Fw / (8.f * UIScale)), 1, 40);
-	for (int32 i = 0; i < N; ++i) DrawRect(FMath::Lerp(A, B, (i + .5f) / N), X + Fw * i / N, Y, Fw / N + .5f, H);
+	Quad(X, Y, Fw, H, A, B, B, A);
 	DrawRect(FLinearColor(1.f, 1.f, 1.f, .22f), X, Y, Fw, FMath::Max(1.f, H * .35f));
 }
 
@@ -259,7 +209,7 @@ void ASFHUD::UpdatePortraits(ASFBattleManager* M)
 		NextPortrait = (NextPortrait + 1) % N;
 		const sf::Unit& U = B.units[i];
 		ASFUnitActor* A = M->GetUnitActor(i);
-		if (!U.alive || !A || !M->UnitVisible(i)) continue;
+		if (!U.alive || !A || !M->UnitVisible(i) || SFArt::Portrait(ToStr(U.name))) continue; // painted portraits don't need the camera
 		// face the unit from the front, a little off to one side, framed on the head and shoulders
 		const FVector Head = M->UnitHead(i);
 		const float Tall = FMath::Max(60.f, Head.Z - A->GetActorLocation().Z);
@@ -284,7 +234,7 @@ void ASFHUD::Portrait(int32 UnitIdx, float X, float Y, float W, float H)
 	const sf::Unit& U = M->GetBattle().units[UnitIdx];
 	const FLinearColor Cc = ClassColor(U.cls);
 	FadeV(X, Y, W, H, WithA(Cc * .55f, 1.f), WithA(Cc * .16f, 1.f));
-	if (UTexture2D* Art = PaintedPortrait(HudStr(U.name)))
+	if (UTexture2D* Art = SFArt::Portrait(ToStr(U.name)))
 	{
 		// crop to the plate: small plates zoom in on the face, big ones show the whole bust
 		const float TexAsp = static_cast<float>(Art->GetSizeX()) / FMath::Max(1, Art->GetSizeY());
@@ -324,7 +274,7 @@ void ASFHUD::Portrait(int32 UnitIdx, float X, float Y, float W, float H)
 		FadeV(X, Y, W, H * .35f, WithA(Cc * .3f, .45f), WithA(Cc * .3f, 0.f));
 	}
 	else
-		TxtCenter(HudStr(U.label).Left(1), X + W * .5f, Y + H * .22f, Serif(), H * .5f, WithA(Parch, .85f));
+		TxtCenter(ToStr(U.label).Left(1), X + W * .5f, Y + H * .22f, Serif(), H * .5f, WithA(Parch, .85f));
 	const FLinearColor Edge(.72f, .66f, .52f, .7f);
 	DrawLine(X, Y, X + W, Y, Edge, UIScale);
 	DrawLine(X, Y + H, X + W, Y + H, Edge, UIScale);
@@ -443,6 +393,12 @@ void ASFHUD::DrawHUD()
 	}
 #endif
 	UpdatePortraits(M);
+	if (M->IsStatusOpen())
+	{
+		DrawStatus(M);
+		return;
+	}
+	StatusHits.Reset();
 	if (M->InScene())
 	{
 		if (M->GetState() == ESFState::Title) DrawTitle(M);
@@ -484,7 +440,6 @@ void ASFHUD::DrawHUD()
 	if (M->GetPreview().bValid) DrawChevron(M, GX + PW, GX + PW + Gap, PY, PH);
 
 	DrawCommandMenu(M);
-	if (M->IsStatusOpen()) DrawStatus(M);
 
 	// prompt, top centre, on a band that fades out at both ends
 	const FString& Hint = M->GetHint();
@@ -685,8 +640,8 @@ void ASFHUD::DrawUnitPanel(ASFBattleManager* M, int32 UnitIdx, float X, float Y,
 	const float CX = bMirror ? X + 18.f * s : X + PortW + 22.f * s; // content left edge
 	const float CW = W - PortW - 40.f * s;
 	UFont* Sf = Serif();
-	Txt(HudStr(U.name), CX, Y + 8.f * s, Sf, 40.f * s, Parch);
-	TxtRight(HudStr(U.label), CX + CW, Y + 18.f * s, Sans(), 22.f * s, Team);
+	Txt(ToStr(U.name), CX, Y + 8.f * s, Sf, 40.f * s, Parch);
+	TxtRight(ToStr(U.label), CX + CW, Y + 18.f * s, Sans(), 22.f * s, Team);
 
 	// HP and MP side by side, values in the serif like the remaster
 	const float Col = CW * .5f - 10.f * s;
@@ -840,10 +795,10 @@ void ASFHUD::DrawCommandMenu(ASFBattleManager* M)
 		const FLinearColor C = E.bEnabled ? Parch : Grey;
 		// the ability's icon, when its art exists
 		float LabelX = X + 30.f * s;
-		const FString IconId = E.Action.StartsWith(TEXT("ab:")) ? HudStr(sf::ElementFX(TCHAR_TO_UTF8(*E.Action.Mid(3)))) : E.Action == TEXT("attack") ? FString(TEXT("attack")) : FString();
+		const FString IconId = E.Action.StartsWith(TEXT("ab:")) ? ToStr(sf::ElementFX(TCHAR_TO_UTF8(*E.Action.Mid(3)))) : E.Action == TEXT("attack") ? FString(TEXT("attack")) : FString();
 		if (!IconId.IsEmpty())
 		{
-			if (UTexture2D* Ic = PaintedIcon(IconId))
+			if (UTexture2D* Ic = SFArt::Icon(IconId))
 			{
 				const float Is = RowH - 12.f * s;
 				DrawTexture(Ic, X + 24.f * s, Ry + 6.f * s, Is, Is, 0.f, 0.f, 1.f, 1.f, E.bEnabled ? FLinearColor::White : FLinearColor(.38f, .38f, .38f, 1.f), BLEND_Translucent);
@@ -875,58 +830,6 @@ void ASFHUD::DrawCommandMenu(ASFBattleManager* M)
 }
 
 // ------------------------------------------------------------------ Status (full stats of the active unit)
-void ASFHUD::DrawStatus(ASFBattleManager* M)
-{
-	const sf::Battle& B = M->GetBattle();
-	const int32 Idx = M->GetActive();
-	if (Idx < 0) return;
-	const sf::Unit& U = B.units[Idx];
-	const float s = UIScale, SW = Canvas->ClipX, SH = Canvas->ClipY;
-	UFont* Sf = Serif();
-	const float W = 760.f * s, H = (U.spells.size() > 3 ? 595.f : 470.f) * s, X = SW * .5f - W * .5f, Y = SH * .5f - H * .5f - 80.f * s;
-	DrawRect(FLinearColor(0.f, 0.f, 0.f, .35f), 0.f, 0.f, SW, SH);
-	FadeV(X, Y, W, H, WithA(Ink, .95f), WithA(Ink, .88f));
-	Hair(X, Y, W, .1f, .7f, Gold);
-	Hair(X, Y + H, W, .7f, .1f, Gold);
-	Portrait(Idx, X + 30.f * s, Y + 30.f * s, 150.f * s, 180.f * s);
-	Txt(HudStr(U.name), X + 210.f * s, Y + 30.f * s, Sf, 46.f * s, Parch);
-	Txt(HudStr(U.label) + TEXT("  \u00B7  ") + M->SkillsetName(U.cls), X + 212.f * s, Y + 86.f * s, Sf, 26.f * s, Gold);
-	const TCHAR* Names[9] = {TEXT("HP"), TEXT("MP"), TEXT("PA"), TEXT("MA"), TEXT("Def"), TEXT("M.Def"), TEXT("Speed"), TEXT("Move"), TEXT("Jump")};
-	const FString Vals[9] = {FString::Printf(TEXT("%d/%d"), U.hp, U.hpMax), FString::Printf(TEXT("%d/%d"), U.mp, U.mpMax), FString::FromInt(U.pa), FString::FromInt(U.ma),
-		FString::FromInt(U.def), FString::FromInt(U.mdef), FString::FromInt(sf::Battle::EffSpd(U)), FString::FromInt(U.move), FString::FromInt(U.jump)};
-	for (int32 i = 0; i < 9; ++i)
-	{
-		const float Cx = X + 210.f * s + (i % 3) * 180.f * s, Ry = Y + 136.f * s + (i / 3) * 44.f * s;
-		Txt(Names[i], Cx, Ry, Sf, 24.f * s, ParchDim);
-		TxtRight(Vals[i], Cx + 160.f * s, Ry - 2.f * s, Sf, 28.f * s, Parch);
-	}
-	Hair(X + 30.f * s, Y + 280.f * s, W - 60.f * s, .5f, 0.f, Parch);
-	Txt(FString::Printf(TEXT("Abilities    %d JP"), U.job.jp), X + 30.f * s, Y + 292.f * s, Sf, 26.f * s, Gold);
-	float Ry = Y + 330.f * s;
-	int32 ArtCount = 0;
-	for (const std::string& Id : U.spells)
-	{
-		if (sf::Ultimate(Id)) continue;
-		if (sf::Battlefield(Id)) { if (B.SpellLv(U,Id)) ++ArtCount; continue; }
-		const sf::Resolved R = B.AbFor(U, Id);
-		if (!R.lv) continue;
-		if (UTexture2D* Ic = PaintedIcon(HudStr(sf::ElementFX(Id)))) DrawTexture(Ic, X + 40.f * s, Ry, 28.f * s, 28.f * s, 0.f, 0.f, 1.f, 1.f, FLinearColor::White, BLEND_Translucent);
-		Txt(HudStr(R.name), X + 76.f * s, Ry, Sf, 24.f * s, Parch);
-		for (int32 p = 0; p < 3; ++p) Diamond(X + 300.f * s + p * 18.f * s, Ry + 13.f * s, 6.f * s, p < R.lv ? Gold : p < R.maxLv ? FLinearColor(.5f, .48f, .42f, 1.f) : FLinearColor(.25f, .24f, .22f, .6f));
-		Ry += (U.spells.size() > 3 ? 27.f : 32.f) * s;
-	}
-	if (ArtCount) Txt(FString::Printf(TEXT("Field Arts    %d / 8"),ArtCount), X + 420.f*s,Y+250.f*s,Sf,22.f*s,Gold);
-	Txt(TEXT("Status"), X + 420.f * s, Y + 292.f * s, Sf, 26.f * s, Gold);
-	FString St;
-	if (U.st.prison) St += TEXT("Frozen  ");
-	if (U.st.burn > 0) St += FString::Printf(TEXT("Burn (%d)  "), U.st.burn);
-	if (U.st.slow > 0) St += FString::Printf(TEXT("Slow (%d)  "), U.st.slow);
-	if (U.st.protect > 0) St += FString::Printf(TEXT("Protect (%d)  "), U.st.protect);
-	if (U.st.regen > 0) St += FString::Printf(TEXT("Regen (%d)  "), U.st.regen);
-	Txt(St.IsEmpty() ? FString(TEXT("Normal")) : St, X + 430.f * s, Y + 330.f * s, Sf, 24.f * s, Parch);
-	TxtCenter(TEXT("Enter or Esc to close"), X + W * .5f, Y + H - 34.f * s, Sans(), 17.f * s, ParchDim);
-}
-
 // ------------------------------------------------------------------ facing arrows around the active unit
 void ASFHUD::DrawFacing(ASFBattleManager* M)
 {
@@ -1089,7 +992,7 @@ void ASFHUD::DrawStory(ASFBattleManager* M)
 		Portrait(Sp, BX + 40.f * s, BY - 40.f * s, PortW, BoxH + 40.f * s);
 		TX = BX + 40.f * s + PortW + 36.f * s;
 		TW = BX + BoxW - 60.f * s - TX;
-		Txt(HudStr(U.name), TX, BY + 18.f * s, Sf, 40.f * s, U.team == sf::Team::Player ? Ally : Foe);
+		Txt(ToStr(U.name), TX, BY + 18.f * s, Sf, 40.f * s, U.team == sf::Team::Player ? Ally : Foe);
 		const TArray<FString> Lines = Wrap(Full, Sf, Px, TW);
 		int32 Left = Shown;
 		float Y = BY + 76.f * s;
@@ -1156,6 +1059,21 @@ void ASFHUD::DrawResults(ASFBattleManager* M)
 			TxtCenter(Lu, CX, Y, Sf, 28.f * s, WithA(Gold, A));
 			Y += 38.f * s;
 		}
+	}
+	if (R.Loot.Num() > 0)
+	{
+		Y += 18.f * s;
+		TxtCenter(TEXT("Found"), CX, Y, Sf, 26.f * s, WithA(ParchDim, A));
+		Y += 38.f * s;
+		for (const FString& Id : R.Loot)
+			if (const sf::Item* It = sf::FindItem(std::string(TCHAR_TO_UTF8(*Id))))
+			{
+				const FString Nm = ToStr(It->name);
+				const float Lw = Measure(Nm, Sf, 30.f * s).X;
+				Tex(ItemIcon(Id), CX - Lw * .5f - 52.f * s, Y - 4.f * s, 40.f * s, 40.f * s, WithA(Gold, A));
+				Txt(Nm, CX - Lw * .5f, Y, Sf, 30.f * s, WithA(Parch, A));
+				Y += 44.f * s;
+			}
 	}
 	if (R.bEnding)
 	{

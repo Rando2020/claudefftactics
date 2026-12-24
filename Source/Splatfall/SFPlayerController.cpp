@@ -128,6 +128,27 @@ void ASFPlayerController::PlayerTick(float DeltaTime)
 		return;
 	}
 
+	// the status screen has the whole keyboard and mouse while it's open
+	if (M->IsStatusOpen())
+	{
+		int32 Code = -1;
+		float Sx = 0.f, Sy = 0.f;
+		if (const ASFHUD* Hud = Cast<ASFHUD>(GetHUD()))
+			if (GetMousePosition(Sx, Sy)) Code = Hud->StatusHitAt(FVector2D(Sx, Sy));
+		// only a mouse that moves picks a row, so lists can scroll under a resting pointer
+		if (Code >= 0 && !LastStatusMouse.Equals(FVector2D(Sx, Sy), 1.)) M->StatusHover(Code);
+		LastStatusMouse = FVector2D(Sx, Sy);
+		if (WasInputKeyJustPressed(EKeys::LeftMouseButton)) M->StatusClick(Code);
+		if (WasInputKeyJustPressed(EKeys::RightMouseButton) || WasInputKeyJustPressed(EKeys::Escape) || WasInputKeyJustPressed(EKeys::BackSpace)) M->StatusCancel();
+		if (WasInputKeyJustPressed(EKeys::Up) || WasInputKeyJustPressed(EKeys::MouseScrollUp)) M->StatusMove(-1);
+		if (WasInputKeyJustPressed(EKeys::Down) || WasInputKeyJustPressed(EKeys::MouseScrollDown)) M->StatusMove(1);
+		if (WasInputKeyJustPressed(EKeys::Q) || WasInputKeyJustPressed(EKeys::Left)) M->StatusTurn(-1);
+		if (WasInputKeyJustPressed(EKeys::E) || WasInputKeyJustPressed(EKeys::Right)) M->StatusTurn(1);
+		if (WasInputKeyJustPressed(EKeys::Enter) || WasInputKeyJustPressed(EKeys::SpaceBar)) M->StatusConfirm();
+		if (WasInputKeyJustPressed(EKeys::M)) M->ToggleMusic();
+		return;
+	}
+
 	// the command menu takes the mouse first: hover moves the hand, click picks the row
 	int32 Row = -1;
 	float Mx = 0.f, My = 0.f;

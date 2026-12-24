@@ -102,6 +102,29 @@ struct Resolved
 	std::string desc;
 };
 
+// ------------------------------------------------------------------ equipment
+enum class Slot { Weapon, Head, Body, Accessory };
+constexpr int SLOTS = 4;
+
+struct Stats
+{
+	int hp = 0, mp = 0, pa = 0, ma = 0, def = 0, mdef = 0, spd = 0, move = 0, jump = 0;
+};
+
+struct Item
+{
+	std::string id, name;
+	Slot slot = Slot::Weapon;
+	std::string classes; // who can wear it, space separated; empty = anyone
+	Stats add;
+	bool fireproof = false; // burning ground doesn't hurt
+	bool sureFooted = false; // ice doesn't make you slide
+	std::string desc;
+};
+
+const std::map<std::string, Item>& Items();
+const Item* FindItem(const std::string& id); // null for an empty slot
+
 struct JobProgress
 {
 	int jp = 0;
@@ -122,6 +145,9 @@ struct Unit
 	bool alive = true;
 	int fx = 0, fz = 1; // facing (cardinal)
 	Status st;
+	Stats base;             // the unit without its equipment; the numbers above include it
+	std::string gear[SLOTS]; // item ids, empty = nothing worn
+	bool fireproof = false, sureFooted = false; // from equipment
 	JobProgress job;
 };
 
@@ -216,10 +242,19 @@ struct Stage
 	std::vector<StageUnit> units;
 	std::vector<StagePaint> paint;
 	std::vector<StoryLine> intro, outro;
+	std::vector<std::string> loot; // items found after winning
 };
 const std::vector<Stage>& Stages();
 
+// Job points and learned ranks the party carries from one battle to the next, by unit name.
 using PartyXP = std::map<std::string, JobProgress>;
+// What the party is wearing (unit name -> four item ids) and what's in the bag.
+struct PartyGear
+{
+	std::map<std::string, std::vector<std::string>> worn;
+	std::vector<std::string> bag;
+};
+PartyGear StartingGear(); // the bag a new run begins with; worn is empty, so everyone keeps their class outfit
 
 const std::map<std::string, Ability>& Abilities();
 bool Ultimate(const std::string& id);
@@ -236,8 +271,8 @@ public:
 
 	static Battle Demo(uint32_t seed = 1234);
 	// A campaign battle. Party spell levels carry over through Xp when given.
-	static Battle FromStage(const Stage& s, uint32_t seed, const PartyXP* xp = nullptr);
-	PartyXP CollectXP() const; // the player side's spell experience, to carry into the next battle
+	static Battle FromStage(const Stage& s, uint32_t seed, const PartyXP* xp = nullptr, const PartyGear* gear = nullptr);
+	PartyXP CollectXP() const; // the player side's job points and learned ranks, to carry into the next battle
 
 	// queries
 	static bool InBounds(int x, int z) { return x >= 0 && z >= 0 && x < W && z < D; }
@@ -246,6 +281,13 @@ public:
 	const Unit* UnitAt(int x, int z) const;
 	static int Key(int x, int z) { return z * W + x; }
 	static int Manh(int ax, int az, int bx, int bz);
+
+	// equipment
+	static bool CanEquip(const Unit& u, const Item& it);
+	static void RefreshStats(Unit& u); // base + equipment; keeps HP and MP within the new maximums
+	// Puts an item on (empty id = take off) and returns what was in the slot. Refuses what the class can't wear.
+	static bool Equip(Unit& u, int slot, const std::string& id, std::string* old = nullptr);
+	void CollectGear(PartyGear& out) const;
 
 	// movement
 	std::map<int, ReachNode> Seen(const Unit& u) const;           // BFS tree incl. pass-through tiles
