@@ -1,6 +1,7 @@
 #include "SFBattleManager.h"
 #include "SFHighlands.h"
 #include "Engine/Texture2D.h"
+#include "UnrealClient.h"
 
 #include "Components/DirectionalLightComponent.h"
 #include "Components/ExponentialHeightFogComponent.h"
@@ -16,6 +17,9 @@
 #include "Engine/StaticMeshActor.h"
 #include "Engine/StaticMesh.h"
 #include "EngineUtils.h"
+#include "Engine/Texture2D.h"
+#include "ImageCore.h"
+#include "ImageUtils.h"
 #include "Kismet/GameplayStatics.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInterface.h"
@@ -64,6 +68,68 @@ const FFieldRamps& FieldRamps()
 	}();
 	return R;
 }
+// The colours a character is painted in, read off its portrait: up to 14 k-means centres of the opaque pixels,
+// plus a deep shadow and a highlight, sorted dark to light. Empty if there's no portrait.
+TArray<FColor> PortraitPalette(const FString& Name)
+{
+	TArray<FColor> Out;
+	const FString File = FPaths::ProjectDir() / TEXT("RawAssets/Portraits") / (Name + TEXT(".png"));
+	FImage Img;
+	if (!FPaths::FileExists(File) || !FImageUtils::LoadImage(*File, Img)) return Out;
+	Img.ChangeFormat(ERawImageFormat::BGRA8, EGammaSpace::sRGB);
+	const TArrayView64<FColor> Px = Img.AsBGRA8();
+	TArray<FVector3f> Pts;
+	const int64 Step = FMath::Max<int64>(1, Px.Num() / 6000);
+	for (int64 i = 0; i < Px.Num(); i += Step)
+		if (Px[i].A > 200) Pts.Add(FVector3f(Px[i].R, Px[i].G, Px[i].B) / 255.f);
+	if (Pts.Num() < 32) return Out;
+	// farthest-point start, then a few rounds of k-means
+	const int32 K = 14;
+	TArray<FVector3f> C;
+	C.Add(Pts[Pts.Num() / 2]);
+	while (C.Num() < K)
+	{
+		float Far = -1.f;
+		int32 Pick = 0;
+		for (int32 i = 0; i < Pts.Num(); ++i)
+		{
+			float Near = TNumericLimits<float>::Max();
+			for (const FVector3f& Cc : C) Near = FMath::Min(Near, FVector3f::DistSquared(Pts[i], Cc));
+			if (Near > Far) { Far = Near; Pick = i; }
+		}
+		C.Add(Pts[Pick]);
+	}
+	for (int32 Iter = 0; Iter < 10; ++Iter)
+	{
+		TArray<FVector3f> Sum;
+		TArray<int32> Num;
+		Sum.Init(FVector3f::ZeroVector, K);
+		Num.Init(0, K);
+		for (const FVector3f& P : Pts)
+		{
+			int32 Best = 0;
+			float Bd = TNumericLimits<float>::Max();
+			for (int32 k = 0; k < K; ++k)
+			{
+				const float Dd = FVector3f::DistSquared(P, C[k]);
+				if (Dd < Bd) { Bd = Dd; Best = k; }
+			}
+			Sum[Best] += P;
+			++Num[Best];
+		}
+		for (int32 k = 0; k < K; ++k)
+			if (Num[k] > 0) C[k] = Sum[k] / static_cast<float>(Num[k]);
+	}
+	auto Luma = [](const FVector3f& V) { return V.X * .299f + V.Y * .587f + V.Z * .114f; };
+	C.Sort([&Luma](const FVector3f& A, const FVector3f& B) { return Luma(A) < Luma(B); });
+	C.Insert(C[0] * .55f, 0);                                                    // deep shadow
+	C.Add(FMath::Lerp(C.Last(), FVector3f(1.f, .97f, .9f), .35f));               // warm highlight
+	for (const FVector3f& V : C)
+		Out.Add(FColor(FMath::Clamp(FMath::RoundToInt(V.X * 255.f), 0, 255), FMath::Clamp(FMath::RoundToInt(V.Y * 255.f), 0, 255),
+			FMath::Clamp(FMath::RoundToInt(V.Z * 255.f), 0, 255), 255));
+	return Out;
+}
+
 int32 FieldLayer(sf::Field F) { return F == sf::Field::Fire ? 0 : F == sf::Field::Ice ? 1 : F == sf::Field::Holy ? 2 : -1; }
 } // namespace
 
@@ -97,13 +163,23 @@ void ASFBattleManager::BeginPlay()
 	if (bSpawnLightingRig) SpawnLightingRig();
 	BuildBoard();
 	SpawnUnits();
+	BuildUnitPalettes();
 	SyncFields(false);
 	FieldStr = FieldTarget;
 	bFieldsDirty = true;
 	SpellFX.Init(this, Splats, PostVolume, [this](float A) { if (ASFCameraPawn* Cam = CameraPawn()) Cam->Shake(A); });
 
 	for (int32 i = 0; i < UnitActors.Num(); ++i) UnitActors[i]->SetShown(false);
-	if (GI && GI->bShowTitle)
+	bool bSkillPreview = false;
+#if !UE_BUILD_SHIPPING
+	bSkillPreview = FParse::Param(FCommandLine::Get(), TEXT("SkillPreview")); // spell showcase: straight to the board
+#endif
+	if (bSkillPreview)
+	{
+		StartStory(false); // materialises the cast
+		BeginBattle();
+	}
+	else if (GI && GI->bShowTitle)
 	{
 		State = ESFState::Title;
 		SceneAge = 0.f;
@@ -169,6 +245,56 @@ void ASFBattleManager::BeginBattle()
 	Results = FSFResults();
 	State = ESFState::Intro;
 	WaitT = 2.4f;
+#if !UE_BUILD_SHIPPING
+	// Opt-in showcase. Uses the live timeline without resolving damage or spending turns.
+	if (FParse::Param(FCommandLine::Get(), TEXT("SkillPreview")) && UnitActors.Num() >= 4)
+	{
+		const TArray<FString> Spells = {TEXT("fireball"), TEXT("frost"), TEXT("chain"),
+			TEXT("renewal"), TEXT("sanctuary"), TEXT("sunlance")};
+		auto Count = MakeShared<int32>(0);
+		for (int32 I = 0; I < Spells.Num(); ++I)
+		{
+			After(WaitT + I * 4.f, [this, I, Id = Spells[I], Count]()
+			{
+				const int32 Source = I < 3 ? 1 : 2;
+				auto* CasterActor = UnitActors[Source].Get();
+				FSFFxCast Demo;
+				Demo.Id = Id;
+				Demo.Lv = 3;
+				Demo.CasterFeet = FVector3f(CasterActor->GetActorLocation() / 100.);
+				Demo.CasterH = CasterActor->GetHeight() / 100.f;
+				Demo.CasterClass = ToF(Battle.units[Source].cls);
+				const int32 First = I == 3 || I == 4 ? 0 : 3;
+				const int32 N = I == 2 ? FMath::Min(3, UnitActors.Num() - First) : 1;
+				for (int32 J = First; J < First + N; ++J)
+				{
+					auto& H = Demo.Hits.AddDefaulted_GetRef();
+					H.Unit = J;
+					H.Feet = FVector3f(UnitActors[J]->GetActorLocation() / 100.);
+					H.H = UnitActors[J]->GetHeight() / 100.f;
+				}
+				Demo.Target = Demo.Hits[0].Feet;
+				Demo.AoeTiles.Add(Demo.Target);
+				CasterActor->Cast(.8f, true);
+				const float Length = SpellFX.Play(Demo, [this, Id, Count](int32 Hit)
+				{
+					++*Count;
+					if (Hit == 0 && FParse::Param(FCommandLine::Get(), TEXT("CaptureSkillPreview")))
+						After(Id == TEXT("chain") ? .075f : .28f, [Id] { FScreenshotRequest::RequestScreenshot(TEXT("Skill_") + Id + TEXT(".png"), false, true); });
+					UE_LOG(LogTemp, Display, TEXT("SkillPreview %s impact %d"), *Id, Hit);
+				});
+				if (auto* Cam = CameraPawn())
+					Cam->FrameSkill(FVector(Demo.CasterChest()) * 100., FVector(Demo.Target) * 100. + FVector(0,0,55), Length);
+			});
+		}
+		WaitT += Spells.Num() * 4.f + 1.f;
+		After(WaitT - .2f, [this, Count]()
+		{
+			UE_LOG(LogTemp, Display, TEXT("SkillPreview finished: %d hits, idle=%d"), *Count, int32(SpellFX.IsIdle()));
+			if (FParse::Param(FCommandLine::Get(), TEXT("ExitAfterPreview"))) FPlatformMisc::RequestExit(false);
+		});
+	}
+#endif
 }
 
 void ASFBattleManager::ShowResults(bool bVictory)
@@ -842,6 +968,36 @@ void ASFBattleManager::SpawnUnits()
 	}
 }
 
+void ASFBattleManager::BuildUnitPalettes()
+{
+	if (!PixelMID) return;
+	constexpr int32 N = 16;
+	TArray<FColor> Texels;
+	Texels.Init(FColor(0, 0, 0, 0), N * N); // alpha 0 = this row has no palette
+	bool bAny = false;
+	for (int32 i = 0; i < UnitActors.Num() && i < N; ++i)
+	{
+		const TArray<FColor> Pal = PortraitPalette(ToF(Battle.units[i].name));
+		if (Pal.Num() == 0) continue;
+		for (int32 c = 0; c < Pal.Num() && c < N; ++c) Texels[i * N + c] = Pal[c];
+		UnitActors[i]->SetSpriteStencil(2 + i);
+		bAny = true;
+	}
+	if (!bAny) return;
+	PaletteTex = UTexture2D::CreateTransient(N, N, PF_B8G8R8A8);
+	if (!PaletteTex) return;
+	PaletteTex->SRGB = true;
+	PaletteTex->Filter = TF_Nearest;
+	PaletteTex->CompressionSettings = TC_VectorDisplacementmap;
+	FTexture2DMipMap& Mip = PaletteTex->GetPlatformData()->Mips[0];
+	void* Data = Mip.BulkData.Lock(LOCK_READ_WRITE);
+	FMemory::Memcpy(Data, Texels.GetData(), Texels.Num() * sizeof(FColor));
+	Mip.BulkData.Unlock();
+	PaletteTex->UpdateResource();
+	PixelMID->SetTextureParameterValue(TEXT("PaletteTex"), PaletteTex);
+	PixelMID->SetScalarParameterValue(TEXT("PaletteOn"), 1.f);
+}
+
 void ASFBattleManager::SpawnLightingRig()
 {
 	UWorld* World = GetWorld();
@@ -940,7 +1096,10 @@ void ASFBattleManager::SpawnLightingRig()
 			PS.WeightedBlendables.Array.Add(FWeightedBlendable(1.f, Toon));
 		// HD-2D: the units become outlined pixel-art sprites
 		if (UMaterialInterface* Pixel = SFMaterials::PixelUnits())
-			PS.WeightedBlendables.Array.Add(FWeightedBlendable(1.f, Pixel));
+		{
+			PixelMID = UMaterialInstanceDynamic::Create(Pixel, this);
+			PS.WeightedBlendables.Array.Add(FWeightedBlendable(1.f, PixelMID.Get()));
+		}
 	}
 }
 
@@ -1393,7 +1552,7 @@ void ASFBattleManager::Execute(int32 CasterIdx, const sf::Resolved& Ab, int32 Tx
 	if (Ab.leap) CA->Leap(Target);
 	else if (Ab.id == "slam") CA->Leap(CA->GetActorLocation(), .35f, 55.f);
 	else if (Ab.kind == sf::Kind::Phys || Ab.kind == sf::Kind::Thrown) CA->Lunge(Target);
-	else CA->Cast(.8f);
+	else CA->Cast(.8f, Ab.lv >= 3);
 
 	// cast sound: a whoosh for weapons and throws, a rising charge for magic
 	if (Ab.leap || Ab.kind == sf::Kind::Phys || Ab.kind == sf::Kind::Thrown) Sfx(TEXT("whoosh"), .8f);
@@ -1437,6 +1596,9 @@ void ASFBattleManager::Execute(int32 CasterIdx, const sf::Resolved& Ab, int32 Tx
 		if (Deaths.Contains(H.unit)) After(.12f, [this, U = H.unit]() { DissolveUnit(U); });
 	};
 	const float Duration = SpellFX.Play(Fx, Land);
+	if (Fx.Lv >= 3)
+		if (ASFCameraPawn* Cam = CameraPawn())
+			Cam->FrameSkill(FVector(Fx.CasterChest()) * 100., FVector(Fx.Target) * 100. + FVector(0,0,55), Duration);
 	// the ground takes the paint as the spell lands
 	if (!R.fields.empty()) After(Duration * .5f, [this]() { SyncFields(true); });
 	// safety net: anything a timeline didn't land, lands at the end

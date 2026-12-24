@@ -346,8 +346,8 @@ static TWeakObjectPtr<UMaterialInterface> CachedGlow;
 static const TCHAR* FieldPackage = TEXT("/Game/Splatfall/Materials/M_TileField2");
 static const TCHAR* FieldObject = TEXT("/Game/Splatfall/Materials/M_TileField2.M_TileField2");
 static TWeakObjectPtr<UMaterialInterface> CachedField;
-static const TCHAR* PixelPackage = TEXT("/Game/Splatfall/Materials/PP_PixelUnits");
-static const TCHAR* PixelObject = TEXT("/Game/Splatfall/Materials/PP_PixelUnits.PP_PixelUnits");
+static const TCHAR* PixelPackage = TEXT("/Game/Splatfall/Materials/PP_PixelUnits2");
+static const TCHAR* PixelObject = TEXT("/Game/Splatfall/Materials/PP_PixelUnits2.PP_PixelUnits2");
 static TWeakObjectPtr<UMaterialInterface> CachedPixel;
 static const TCHAR* FacePackage = TEXT("/Game/Splatfall/UI/FF_Marcellus");
 static const TCHAR* FontPackage = TEXT("/Game/Splatfall/UI/F_Marcellus");
@@ -869,21 +869,69 @@ static UMaterial* BuildField(UObject* Outer, FName Name, EObjectFlags Flags)
 // HD-2D characters: anything in custom stencil 1 (the units) is redrawn as chunky sprite pixels with a one-pixel ink outline,
 // the way Final Fantasy Resonance turns its 3D models into pixel art. Runs after tonemapping so the pixels stay crisp.
 static const TCHAR* PixelHLSL = TEXT(R"HLSL(
+// Sprite pass after a pixel-art diorama recipe: grade, then a gated ordered dither, then a snap to the unit's own
+// palette (taken from its portrait, one row per unit in PaletteTex, stencil 2 + unit index), then interior ink lines
+// where the sprite's light changes sharply, and a one-pixel outline around the silhouette.
 float2 vs = View.ViewSizeAndInvSize.xy;
 float B = max(2.0, round(Block * vs.y / 1080.0));
 float2 p = UV * vs;
 float2 cell = (floor(p / B) + 0.5) * B;
 float3 here = SceneTextureLookup(ViewportUVToSceneTextureUV(UV, 14), 14, false).rgb;
 
-// is there a visible unit at this sprite pixel? (stencil set, and not hidden behind scenery)
-#define SF_UNIT(c) (SceneTextureLookup(ViewportUVToSceneTextureUV((c) / vs, 25), 25, false).r > 0.5 && SceneTextureLookup(ViewportUVToSceneTextureUV((c) / vs, 13), 13, false).r <= SceneTextureLookup(ViewportUVToSceneTextureUV((c) / vs, 1), 1, false).r + 4.0)
+#define SF_STENCIL(c) SceneTextureLookup(ViewportUVToSceneTextureUV((c) / vs, 25), 25, false).r
+#define SF_UNIT(c) (SF_STENCIL(c) > 0.5 && SceneTextureLookup(ViewportUVToSceneTextureUV((c) / vs, 13), 13, false).r <= SceneTextureLookup(ViewportUVToSceneTextureUV((c) / vs, 1), 1, false).r + 4.0)
+#define SF_COL(c) SceneTextureLookup(ViewportUVToSceneTextureUV((c) / vs, 14), 14, false).rgb
+#define SF_LUMA(c) dot(c, float3(0.299, 0.587, 0.114))
 if (SF_UNIT(cell))
 {
-	float3 col = SceneTextureLookup(ViewportUVToSceneTextureUV(cell / vs, 14), 14, false).rgb;
-	col = floor(col * Levels + 0.5) / Levels; // a limited palette, like hand-placed sprite colours
-	return col;
+	float3 col = SF_COL(cell);
+	float l = SF_LUMA(col);
+	// grade before quantising, or the snap flattens everything to mid tones
+	col = saturate((lerp(l.xxx, col, 1.07) - 0.5) * 1.03 + 0.5);
+	l = SF_LUMA(col);
+
+	// how sharply the light changes to the neighbouring sprite pixels (only those on the same sprite)
+	float e = 0.0;
+	float2 o[4] = {float2(B, 0), float2(-B, 0), float2(0, B), float2(0, -B)};
+	for (int k = 0; k < 4; ++k)
+		if (SF_UNIT(cell + o[k])) e = max(e, abs(SF_LUMA(SF_COL(cell + o[k])) - l));
+
+	// ordered dither, strongest where the tone is changing so flat areas stay clean
+	const float bay[16] = {0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5};
+	int2 q = int2(fmod(floor(p / B), 4.0));
+	float d = bay[q.y * 4 + q.x] / 16.0 - 0.47;
+	col += d * Dither * (0.012 + 0.05 * smoothstep(0.004, 0.055, e));
+
+	int row = int(SF_STENCIL(cell) + 0.5) - 2;
+	float3 snapped = floor(col * Levels + 0.5) / Levels;
+	if (PaletteOn > 0.5 && row >= 0 && row < 16)
+	{
+		float v = (row + 0.5) / 16.0;
+		if (Texture2DSampleLevel(PaletteTex, PaletteTexSampler, float2(0.5 / 16.0, v), 0).a > 0.5)
+		{
+			// nearest palette entry, green weighted down so it never beats skin; near ties go to the lighter one
+			float best = 1e9, second = 1e9;
+			float3 bc = col, sc = col;
+			for (int i = 0; i < 16; ++i)
+			{
+				float4 pc = Texture2DSampleLevel(PaletteTex, PaletteTexSampler, float2((i + 0.5) / 16.0, v), 0);
+				if (pc.a < 0.5) continue;
+				pc.rgb = pow(max(pc.rgb, 0.0), 1.0 / 2.2); // the palette texture is sRGB; the scene here is display-encoded
+				float3 dd = (pc.rgb - col) * float3(1.0, 1.12, 0.93);
+				float dist = dot(dd, dd);
+				if (dist < best) { second = best; sc = bc; best = dist; bc = pc.rgb; }
+				else if (dist < second) { second = dist; sc = pc.rgb; }
+			}
+			if (second - best < 0.0015 && SF_LUMA(sc) > SF_LUMA(bc)) bc = sc;
+			// a tone the palette can't reach (a spell's glow on the body) keeps the plain quantised colour
+			snapped = lerp(snapped, bc, PaletteMix * (1.0 - smoothstep(0.05, 0.12, best)));
+		}
+	}
+	col = snapped;
+	float ink = smoothstep(0.13, 0.34, pow(e, 0.4545)) * InkAmt;
+	return lerp(col, float3(0.085, 0.082, 0.076), 0.62 * ink);
 }
-// one sprite pixel of dark ink around every unit
+// one sprite pixel of dark ink around every sprite
 if (Outline > 0.5 && (SF_UNIT(cell + float2(B, 0)) || SF_UNIT(cell - float2(B, 0)) || SF_UNIT(cell + float2(0, B)) || SF_UNIT(cell - float2(0, B))))
 	return here * 0.12 + float3(0.02, 0.015, 0.03);
 return here;
@@ -918,6 +966,16 @@ static UMaterial* BuildPixelUnits(UObject* Outer, FName Name, EObjectFlags Flags
 	AddIn(TEXT("Block"), Scalar(TEXT("Block"), 3.f));
 	AddIn(TEXT("Levels"), Scalar(TEXT("Levels"), 24.f));
 	AddIn(TEXT("Outline"), Scalar(TEXT("Outline"), 1.f));
+	AddIn(TEXT("Dither"), Scalar(TEXT("Dither"), 1.f));
+	AddIn(TEXT("InkAmt"), Scalar(TEXT("InkAmt"), 1.f));
+	AddIn(TEXT("PaletteOn"), Scalar(TEXT("PaletteOn"), 0.f));
+	AddIn(TEXT("PaletteMix"), Scalar(TEXT("PaletteMix"), .85f));
+	{
+		auto* T = AddExpr<UMaterialExpressionTextureObjectParameter>(M);
+		T->ParameterName = TEXT("PaletteTex");
+		T->Texture = LoadObject<UTexture>(nullptr, TEXT("/Engine/EngineResources/WhiteSquareTexture.WhiteSquareTexture"));
+		AddIn(TEXT("PaletteTex"), T);
+	}
 	// reference each scene texture once so the material binds them for the lookups above
 	const ESceneTextureId Ids[4] = {PPI_PostProcessInput0, PPI_CustomStencil, PPI_CustomDepth, PPI_SceneDepth};
 	const TCHAR* Names[4] = {TEXT("Bind0"), TEXT("Bind1"), TEXT("Bind2"), TEXT("Bind3")};
@@ -1004,7 +1062,7 @@ UMaterialInterface* PixelUnits()
 	if (CachedPixel.IsValid()) return CachedPixel.Get();
 	UMaterialInterface* M = LoadObject<UMaterialInterface>(nullptr, PixelObject, nullptr, LOAD_NoWarn | LOAD_Quiet);
 #if WITH_EDITOR
-	if (!M) M = BuildPixelUnits(GetTransientPackage(), TEXT("PP_PixelUnits_Transient"), RF_Transient);
+	if (!M) M = BuildPixelUnits(GetTransientPackage(), TEXT("PP_PixelUnits2_Transient"), RF_Transient);
 #endif
 	CachedPixel = M;
 	return M;
@@ -1055,7 +1113,7 @@ void EnsureAssets()
 	{
 		UPackage* Pkg = CreatePackage(PixelPackage);
 		Pkg->FullyLoad();
-		UMaterial* M = BuildPixelUnits(Pkg, TEXT("PP_PixelUnits"), RF_Public | RF_Standalone);
+		UMaterial* M = BuildPixelUnits(Pkg, TEXT("PP_PixelUnits2"), RF_Public | RF_Standalone);
 		SaveAsset(Pkg, M);
 	}
 	// the UI serif: built from RawAssets/Fonts/Marcellus-Regular.ttf (SIL Open Font License) when it's there

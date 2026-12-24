@@ -140,6 +140,12 @@ void ASFUnitActor::Setup(const sf::Unit& U, float InHeight)
 	P(Cylinder, {0, 0, 1}, {.75f, .75f, .02f}, bPlayer ? FLinearColor(.25f, .9f, .55f) : FLinearColor(.95f, .3f, .25f));
 }
 
+void ASFUnitActor::SetSpriteStencil(int32 Value)
+{
+	for (UStaticMeshComponent* C : PartComps)
+		if (C) C->SetCustomDepthStencilValue(FMath::Clamp(Value, 1, 255));
+}
+
 void ASFUnitActor::PlayPath(const TArray<FVector>& Points, const TArray<bool>& Slides)
 {
 	Path = Points;
@@ -259,8 +265,15 @@ void ASFUnitActor::Tick(float DeltaSeconds)
 	const float T = FMath::FloorToFloat(Age * 12.f) / 12.f;
 	const float Breath = 1.f + .02f * FMath::Sin(T * 2.3f);
 	if (bFloat) Offset.Z += 8.f + 4.f * FMath::Sin(T * 2.1f);
-	if (CastT > 0.f) { CastT -= DeltaSeconds; Offset.Z += 6.f; }
 	float Pitch = 0.f;
+	if (CastT > 0.f)
+	{
+		CastT = FMath::Max(0.f, CastT - DeltaSeconds);
+		const float U = 1.f - CastT / CastDuration;
+		const float Lift = FMath::Sin(UE_PI * U);
+		Offset.Z += Lift * (bGrandCast ? 25.f : 7.f);
+		Pitch = (bGrandCast ? 17.f : 6.f) * Lift * (1.f - 2.4f * FMath::SmoothStep(.52f, .76f, U));
+	}
 	if (FlashT > 0.f) { Pitch = -12.f * FlashT; }
 	const FVector Sc(1.f, 1.f, Breath);
 	const int32 PoseStep = FMath::FloorToInt(Age * 12.f);

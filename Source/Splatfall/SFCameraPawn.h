@@ -20,6 +20,9 @@ public:
 	void RotateStep(int32 Dir);
 	void Zoom(float Factor);
 	void FocusOn(const FVector& Point);
+	UPROPERTY(EditAnywhere, Category = "Splatfall")
+	bool bSkillCamera = true;
+	void FrameSkill(FVector From, FVector To, float Duration);
 	void Shake(float Amount) { ShakeAmount = FMath::Max(ShakeAmount, Amount); }
 
 	UPROPERTY(VisibleAnywhere, Category = "Splatfall")
@@ -43,5 +46,7 @@ private:
 	float ArmLength = 3600.f;
 	float TargetArmLength = 3600.f;
 	FVector TargetLocation = FVector::ZeroVector;
+	FVector ShotFrom = FVector::ZeroVector, ShotTo = FVector::ZeroVector;
+	float ShotTime = 0.f, ShotLength = 0.f;
 	float ShakeAmount = 0.f;
 };
