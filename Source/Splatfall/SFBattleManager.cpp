@@ -174,6 +174,13 @@ void ASFBattleManager::BeginPlay()
 #if !UE_BUILD_SHIPPING
 	bSkillPreview = FParse::Param(FCommandLine::Get(), TEXT("SkillPreview")); // spell showcase: straight to the board
 #endif
+#if !UE_BUILD_SHIPPING
+	if (FParse::Param(FCommandLine::Get(), TEXT("FXLab")) || FParse::Param(FCommandLine::Get(), TEXT("FXSuite")))
+	{
+		OpenLab();
+		if (Lab.Active) return;
+	}
+#endif
 	if (bSkillPreview)
 	{
 		StartStory(false); // materialises the cast
@@ -1869,6 +1876,9 @@ void ASFBattleManager::Tick(float DeltaSeconds)
 		F.Light->SetIntensity(F.Peak * Env);
 	}
 
+#if !UE_BUILD_SHIPPING
+	if (Lab.Active) { TickLab(DeltaSeconds); return; }
+#endif
 	WaitT -= DeltaSeconds;
 	switch (State)
 	{
@@ -1909,3 +1919,7 @@ void ASFBattleManager::Tick(float DeltaSeconds)
 		break;
 	}
 }
+
+#if !UE_BUILD_SHIPPING
+#include "SFFXLab.inl"
+#endif
