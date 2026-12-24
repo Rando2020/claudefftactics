@@ -75,6 +75,7 @@ private:
 	void Quad(float X, float Y, float W, float H, const FLinearColor& TL, const FLinearColor& TR, const FLinearColor& BR, const FLinearColor& BL);
 	// campaign scenes
 	TArray<FBox2D> StageRects;
+	void DrawCamp(ASFBattleManager* M);
 	void DrawStageSelect(ASFBattleManager* M);
 	void DrawTitle(ASFBattleManager* M);
 	void DrawStory(ASFBattleManager* M);

@@ -1,5 +1,6 @@
 // Splatfall tactics rules. A straight port of the web demo's rules so both builds play the same.
 #include "SFCore.h"
+#include "SFRanks.h"
 
 #include <algorithm>
 #include <cmath>
@@ -260,6 +261,7 @@ const std::map<std::string, Ability>& Abilities()
 		m["split"].line = true;
 		m["rush"].line = true;
 		for (auto id : {"bash","rush","cleave","split","breakarmor","wrath","heavenfall","lionheart"}) m[id].hitMin = 100;
+		ExtendRanks(m);
 		return m;
 	}();
 	return A;
@@ -489,6 +491,10 @@ Battle Battle::FromStage(const Stage& s, uint32_t seed, const PartyXP* xp, const
 	std::vector<RosterEntry> roster;
 	for (const StageUnit& u : s.units) roster.push_back({u.name, u.cls, u.team, u.x, u.z, u.bonus});
 	Battle b = BuildBattle(seed, s.map, s.trees, s.crystals, roster);
+	// Enemy casters do not use the party's JP shop. Stage bonuses advance Hex Chains.
+	for (auto& unit : b.units)
+		if (unit.team==Team::Enemy && unit.cls=="hexer")
+			unit.job.learned["hex"]=std::string(s.id)=="sunken_chapel" ? 3 : std::string(s.id)=="frozen_mere" ? 2 : 1;
 	b.vegetated = std::string(s.id) != "frozen_mere" && std::string(s.id) != "sunken_chapel";
 	for (const StagePaint& p : s.paint)
 	{
@@ -774,7 +780,7 @@ MoveResult Battle::MoveUnit(Unit& u, const std::vector<Step>& path)
 			if (watcher.alive && watcher.team!=u.team && watcher.st.sentinel &&
 				Manh(watcher.x,watcher.z,u.x,u.z)>1 && Manh(watcher.x,watcher.z,s.x,s.z)==1)
 			{
-				watcher.st.sentinel=0;
+				--watcher.st.sentinel;
 				r.counter+=std::max(1,watcher.pa-u.def/2);
 				watcher.focus=std::min(3,watcher.focus+1);
 			}
@@ -1079,10 +1085,11 @@ int Battle::LearnCost(const Unit& u, const std::string& id) const
 	if (u.team != Team::Player || std::find(u.spells.begin(), u.spells.end(), id) == u.spells.end()) return 0;
 	const int known = SpellLv(u, id);
 	if (known >= static_cast<int>(Abilities().at(id).levels.size())) return 0;
+	if (known > 0) return known == 1 ? 30 : 50;
 	if (FocusCost(id)==3) return 40;
 	if (Ultimate(id)) return 30;
 	if (Battlefield(id)) return id == "tempest" || id == "thermal" ? 40 : 20;
-	return known == 0 ? 20 : known == 1 ? 30 : 50;
+	return 20;
 }
 
 bool Battle::Learn(Unit& u, const std::string& id)
@@ -1362,7 +1369,7 @@ Calc Battle::CalcHit(const Resolved& ab, const Unit& a, const Unit& t, int fromX
 {
 	Calc r;
 	if (ab.kind == Kind::Buff) { r.buff = true; return r; }
-	if (ab.id=="rebirth") { r.heal=true; r.amount=std::max(1,t.hpMax*2/5); return r; }
+	if (ab.id=="rebirth") { r.heal=true; r.amount=std::max(1,t.hpMax*(ab.lv+1)/5); return r; }
 	if (ab.kind == Kind::Heal || ((ab.id=="radiance" || ab.id=="trinity") && t.team==a.team)) { r.heal = true; r.amount = RoundI(a.ma * ab.power); return r; }
 	if (ab.kind == Kind::Mag)
 	{
@@ -1447,14 +1454,15 @@ ActionResult Battle::Perform(Unit& caster, const Resolved& ab, int tx, int tz)
 		{
 			Tile& t = tiles[s.z][s.x];
 			t.blocked = true;
-			t.wall = 7; // includes caster's remaining turn
+			t.wall = 7 + 2*(ab.lv-1); // includes caster's remaining turn
 		}
 	}
 	else if (ab.id == "beacon")
 	{
 		Tile& t = tiles[tz][tx];
 		t.beacon = 3;
-		t.boltPower = caster.ma * 2;
+		t.beaconRank = ab.lv;
+		t.boltPower = caster.ma * (3+ab.lv) / 2;
 	}
 	else if (res.hits.empty() && !ab.leap && !paints &&
 		!((ab.id=="fireball" || ab.id=="frost") && FieldAt(tx,tz)==Field::Holy && tiles[tz][tx].fieldTeam==caster.team)) return res;
@@ -1470,7 +1478,7 @@ ActionResult Battle::Perform(Unit& caster, const Resolved& ab, int tx, int tz)
 	if (id=="rush") { caster.x=tx-Sign(tx-caster.x); caster.z=tz-Sign(tz-caster.z); }
 	if (id=="intercept" || id=="eternal")
 	{
-		caster.st.cover=id=="eternal"?3:1;
+		caster.st.cover=(id=="eternal"?3:1)+ab.lv-1;
 		caster.st.coverRange=3;
 		caster.st.wardTarget=id=="intercept"?res.hits.front().unit:-1;
 	}
@@ -1498,7 +1506,7 @@ ActionResult Battle::Perform(Unit& caster, const Resolved& ab, int tx, int tz)
 	if (ab.id=="guard" || ab.id=="bastion")
 	{
 		caster.st.wardTarget=-1;
-		caster.st.cover = ab.id=="bastion" ? 3 : ab.lv==3 ? 2 : 1;
+		caster.st.cover = ab.id=="bastion" ? 2+ab.lv : ab.lv==3 ? 2 : 1;
 		caster.st.coverRange = std::max(1,ab.aoe);
 	}
 	const Unit* intended = UnitAt(tx,tz);
@@ -1521,12 +1529,12 @@ ActionResult Battle::Perform(Unit& caster, const Resolved& ab, int tx, int tz)
 		if (h.miss) continue;
 		if (h.buff)
 		{
-			if (id=="iron") u.st.iron=3;
-			if (id=="sentinel") u.st.sentinel=1;
-			if (id=="protect" || id=="eternal") u.st.protect=3;
-			if (id=="shell" || id=="celestial") u.st.shell=3;
-			if (id=="veil" || id=="celestial" || id=="eternal") u.st.barrier=std::max(u.st.barrier,14);
-			if (id=="hallow") { u.st.regen=3; u.st.regenAmt=5; }
+			if (id=="iron") u.st.iron=std::max(u.st.iron,2+ab.lv);
+			if (id=="sentinel") u.st.sentinel=ab.lv;
+			if (id=="protect" || id=="eternal") u.st.protect=std::max(u.st.protect,id=="protect"?2+ab.lv:3);
+			if (id=="shell" || id=="celestial") u.st.shell=std::max(u.st.shell,id=="shell"?2+ab.lv:3);
+			if (id=="veil" || id=="celestial" || id=="eternal") u.st.barrier=std::max(u.st.barrier,14+6*(ab.lv-1));
+			if (id=="hallow") { u.st.regen=3; u.st.regenAmt=5+2*(ab.lv-1); }
 			if (u.team==caster.team) earned=true;
 			u.st.protect = std::max(u.st.protect,ab.protect);
 			if ((ab.id=="guard" || ab.id=="bastion") && Concord(caster,"sanctuary"))
@@ -1552,12 +1560,12 @@ ActionResult Battle::Perform(Unit& caster, const Resolved& ab, int tx, int tz)
 			if (ab.regen > 0) { u.st.regen = ab.regen; u.st.regenAmt = RoundI(caster.ma * .5f); }
 			continue;
 		}
-		if (id=="breakarmor" || id=="wrath") u.st.broken=3;
+		if (id=="breakarmor" || id=="wrath") u.st.broken=std::max(u.st.broken,id=="breakarmor"?2+ab.lv:3);
 		if (id=="judgment" && u.st.broken) res.combo="execution";
 		if (ElementFX(id)=="chain") u.st.charged=2;
 		if (id=="bash")
 		{
-			u.ct=std::max(0.f,u.ct-30.f);
+			u.ct=std::max(0.f,u.ct-30.f-10.f*(ab.lv-1));
 			if (u.st.charged) { u.st.charged=0; u.ct=0; u.st.prison=1; res.combo="thunderclap"; }
 		}
 		if (u.team!=caster.team && caster.cls!="cleric") earned=true;
@@ -1639,7 +1647,7 @@ ActionResult Battle::Perform(Unit& caster, const Resolved& ab, int tx, int tz)
 		else if (ab.id == "tempest" || ab.id == "winterhold")
 			for (const Step& s : AoeTiles(ab, tx, tz)) paint(s.x, s.z, Field::Ice, ICE_TURNS, 0);
 		else if (ElementFX(ab.id) == "fireball")
-			for (const Step& s : FieldFootprint(ab, caster, tx, tz)) paint(s.x, s.z, Field::Fire, FIRE_TURNS, std::max(2, RoundI(caster.ma * .25f)));
+			for (const Step& s : FieldFootprint(ab, caster, tx, tz)) paint(s.x, s.z, Field::Fire, FIRE_TURNS, std::max(2, RoundI(caster.ma * .25f)) + (ab.id=="firewall" ? ab.lv-1 : 0));
 		else if (ab.id == "bomb")
 			paint(tx, tz, Field::Fire, BOMB_FIRE_TURNS, std::max(2, RoundI(caster.pa * .25f)));
 		else if (id=="hallow" || id=="celestial" || ab.id == "sanctuary" || ab.id == "haven")
@@ -1764,6 +1772,7 @@ std::vector<Hit> Battle::EndTurn(Unit& u, bool moved, bool acted)
 				bolts.push_back(h);
 			}
 			t.boltPower = 0;
+			t.beaconRank = 0;
 		}
 	return bolts;
 }
@@ -1847,7 +1856,7 @@ AIPlan Battle::PlanAI(int unitIdx)
 		{
 			ab.originX=u.x; ab.originZ=u.z;
 			// A blade draws from the destination. Avoid buying defense while out of reach.
-			if (ab.id=="runeblade" || ab.id=="prismatic") ab=AbFor(u,ab.id);
+			if (ab.id=="runeblade" || ab.id=="prismatic") ab=AbFor(u,ab.id,ab.lv);
 			if (ab.id=="guard" || ab.id=="bastion")
 			{
 				bool threatened=false;

@@ -39,7 +39,7 @@ struct Tile
 	bool blocked = false;
 	bool grass = true;
 	int rubble = 0;
-	int wall = 0, beacon = 0, boltPower = 0;
+	int wall = 0, beacon = 0, boltPower = 0, beaconRank = 0;
 	bool tree = false;
 	bool crystal = false;
 	Field field = Field::None;

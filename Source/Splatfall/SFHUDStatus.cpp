@@ -173,7 +173,7 @@ void ASFHUD::DrawStatus(ASFBattleManager* M)
 	Hair(Xp(64.f), 928.f * s, 480.f * s, .9f, 0.f, bAlly ? Ally : Foe);
 
 	// title
-	const FString Title = St.bEdit ? TEXT("Prepare for battle") : TEXT("Status");
+	const FString Title = M->AtCamp() && St.bEdit ? TEXT("Party management") : St.bEdit ? TEXT("Prepare for battle") : TEXT("Status");
 	Txt(Title, Xp(64.f), 34.f * s, Sf, 50.f * s, Parch);
 	if (St.bEdit)
 	{
@@ -199,7 +199,7 @@ void ASFHUD::DrawStatus(ASFBattleManager* M)
 		Quad(Bx, By, Bw, Bh, WithA(GoldDeep, .25f * Pulse), WithA(Gold, .95f * Pulse), WithA(GoldDeep, .95f * Pulse), WithA(GoldDeep, .2f * Pulse));
 		Hair(Bx, By, Bw, 0.f, 1.f, Gold);
 		Hair(Bx, By + Bh, Bw, 0.f, 1.f, Gold);
-		TxtRight(TEXT("Begin battle"), Bx + Bw - 26.f * s, By + 9.f * s, Sf, 36.f * s, bSel ? FLinearColor(1.f, .97f, .88f) : Parch);
+		TxtRight(M->AtCamp() ? TEXT("Party roster") : TEXT("Begin battle"), Bx + Bw - 26.f * s, By + 9.f * s, Sf, 36.f * s, bSel ? FLinearColor(1.f, .97f, .88f) : Parch);
 		HitBox(Code, Bx, By, Bw, Bh);
 	}
 
@@ -216,7 +216,7 @@ void ASFHUD::DrawStatus(ASFBattleManager* M)
 	Key(TEXT("Q"), nullptr);
 	Key(TEXT("E"), TEXT("Next unit"));
 	if (St.bEdit) Key(TEXT("Enter"), St.bPicker ? TEXT("Equip") : TEXT("Change"));
-	if (!St.bEdit || St.bPicker) Key(TEXT("Esc"), TEXT("Back"));
+	Key(TEXT("Esc"), TEXT("Back"));
 }
 
 void ASFHUD::StatusTabs(ASFBattleManager* M, float RightX, float Y)
@@ -224,10 +224,11 @@ void ASFHUD::StatusTabs(ASFBattleManager* M, float RightX, float Y)
 	const sf::Battle& B = M->GetBattle();
 	const FSFStatusScreen& St = M->GetStatus();
 	const float s = UIScale, Sz = 74.f * s, Gap = 10.f * s;
-	const int32 N = static_cast<int32>(B.units.size());
+	const int32 N = M->AtCamp() ? M->Camp.Allies.Num() : static_cast<int32>(B.units.size());
 	float X = RightX - N * Sz - (N - 1) * Gap - 26.f * s; // a wider gap between the sides
-	for (int32 i = 0; i < N; ++i)
+	for (int32 Tab = 0; Tab < N; ++Tab)
 	{
+		const int32 i = M->AtCamp() ? M->Camp.Allies[Tab] : Tab;
 		const sf::Unit& U = B.units[i];
 		if (i > 0 && U.team != B.units[i - 1].team) X += 26.f * s;
 		const bool bSel = i == St.Unit;
@@ -419,7 +420,7 @@ void ASFHUD::StatusSkills(ASFBattleManager* M, float X, float Y, float W)
 				if (Levels > 1) for (int32 p = 0; p < Levels; ++p) Diamond(X + 370.f * s + p * 23.f * s, Yy + Rh * .5f, 8.f * s, p < Known ? WithA(Gold, In) : FLinearColor(.22f, .21f, .2f, In));
 				TxtRight(FString::Printf(TEXT("%d MP"), R.mp), X + List - 14.f * s, Yy + 9.f * s, Sf, 25.f * s, MpCol);
 			}
-			else if (Cost > 0) TxtRight(FString::Printf(TEXT("%s   %d JP"), B.Prerequisite(U, Id) ? TEXT("Learn") : TEXT("Locked"), Cost), X + List - 14.f * s, Yy + 10.f * s, Sf, 23.f * s, WithA(U.job.jp >= Cost && B.Prerequisite(U, Id) ? UpGreen : ParchDim, In));
+			else if (Cost > 0) TxtRight(FString::Printf(TEXT("%s   %d JP"), B.Prerequisite(U, Id) ? TEXT("Camp") : TEXT("Locked"), Cost), X + List - 14.f * s, Yy + 10.f * s, Sf, 23.f * s, WithA(U.job.jp >= Cost && B.Prerequisite(U, Id) ? UpGreen : ParchDim, In));
 			continue;
 		}
 		Txt(ToStr(R.name), Tx, Yy + 6.f * s, Sf, 32.f * s, WithA(Parch, Lit));
@@ -507,8 +508,7 @@ void ASFHUD::StatusDetail(ASFBattleManager* M, float X, float Y, float W, float 
 	if (Cost > 0 && Known < static_cast<int32>(R.base->levels.size()))
 	{
 		const FString Next = Known > 0 ? FString::Printf(TEXT("Rank %d: %s"), Known + 1, *ToStr(R.base->levels[Known].desc))
-			: sf::Ultimate(Id) ? FString::Printf(TEXT("Unlock it in battle from the Skill Tree, for %d JP"), Cost)
-			: FString::Printf(TEXT("Learn it in battle from the Act menu, for %d JP"), Cost);
+			: FString::Printf(TEXT("Learn at Party Camp for %d JP"), Cost);
 		if (Bx + Measure(Next, Sf, 24.f * s).X < X + W - 190.f * s) Txt(Next, Bx, Y + 102.f * s, Sf, 24.f * s, ParchDim);
 	}
 

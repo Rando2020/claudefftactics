@@ -1,8 +1,13 @@
 #include "SFSpellFX.h"
+#include "SFSpellStyle.h"
+#include "SFArt.h"
+#include "Engine/Canvas.h"
+#include "Engine/Texture2D.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "NiagaraSystem.h"
+#include "NiagaraComponent.h"
 #include "NiagaraFunctionLibrary.h"
 
 #include "Camera/PlayerCameraManager.h"
@@ -101,6 +106,7 @@ void FSFSpellFX::Init(AActor* InOwner, USFSplatComponent* InSplats, APostProcess
 		}
 	}
 	Splats = InSplats;
+	if (!IsRunningDedicatedServer()) SFArt::Panel(TEXT("SpellFX/CastBrush"));
 	PPV = InPPV;
 	ShakeFn = MoveTemp(InShake);
 	if (UWorld* W = Owner ? Owner->GetWorld() : nullptr)
@@ -117,6 +123,7 @@ void FSFSpellFX::Init(AActor* InOwner, USFSplatComponent* InSplats, APostProcess
 void FSFSpellFX::Tick(float Dt)
 {
 	Now += Dt;
+	CastArt.RemoveAll([this](const FCastArt& Art) { return Now >= Art.Start + Art.Duration + .14f; });
 	{
 		TArray<FEvent> Due;
 		for (int32 i = Events.Num() - 1; i >= 0; --i)
@@ -262,6 +269,40 @@ void FSFSpellFX::CamBasis(FVector3f& Right, FVector3f& Upv) const
 // ------------------------------------------------------------------ building blocks
 void FSFSpellFX::Emit(const FSplat& S) { if (Splats) Splats->Add(S); }
 
+// A short caster-only motif. Never use a decorative radius for the target footprint.
+// One orbit, two opposed orbits, then an outer ring that contracts into the hand.
+void FSFSpellFX::RankSeal(const FSFFxCast& C, const FString& AbilityId)
+{
+	const auto* Style = sf::StyleFor(TCHAR_TO_UTF8(*AbilityId), TCHAR_TO_UTF8(*C.CasterClass));
+	if (!Style || !Splats || FParse::Param(FCommandLine::Get(),TEXT("FXNoParticles"))) return;
+	const int32 Rank = FMath::Clamp(C.Lv,1,3);
+	const auto Body = L(UTF8_TO_TCHAR(Style->color),1.65f);
+	const auto Edge = L(UTF8_TO_TCHAR(Style->highlight),2.1f);
+	const float Spin = (Style->pattern % 2 ? -1.f : 1.f) * (1.6f + .32f * Style->pattern);
+	const float Life = C.CasterClass==TEXT("knight") ? .33f : .40f;
+	// At most 48 small marks. Pair each spoke with a contrasting tip.
+	for (int32 Layer=0; Layer<Rank; ++Layer)
+	{
+		const bool Gather = Layer==2;
+		const FVector3f Pivot = Gather ? C.Hand(C.Target) : Up(C.CasterFeet,.09f+.13f*Layer);
+		const float Radius = .46f+.17f*Layer;
+		for (int32 I=0; I<Style->points; ++I)
+		{
+			const float Angle = (I+.5f*Layer)*UE_TWO_PI/Style->points;
+			for (int32 Tip=0; Tip<2; ++Tip)
+			{
+				const float A = Angle + Tip*.045f*(Style->pattern/2+1);
+				const float R = Radius - .11f*Tip;
+				const auto P = Pivot + FVector3f(FMath::Cos(A)*R,FMath::Sin(A)*R,0.f);
+				Emit(FSplat(P).Lifetime(Life).Delay(.03f*Layer).Rad(Tip?.038f:.06f,.018f)
+					.Stretch(.12f+.025f*Layer,2).Color(Tip?Edge:Body).Alpha(.78f).Fade(.13f,.6f)
+					.Motion(Gather ? ESplatFn::ChargeSpiral : ESplatFn::Orbit,Pivot)
+					.Param(0,A).Param(1,R).Param(2,Layer==1 ? -Spin : Spin));
+			}
+		}
+	}
+}
+
 void FSFSpellFX::Glyph(const FVector3f& C, float Radius, const FLinearColor& Col, float Life, float Spin)
 {
 	const int32 N = FMath::RoundToInt(46.f * Radius);
@@ -279,24 +320,216 @@ void FSFSpellFX::Glyph(const FVector3f& C, float Radius, const FLinearColor& Col
 	}
 }
 
+// Both layers follow the same simulation clock. Each drawing has its own gutter
+// and registration point in the 1536 x 1024 hand-painted sheet.
+void FSFSpellFX::DrawCastArt(UCanvas& Canvas) const
+{
+	using V = FVector2D;
+	constexpr int32 X[] = {0, 260, 510, 760, 1007, 1281, 1536};
+	constexpr int32 Y[] = {0, 252, 496, 735, 1024};
+	constexpr int32 CenterX[] = {138, 386, 635, 889, 1147, 1407};
+	constexpr int32 CenterY[] = {142, 374, 614, 859};
+	for (const FCastArt& Art : CastArt)
+	{
+		const float Age = Now - Art.Start;
+		if (Age < 0.f) continue;
+		const FVector Foot = Canvas.Project(FVector(Art.Feet) * 100.);
+		const FVector Head = Canvas.Project(FVector(Up(Art.Feet, Art.Height)) * 100.);
+		if (Foot.Z <= 0. || Head.Z <= 0.) continue;
+		const float H = FMath::Clamp(float(Foot.Y - Head.Y), .055f * Canvas.ClipY, .36f * Canvas.ClipY);
+		if (Head.X < -H || Head.X > Canvas.ClipX + H || Foot.Y < 0. || Head.Y > Canvas.ClipY + H) continue;
+		const float U = FMath::Min(1.f, Age / Art.Duration);
+		const float Release = FMath::Clamp((Age - Art.Duration) / .14f, 0.f, 1.f);
+		const float Alpha = .65f * FMath::SmoothStep(0.f, .16f, U) * (1.f - Release);
+		const float Open = 1.f - FMath::Square(1.f - U);
+		// At close zoom the caster can stand against the upper screen edge.
+		// Sweep the rune beside the shoulder before it runs out of headroom.
+		const float Side = 1.f - FMath::SmoothStep(1.05f, 1.65f, float(Head.Y) / H);
+		const float Sign = Head.X > Canvas.ClipX*.5 ? -1.f : 1.f;
+		const V Crest(Head.X + Sign*H*.94*FMath::Sin(Side*UE_HALF_PI),
+			Head.Y + H*(.06 - 1.05*FMath::Cos(Side*UE_HALF_PI)));
+		if (Art.Rune.IsValid())
+		{
+			Art.Rune->SetScalarParameterValue(TEXT("Progress"), U);
+			Art.Rune->SetScalarParameterValue(TEXT("Opacity"), Alpha);
+			const float D = H * (.46f + Art.Rank*.10f) * (.75f + .25f*Open + .22f*Release);
+			const V Corner(FMath::Clamp(Crest.X - .5*D, 0., FMath::Max(0., double(Canvas.ClipX - D))),
+				FMath::Clamp(Crest.Y - .5*D, 0., FMath::Max(0., double(Canvas.ClipY - D))));
+			Canvas.K2_DrawMaterial(Art.Rune.Get(), Corner, V(D,D), V::ZeroVector);
+		}
+		if (UTexture2D* Sheet = SFArt::Panel(TEXT("SpellFX/CastBrush")))
+		{
+			const int32 Row = Art.Row;
+			const int32 Frame = Release > 0.f ? 5 : FMath::Min(4, int32(U * (4.6f + .38f * Art.Rank)));
+			const float Pixel = H * (1.02f + .19f*Art.Rank + .15f*Release) / 256.f;
+			const V Anchor(Head.X, Head.Y + H*(.61 - .20*Open - .18*Release));
+			const V Start(X[Frame]+3, Y[Row]+3);
+			const V Size = V(X[Frame+1]-3, Y[Row+1]-3) - Start;
+			const V Offset = Start - V(CenterX[Frame], CenterY[Row]);
+			const V SheetSize(1536,1024);
+			const FLinearColor Dye = Art.Tint / FMath::Max(.01f, Art.Tint.GetMax());
+			FLinearColor Paint = FMath::Lerp(FLinearColor::White, Dye, .38f);
+			Paint.A = Alpha;
+			Canvas.K2_DrawTexture(Sheet, Anchor + Offset*Pixel, Size*Pixel, Start/SheetSize, Size/SheetSize, Paint);
+		}
+	}
+}
+
+// The seal identifies the caster. The smaller broken circles mark the spell's actual tiles.
+void FSFSpellFX::CastingSeal(const FSFFxCast& C, const FLinearColor& Tint, float Dur)
+{
+	const int32 Rank = FMath::Clamp(C.Lv, 1, 3);
+	const bool Cleric = C.CasterClass == TEXT("cleric");
+	const bool Hexer = C.CasterClass == TEXT("hexer");
+	const bool Knight = C.CasterClass == TEXT("knight");
+	const float Spin = (Hexer ? -1.f : 1.f) * (.65f + .18f * Rank);
+	const FVector3f Center = Up(C.CasterFeet, .055f);
+	const FLinearColor Pearl = FMath::Lerp(Tint, L(TEXT("#fff6de"), 3.f), .55f);
+	const float Inner = .65f + .06f * FMath::Clamp(C.Aoe, 0, 3);
+	auto Ray = [](float A) { return FVector3f(FMath::Cos(A), FMath::Sin(A), 0.f); };
+
+	// Six pens trace each ring. Counter-rotating beads catch the light as the rings lock.
+	for (int32 Band = 0; Band < Rank; ++Band)
+	{
+		const float Radius = Inner + Band * .19f;
+		const int32 Steps = FMath::CeilToInt(Radius * 9.f);
+		const float Start = Band * .11f;
+		const float Direction = Band % 2 ? -1.f : 1.f;
+		for (int32 I = 0; I < Steps * 6; ++I)
+		{
+			const float A = Direction * UE_TWO_PI * I / (Steps * 6);
+			const float Delay = Dur * (Start + .23f * (I % Steps) / Steps);
+			Emit(FSplat(Center + Ray(A) * Radius).Delay(Delay).Lifetime(Dur - Delay)
+				.Rad(.027f, .019f).Stretch(3.3f, 2, Ray(A + UE_HALF_PI))
+				.Color(Tint).Alpha(.93f).Fade(.055f, .92f));
+		}
+		for (int32 I = 0; I < 6; ++I)
+			Emit(FSplat(Center).Delay(Start * Dur).Lifetime(Dur * (1.f - Start))
+				.Rad(.056f, .04f).Color(Pearl).Fade(.07f, .9f).Motion(ESplatFn::Orbit, Center)
+				.Param(0, I * UE_TWO_PI / 6.f).Param(1, Radius).Param(2, Direction * Spin * 2.f));
+	}
+
+	// Polar outlines: cleric petals, hexer hooks, knight square and arcanist star.
+	const int32 Points = Cleric ? 8 : Hexer ? 3 : Knight ? 4 : 6;
+	const int32 Samples = Points * (Hexer ? 28 : 14);
+	for (int32 I = 0; I < Samples; ++I)
+	{
+		const float A = UE_TWO_PI * I / Samples;
+		const float Phase = FMath::Frac(static_cast<float>(I * Points) / Samples);
+		const float Ridge = FMath::Abs(2.f * Phase - 1.f);
+		const float Shape = Cleric ? .44f + .49f * FMath::Sin(PI * Phase)
+			: Hexer ? .41f + .54f * Phase
+			: Knight ? .64f / FMath::Max(FMath::Abs(FMath::Cos(A)), FMath::Abs(FMath::Sin(A)))
+			: .49f + .46f * Ridge;
+		Emit(FSplat(Center).Lifetime(Dur).Rad(.037f, .028f).Color(Pearl).Alpha(.76f)
+			.Fade(.16f, .88f).Motion(ESplatFn::Orbit, Center)
+			.Param(0, A).Param(1, Inner * Shape).Param(2, -Spin));
+	}
+
+	for (const FVector3f& Tile : C.AoeTiles)
+	{
+		if (FVector3f::DistSquared(Tile, C.CasterFeet) < .01f) continue;
+		for (int32 I = 0; I < 20; ++I)
+		{
+			if (I % 5 == 0) continue;
+			const float A = I * UE_TWO_PI / 20.f;
+			Emit(FSplat(Up(Tile, .05f) + Ray(A) * .415f).Lifetime(Dur)
+				.Rad(.021f).Stretch(3.4f, 2, Ray(A + UE_HALF_PI)).Color(Tint)
+				.Alpha(.78f).Fade(.32f, .91f));
+		}
+	}
+}
+
+namespace
+{
+void SFEmitBurst(AActor* Actor, const FString& Kind, FVector Point, float Size);
+}
+
 float FSFSpellFX::Charge(float T, const FSFFxCast& C, const FSplatRamp& Rmp, const FLinearColor& GlyphCol, float Dur)
 {
-	At(T, [this, C, &Rmp, GlyphCol, Dur] {
+	ChargeSeconds = Dur;
+	const int32 Rank = FMath::Clamp(C.Lv, 1, 3);
+	if (CastArt.Num() < 4 && !IsRunningDedicatedServer())
+	{
+		const int32 Row = C.CasterClass == TEXT("cleric") ? 1 : C.CasterClass == TEXT("hexer") ? 2 :
+			C.CasterClass == TEXT("knight") ? 3 : 0;
+		FCastArt& Art = CastArt.Add_GetRef({C.CasterFeet, C.CasterH, Now + T, Dur, GlyphCol, Row, Rank, {}});
+		if (UMaterialInterface* Master = SFMaterials::CastRune())
+		{
+			Art.Rune.Reset(UMaterialInstanceDynamic::Create(Master, Owner));
+			Art.Rune->SetScalarParameterValue(TEXT("ClassRow"), float(Row));
+			Art.Rune->SetScalarParameterValue(TEXT("Rank"), float(Rank));
+			Art.Rune->SetVectorParameterValue(TEXT("Tint"), GlyphCol);
+		}
+	}
+	const FVector3f Palm = C.Hand(C.Target);
+	const bool Flame = C.Id == TEXT("fireball");
+	const bool Arc = C.Id == TEXT("chain");
+	At(T + Dur, [this, Palm, GlyphCol, Rank, Flame, Arc] {
+		Flash(Palm, .12f + Rank * .04f, GlyphCol, .13f);
+		if (Rank == 3)
+			SFEmitBurst(Owner, Flame ? TEXT("Flame") : Arc ? TEXT("Arc") : TEXT("Rune"), FVector(Palm) * 100., .28f);
+		FLightDesc Pulse;
+		Pulse.Pos = Palm;
+		Pulse.Color = GlyphCol;
+		Pulse.I = 8.f + 6.f * Rank;
+		Pulse.Attack = .015f;
+		Pulse.Life = .18f;
+		Light(Pulse);
+	});
+	At(T, [this, C, &Rmp, GlyphCol, Dur, Palm, Rank] {
 		const FVector3f Base = C.CasterFeet;
 		const float HandZ = C.CasterFeet.Z + C.CasterH * .68f;
-		Glyph(Base, .75f, GlyphCol, Dur + .35f);
+		CastingSeal(C, GlyphCol, Dur);
 		FLightDesc D;
 		D.Pos = Up(Base, .5f);
 		D.Color = GlyphCol;
-		D.I = 11.f;
-		D.Life = Dur + .4f;
-		D.Attack = .35f;
-		D.Curve = 1.5f;
+		D.I = 7.f + 2.f * Rank;
+		D.Life = Dur + .09f;
+		D.Attack = Dur * .72f;
+		D.Curve = .55f;
 		Light(D);
-		for (int32 i = 0; i < 80; ++i)
+
+		// A moving rim light follows the outer sparks, converging at the hand.
+		if (Rank > 1)
+		{
+			const auto Rim = MakeShared<FVector3f>(Up(Base, .22f));
+			D.Follow = Rim;
+			D.I = Rank * 3.f;
+			D.Life = Dur;
+			D.Attack = Dur * .35f;
+			Light(D);
+			During(0.f, Dur, [Rim, Base, Palm](float U, float) {
+				const float A = U * UE_TWO_PI;
+				*Rim = FMath::Lerp(Up(Base, .22f), Palm, U)
+					+ FVector3f(FMath::Cos(A), FMath::Sin(A), 0.f) * (.84f * (1.f - U * U));
+			});
+		}
+
+		// Lift embers off the traced bands and pull fine streaks into the casting hand.
+		const FLinearColor Spark = FMath::Lerp(GlyphCol, L(TEXT("#fff3ce"), 2.f), .24f);
+		for (int32 I = 0; I < 12 + Rank * 12; ++I)
+		{
+			const float A = I * 2.399963f;
+			const FVector3f Out(FMath::Cos(A), FMath::Sin(A), 0.f);
+			const FVector3f P = Up(Base, .07f) + Out * (.65f + .19f * (I % Rank));
+			const float Delay = Dur * Rand(.06f, .56f);
+			Emit(FSplat(P).Delay(Delay).Lifetime(Dur - Delay + .045f)
+				.Vel(FVector3f(-Out.Y, Out.X, Rand(1.4f, 3.8f)) * .65f)
+				.Rad(Rand(.012f, .023f), .005f).Stretch(3.f, 1)
+				.Color(Spark).Alpha(.56f).Fade(.08f, .56f));
+			if (I % 2) continue;
+			const FVector3f From = Up(P + Out * .28f, Rand(.1f, 1.25f));
+			Emit(FSplat(From).Delay(Delay).Lifetime(Dur - Delay)
+				.Rad(.009f, .018f).Stretch(3.5f, 2, (Palm - From).GetSafeNormal())
+				.Motion(ESplatFn::Converge, Palm).Param(0, From.X).Param(1, From.Y).Param(2, From.Z)
+				.Color(GlyphCol).Fade(.18f, .86f));
+		}
+		for (int32 i = 0; i < 24 + 16 * C.Lv; ++i)
 		{
 			const float Ang = FMath::FRand() * UE_TWO_PI;
-			Emit(FSplat(FVector3f(Base.X, Base.Y, Base.Z + Rand(0.f, 1.4f))).Lifetime(Dur * Rand(.7f, 1.f)).Delay(Rand(0.f, Dur * .3f)).Rad(Rand(.025f, .05f), .02f)
+			const float Delay = Rand(0.f, Dur * .3f);
+			Emit(FSplat(FVector3f(Base.X, Base.Y, Base.Z + Rand(0.f, 1.4f))).Lifetime(Dur - Delay).Delay(Delay).Rad(Rand(.025f, .05f), .02f)
 				  .WithRamp(Rmp).Alpha(.9f).Fade(.2f, .7f).Motion(ESplatFn::ChargeSpiral, Base)
 				  .Param(0, Ang).Param(1, Rand(.9f, 1.5f)).Param(2, Rand(3.f, 6.f) * (FMath::FRand() < .5f ? -1.f : 1.f)).Param(3, HandZ));
 		}
@@ -617,7 +850,7 @@ void FSFSpellFX::SunDescend(float T0, const FVector3f& T, float S, bool bDeco)
 namespace
 {
 // Short-lived, collision-free world meshes. All dimensions below are centimetres.
-static void SFEmitBurst(AActor* Actor, const FString& Kind, FVector Point, float Size)
+void SFEmitBurst(AActor* Actor, const FString& Kind, FVector Point, float Size)
 {
 	if (!Actor || !Actor->GetWorld()) return;
 	const FString Name = TEXT("NS_SF_") + Kind;
@@ -762,8 +995,44 @@ void PaintImpact(USFSplatComponent& Pool, const FString& Skill, int32 Rank,
 }
 }
 
+float FSFSpellFX::SquareFire(const FSFFxCast& C, float Size, TFunction<void(int32)> Land, TFunction<bool()> Impact)
+{
+	ChargeSeconds = .8f;
+	const FVector Start = FVector(C.Hand(C.Target))*100. + FVector(0,0,10);
+	const FVector End = FVector(C.Target)*100.+FVector(0,0,24);
+	auto Spawn = [this,Size](bool Windup,FVector Pos) -> UNiagaraComponent* {
+		const FString Name = Windup ? TEXT("NS_Spell_Fire_FireballWindup") : TEXT("NS_Spell_Fire_Fireball");
+		auto* Sys = LoadObject<UNiagaraSystem>(nullptr,*(TEXT("/Game/Splatfall/VFX/Fireball/")+Name+TEXT(".")+Name));
+		if (!Sys || FParse::Param(FCommandLine::Get(),TEXT("FXNoParticles"))) return nullptr;
+		auto* NC = UNiagaraFunctionLibrary::SpawnSystemAtLocation(Owner,Sys,Pos,FRotator::ZeroRotator,
+			FVector(Size/100.f),true,false,ENCPoolMethod::AutoRelease,true);
+		if (NC)
+		{
+			NC->SetVariableFloat(TEXT("User.TileSize"),Size);
+			NC->SetVariableFloat(TEXT("User.Density"),Scalability::GetQualityLevels().EffectsQuality<2 ? .5f : 1.f);
+			NC->SetSystemFixedBounds(FBox(FVector(-100),FVector(100)));
+			NC->Activate(true);
+		}
+		return NC;
+	};
+	At(.35f,[this,Spawn,Start,End,Size] {
+		TWeakObjectPtr<UNiagaraComponent> Ball = Spawn(true,Start);
+		During(.45f,.3f,[Ball,Start,End,Size](float K,float) {
+			if (Ball.IsValid() && Ball->IsActive())
+				Ball->SetWorldLocation(FMath::Lerp(Start,End,K)+FVector(0,0,1.8f*Size*K*(1.f-K)));
+		});
+	});
+	At(1.1f,[Spawn,End,Impact,Land,Count=C.Hits.Num()] {
+		if (!Impact()) return;
+		Spawn(false,End);
+		for (int32 I=0; I<Count; ++I) Land(I);
+	});
+	return 2.55f;
+}
+
 float FSFSpellFX::Play(const FSFFxCast& C, TFunction<void(int32)> Land)
 {
+	ChargeSeconds = 0.f;
 	if (C.Lv >= 3)
 	{
 		const FVector3f Palm = C.Hand(C.Target);
@@ -1008,7 +1277,7 @@ float FSFSpellFX::Play(const FSFFxCast& C, TFunction<void(int32)> Land)
 		const auto Hue = L(FireArt ? TEXT("#ff7324") : IceArt ? TEXT("#87ebff") : TEXT("#c69aff"), 2.f);
 		if (C.Art == TEXT("strike"))
 		{
-			DrawBolt(BoltPts(Up(C.Target,4.5f), C.Target, 13,.22f),.058f,.25f,true);
+			DrawBolt(BoltPts(Up(C.Target,4.5f), C.Target, 13,.22f),.058f+.012f*(C.Lv-1),.25f,true);
 			Flash(Up(C.Target,.4f),.72f,Hue);
 			return .4f;
 		}

@@ -23,6 +23,7 @@
 #include "Materials/MaterialExpressionDivide.h"
 #include "Materials/MaterialExpressionMultiply.h"
 #include "Materials/MaterialExpressionScalarParameter.h"
+#include "Materials/MaterialExpressionParticleColor.h"
 #include "Materials/MaterialExpressionSceneTexture.h"
 #include "Materials/MaterialExpressionScreenPosition.h"
 #include "Materials/MaterialExpressionConstant.h"
@@ -354,6 +355,9 @@ static TWeakObjectPtr<UMaterialInterface> CachedPuppet;
 static const TCHAR* RingPackage = TEXT("/Game/Splatfall/Materials/M_UnitRing1");
 static const TCHAR* RingObject = TEXT("/Game/Splatfall/Materials/M_UnitRing1.M_UnitRing1");
 static TWeakObjectPtr<UMaterialInterface> CachedRing;
+static const TCHAR* RunePackage = TEXT("/Game/Splatfall/Materials/M_VFX_CastRune1");
+static const TCHAR* RuneObject = TEXT("/Game/Splatfall/Materials/M_VFX_CastRune1.M_VFX_CastRune1");
+static TWeakObjectPtr<UMaterialInterface> CachedRune;
 static const TCHAR* PixelPackage = TEXT("/Game/Splatfall/Materials/PP_InkScenery2");
 static const TCHAR* PixelObject = TEXT("/Game/Splatfall/Materials/PP_InkScenery2.PP_InkScenery2");
 static TWeakObjectPtr<UMaterialInterface> CachedPixel;
@@ -974,7 +978,38 @@ float3 c = Color.rgb * lerp(0.8, 1.7 + 0.4 * sin(Time * 5.0), Active);
 return float4(c * ra, max(shadow, ra) * Show);
 )HLSL");
 
-static UMaterial* BuildUnitMaterial(UObject* Outer, FName Name, EObjectFlags Flags, bool bRing)
+// Screen-facing seal. Only the charge clock drives the pen, so slow motion and pauses stay in sync.
+static const TCHAR* CastRuneHLSL = TEXT(R"HLSL(
+float2 p = (UV - .5) * 2.;
+float r = length(p);
+float a = atan2(p.y, p.x + .00001) + 1.5707963;
+float t = saturate(Progress);
+float aa = max(.006, fwidth(r) * .58);
+float lobes = ClassRow < .5 ? 6 : ClassRow < 1.5 ? 8 : ClassRow < 2.5 ? 3 : 4;
+float turn = (ClassRow == 2 ? -1. : 1.) * t * 1.25;
+float sector = frac((a + turn) * lobes / 6.2831853 + .5);
+float spoke = abs(sector * 2. - 1.);
+float crest = ClassRow < .5 ? .46 - .25*spoke :
+              ClassRow < 1.5 ? .20 + .27*sin(sector*3.141593) :
+              ClassRow < 2.5 ? .18 + .30*sector :
+              .29 / max(abs(cos(a+turn)),abs(sin(a+turn)));
+float pen = 1. - smoothstep(.022, .022+aa, abs(r-crest));
+float trace = smoothstep(-.08,.02, t*2.2 - abs(frac(a/6.2831853+.5)*2.-1.));
+float orbit = 1.-smoothstep(.019,.019+aa,abs(r-.56));
+float ticks = abs(frac((a-turn)*lobes/6.2831853+.5)-.5);
+float cuts = 1.-smoothstep(.025,.025+aa,abs(r-.70)+ticks*.15);
+float diamonds = abs(r-.85) + abs(sector-.5)*.56;
+float crown = 1.-smoothstep(.036,.036+aa,abs(diamonds-.094));
+float mark = max(pen,orbit)*trace;
+mark = max(mark,step(1.5,Rank)*cuts*smoothstep(.16,.56,t));
+mark = max(mark,step(2.5,Rank)*crown*smoothstep(.4,.78,t));
+float flare = smoothstep(.84,1.,t);
+float3 dye = Tint.rgb / max(.01,max(Tint.r,max(Tint.g,Tint.b)));
+float3 color = lerp(dye, float3(1.,.96,.79), saturate(.52*pen+.5*flare));
+return float4(color * (1.6+flare), saturate(mark)*min(.65,Opacity));
+)HLSL");
+
+static UMaterial* BuildUnitMaterial(UObject* Outer, FName Name, EObjectFlags Flags, bool bRing, bool bRune = false)
 {
 	UMaterial* M = NewObject<UMaterial>(Outer, Name, Flags);
 	M->MaterialDomain = MD_Surface;
@@ -987,9 +1022,9 @@ static UMaterial* BuildUnitMaterial(UObject* Outer, FName Name, EObjectFlags Fla
 		if (const FBoolProperty* Anim = CastField<FBoolProperty>(UMaterial::StaticClass()->FindPropertyByName(TEXT("bHasPixelAnimation")))) Anim->SetPropertyValue_InContainer(M, true);
 
 	auto* Cu = AddExpr<UMaterialExpressionCustom>(M);
-	Cu->Description = bRing ? TEXT("UnitRing") : TEXT("Puppet");
+	Cu->Description = bRune ? TEXT("CastRune") : bRing ? TEXT("UnitRing") : TEXT("Puppet");
 	Cu->OutputType = CMOT_Float4;
-	Cu->Code = bRing ? RingHLSL : PuppetHLSL;
+	Cu->Code = bRune ? CastRuneHLSL : bRing ? RingHLSL : PuppetHLSL;
 	Cu->Inputs.Reset();
 	auto AddIn = [Cu](const TCHAR* InName, UMaterialExpression* E, int32 Out = 0) {
 		FCustomInput In;
@@ -1013,7 +1048,15 @@ static UMaterial* BuildUnitMaterial(UObject* Outer, FName Name, EObjectFlags Fla
 	auto* UV0 = AddExpr<UMaterialExpressionTextureCoordinate>(M);
 	UV0->CoordinateIndex = 0;
 	AddIn(TEXT("UV"), UV0);
-	if (bRing)
+	if (bRune)
+	{
+		Scalar(TEXT("Progress"), 0.f);
+		Scalar(TEXT("ClassRow"), 0.f);
+		Scalar(TEXT("Rank"), 1.f);
+		Scalar(TEXT("Opacity"), 0.f);
+		Vec(TEXT("Tint"), FLinearColor::White);
+	}
+	else if (bRing)
 	{
 		Vec(TEXT("Color"), FLinearColor(.3f, .7f, 1.f));
 		Scalar(TEXT("Active"), 0.f);
@@ -1040,7 +1083,7 @@ static UMaterial* BuildUnitMaterial(UObject* Outer, FName Name, EObjectFlags Fla
 		return E;
 	};
 	UMaterialExpression* Emissive = Mask(false);
-	if (UClass* EyeClass = FindObject<UClass>(nullptr, TEXT("/Script/Engine.MaterialExpressionEyeAdaptation")))
+	if (UClass* EyeClass = bRune ? nullptr : FindObject<UClass>(nullptr, TEXT("/Script/Engine.MaterialExpressionEyeAdaptation")))
 	{
 		UMaterialExpression* Eye = NewObject<UMaterialExpression>(M, EyeClass);
 		Eye->Material = M;
@@ -1221,6 +1264,13 @@ UMaterialInterface* Puppet()
 	return M;
 }
 
+UMaterialInterface* CastRune()
+{
+	if (!CachedRune.IsValid())
+		CachedRune = LoadObject<UMaterialInterface>(nullptr, RuneObject, nullptr, LOAD_NoWarn | LOAD_Quiet);
+	return CachedRune.Get();
+}
+
 UMaterialInterface* UnitRing()
 {
 	if (CachedRing.IsValid()) return CachedRing.Get();
@@ -1252,10 +1302,146 @@ UFont* SerifFont()
 	return CachedFont.Get();
 }
 
+#if WITH_EDITOR
+static void BuildSquareMaster(bool Tile)
+{
+	const FString Name = Tile ? TEXT("M_VFX_FireballTile1") : TEXT("M_VFX_FireballSprite1");
+	const FString Path = TEXT("/Game/Splatfall/VFX/Fireball/") + Name;
+	if (FPackageName::DoesPackageExist(Path)) return;
+	auto* Pkg = CreatePackage(*Path);
+	Pkg->FullyLoad();
+	auto* M = NewObject<UMaterial>(Pkg,*Name,RF_Public | RF_Standalone);
+	M->BlendMode = Tile ? BLEND_Translucent : BLEND_Additive;
+	M->SetShadingModel(MSM_Unlit);
+	M->TwoSided = true;
+	M->bEnableResponsiveAA = true;
+	M->SetUsageByFlag(Tile ? MATUSAGE_InstancedStaticMeshes : MATUSAGE_NiagaraSprites,true);
+	auto* Code = AddExpr<UMaterialExpressionCustom>(M);
+	Code->OutputType = CMOT_Float4;
+	Code->Inputs.Reset();
+	auto Pin = [Code](FName Key, UMaterialExpression* Expr, int32 Index=0) {
+		FCustomInput In;
+		In.InputName = Key;
+		In.Input.Connect(Index,Expr);
+		Code->Inputs.Add(In);
+	};
+	auto Scalar = [&](FName Key,float Value) {
+		auto* P = AddExpr<UMaterialExpressionScalarParameter>(M);
+		P->ParameterName = Key;
+		P->DefaultValue = Value;
+		Pin(Key,P);
+	};
+	auto Color = [&](FName Key,const TCHAR* Hex) {
+		auto* P = AddExpr<UMaterialExpressionVectorParameter>(M);
+		P->ParameterName = Key;
+		P->DefaultValue = FLinearColor::FromSRGBColor(FColor::FromHex(Hex));
+		Pin(Key,P);
+	};
+	Pin(TEXT("st"),AddExpr<UMaterialExpressionTextureCoordinate>(M));
+	Pin(TEXT("Seconds"),AddExpr<UMaterialExpressionTime>(M));
+	if (Tile)
+	{
+		Color(TEXT("Edge"),TEXT("FFE6AA"));
+		Color(TEXT("Ink"),TEXT("281C20"));
+		Color(TEXT("Ember"),TEXT("B76638"));
+		Scalar(TEXT("Width"),.055f);
+		Scalar(TEXT("Alpha"),.65f);
+		const TCHAR* Keys[] = { TEXT("Preview"), TEXT("WillBurn"), TEXT("Turns"), TEXT("Peak") };
+		for (int32 I=0; I<4; ++I)
+		{
+			auto* Data = AddExprOfClass(M,TEXT("/Script/Engine.MaterialExpressionPerInstanceCustomData"));
+			if (!Data) return;
+			auto* Prop = CastFieldChecked<FNumericProperty>(Data->GetClass()->FindPropertyByName(TEXT("DataIndex")));
+			Prop->SetIntPropertyValue(Prop->ContainerPtrToValuePtr<void>(Data),static_cast<int64>(I));
+			auto* Def = AddExpr<UMaterialExpressionScalarParameter>(M);
+			Def->ParameterName = Keys[I];
+			Def->DefaultValue = I==0 ? 1.f : 0.f;
+			Data->GetInput(0)->Expression = Def;
+			Pin(Keys[I],Data);
+		}
+		Code->Code = TEXT(R"(
+float2 p=abs(st-.5);
+float d=.5-max(p.x,p.y);
+float aa=max(.003,fwidth(d));
+float rim=1-smoothstep(Width*1.65-aa,Width*1.65+aa,d);
+float keyline=1-smoothstep(.32*Width,.55*Width,abs(d-Width*.8));
+float notch=step(abs(st.x-.5)+abs(st.y-.16),.06)*WillBurn;
+float ticks=step(abs(p.y-.32),.035)*step(abs(p.x-.08),.045)*step(1+step(.5,st.x),Turns);
+float gap=step(.14,frac((p.x+p.y)*6.5));
+float seam=gap*keyline*step(.5,Turns);
+float angle=atan2(st.y-.5,st.x-.5);
+float wave=length(p)+.045*cos(7*angle+Peak*3)+.025*sin(12*angle);
+float flare=saturate(1-abs(wave-.54*(1-Peak))/.12);
+
+float3 hot=Ember*(1+2*Peak);
+// Charred seams split towards the edge. Breathing embers stay under the unit.
+float radius=length(p);
+float fracture=abs(sin(angle*3+1.5*sin(radius*18)+.5*sin(angle*6)));
+float coal=(1-smoothstep(.08,.18,fracture))*smoothstep(.1,.22,radius)*(1-smoothstep(.31,.44,radius));
+float ash=(1-smoothstep(.29,.46,wave))*.65;
+float heat=.75+.25*sin(Seconds*4+angle*3);
+float3 col=lerp(Ink,Ember*float3(4,2,1),max(seam,coal*heat));
+col=lerp(col,Edge*2,ticks);
+col=lerp(col,lerp(Ink,Edge*2,keyline),Preview);
+col=lerp(col,hot*2,notch*Preview);
+float residue=max(.28*max(ash,max(seam,coal)),Alpha*ticks)*step(.5,Turns);
+float a=lerp(residue,Alpha*max(rim,notch),Preview);
+float3 flash=float3(6.0,.68,.05)*(1+flare*2)+Edge*(Peak+flare*2);
+return float4(lerp(col,flash,Peak),min(Alpha,max(a,Peak*(.1+.55*max(rim,flare)))));
+)");
+	}
+	else
+	{
+		Color(TEXT("Tint"),TEXT("CB9468"));
+		Scalar(TEXT("Gain"),.7f);
+		Scalar(TEXT("Opacity"),.55f);
+		Scalar(TEXT("Softness"),.35f);
+		auto* PC = AddExpr<UMaterialExpressionParticleColor>(M);
+		Pin(TEXT("rgbIn"),PC);
+		Pin(TEXT("alphaIn"),PC,4);
+		Code->Code = TEXT(R"(
+float2 q=st*2-1;
+float r=length(q);
+float theta=atan2(q.y,q.x);
+float flicker=.09*sin(5*theta-Seconds*12)+.055*sin(8*theta+Seconds*17);
+float shell=r+flicker*smoothstep(.1,.65,r);
+float core=1-smoothstep(.16,.5,shell);
+float3 fire=lerp(float3(1.6,.38,.14),float3(1.55,1.55,1.3),core);
+float halo=1-smoothstep(1-Softness,1,shell);
+return float4(rgbIn.rgb*Tint*Gain*fire,Opacity*alphaIn*halo);
+)");
+	}
+	auto Mask = [&](bool A) {
+		auto* C = AddExpr<UMaterialExpressionComponentMask>(M);
+		C->Input.Expression = Code;
+		C->R = C->G = C->B = !A;
+		C->A = A;
+		return C;
+	};
+	M->GetEditorOnlyData()->EmissiveColor.Expression = Mask(false);
+	M->GetEditorOnlyData()->Opacity.Expression = Mask(true);
+	M->PostEditChange();
+	SaveAsset(Pkg,M);
+}
+#endif
+
 void EnsureAssets()
 {
 #if WITH_EDITOR
 	if (!GIsEditor || IsRunningCommandlet()) return;
+	if (FParse::Param(FCommandLine::Get(),TEXT("FXSquareFire")))
+	{
+		BuildSquareMaster(true);
+		BuildSquareMaster(false);
+	}
+	if (!CastRune())
+	{
+		UPackage* Pkg = CreatePackage(RunePackage);
+		Pkg->FullyLoad();
+		UMaterial* M = BuildUnitMaterial(Pkg, TEXT("M_VFX_CastRune1"), RF_Public | RF_Standalone, true, true);
+		SaveAsset(Pkg, M);
+		CachedRune = M;
+	}
 	if (!LoadObject<UMaterialInterface>(nullptr, SplatObject, nullptr, LOAD_NoWarn | LOAD_Quiet))
 	{
 		UPackage* Pkg = CreatePackage(SplatPackage);

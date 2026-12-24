@@ -8,7 +8,7 @@ public class Splatfall : ModuleRules
 		PublicDependencyModuleNames.AddRange(new string[] { "Core", "CoreUObject", "Engine", "InputCore", "RenderCore", "RHI", "AssetRegistry", "UMG", "Slate", "SlateCore", "Niagara", "ImageCore", "ProceduralMeshComponent" });
 		// The rules in Core/ are plain C++17 and are also built by Tests/ outside the engine.
 		PublicIncludePaths.Add(ModuleDirectory);
-		foreach (string Folder in new [] { "CutIns", "Backdrops", "Portraits", "Portraits_full", "Icons", "Figures", "Puppets", "Models", "Fonts", "Concepts" })
+		foreach (string Folder in new [] { "Camp", "CutIns", "Backdrops", "Portraits", "Portraits_full", "Icons", "Figures", "Puppets", "Models", "Fonts", "Concepts" })
 		{
 			string ArtDir = System.IO.Path.Combine(ModuleDirectory, "../../RawAssets", Folder);
 			if (!System.IO.Directory.Exists(ArtDir)) continue;
