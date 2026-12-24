@@ -96,6 +96,7 @@ struct FSFResults
 struct FSFStatusScreen
 {
 	bool bOpen = false;
+	int32 Academy = 0, Row = 0, Armed = -1;
 	bool bEdit = false; // before a battle: equipment can be changed
 	int32 Unit = 0;
 	int32 Sel = 0;
@@ -228,6 +229,7 @@ public:
 	const FSFStatusScreen& GetStatus() const { return Status; }
 	const sf::PartyGear& GetGear() const { return Gear; }
 	int32 StatusRows() const;
+	void TrainingPage(int32 Page);
 	void StatusMove(int32 Delta);     // up and down the rows (or the item list)
 	void StatusTurn(int32 Delta);     // previous / next unit
 	void StatusShow(int32 UnitIdx);
