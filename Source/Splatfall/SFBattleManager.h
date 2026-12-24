@@ -6,6 +6,7 @@
 #include "SFSpellFX.h"
 #include "SFBattleManager.generated.h"
 
+class UNiagaraSystem;
 class ASFUnitActor;
 class ASFCameraPawn;
 class UInstancedStaticMeshComponent;
@@ -336,6 +337,15 @@ private:
 	TArray<int32> PathKeys, PathFireKeys; // move preview dots
 	TArray<float> FieldStr, FieldTarget;   // 3 layers (fire, ice, holy) x W x D, what the board shows
 	// XY is the tile offset from the impact. Z is radius in tiles, negative when idle.
+	UPROPERTY(Transient) TObjectPtr<UProceduralMeshComponent> RidgeCards;
+	UPROPERTY(Transient) TArray<TObjectPtr<UNiagaraSystem>> RidgeBursts;
+	void BuildRidge(UMaterialInterface* Mat);
+	void TickRidge(float Dt);
+	void RidgeBurst(int32 X, int32 Z, bool bSteam);
+	float RidgeYaw = 999.f, ShowerTimer = 0.f;
+	FRandomStream RidgeRain;
+	int32 BurstBudget = 4;
+	bool bRidgeDirty = true;
 	TArray<FVector3f> FieldWaves;
 	bool bFieldsDirty = false;
 	void UpdateFieldDetail(float Dt, bool bChanged);

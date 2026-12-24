@@ -345,8 +345,8 @@ static TWeakObjectPtr<UMaterialInterface> CachedTile;
 static const TCHAR* GlowPackage = TEXT("/Game/Splatfall/Materials/M_TileHighlight2");
 static const TCHAR* GlowObject = TEXT("/Game/Splatfall/Materials/M_TileHighlight2.M_TileHighlight2");
 static TWeakObjectPtr<UMaterialInterface> CachedGlow;
-static const TCHAR* FieldPackage = TEXT("/Game/Splatfall/Materials/M_TileField5");
-static const TCHAR* FieldObject = TEXT("/Game/Splatfall/Materials/M_TileField5.M_TileField5");
+static const TCHAR* FieldPackage = TEXT("/Game/Splatfall/Materials/M_TileField6");
+static const TCHAR* FieldObject = TEXT("/Game/Splatfall/Materials/M_TileField6.M_TileField6");
 static TWeakObjectPtr<UMaterialInterface> CachedField;
 static const TCHAR* PuppetPackage = TEXT("/Game/Splatfall/Materials/M_Puppet3");
 static const TCHAR* PuppetObject = TEXT("/Game/Splatfall/Materials/M_Puppet3.M_Puppet3");
@@ -752,6 +752,34 @@ static UMaterial* BuildHighlight(UObject* Outer, FName Name, EObjectFlags Flags)
 static const TCHAR* FieldHLSL = TEXT(R"HLSL(
 // The same material also shades the two procedural detail sections.
 // Their vertex channels hold normalised height and facet illumination.
+// Painted plants and timed sprites are batched into separate mesh sections.
+if (Kind > 4.5)
+{
+	float2 st = RidgeUV;
+	float seed = Facet.g;
+	if (Kind < 5.5)
+	{
+		st.x += (1-st.y)*(sin(Time*2.3+seed*6.28+WP.x*.009)*.055 + sin(Time*3.4+WP.y*.015)*.022);
+		float cell = floor(Facet.r*255.0+.5);
+		float2 plantUV = (float2(fmod(cell,4.),floor(cell*.25))+clamp(st,.012,.988))*.25;
+		float4 leaf = Texture2DSampleLevel(RidgeSheet,RidgeSheetSampler,plantUV,0);
+		return float4(leaf.rgb*(.59+.31*seed)*lerp(1.,.46,st.y*st.y),leaf.a);
+	}
+	if (Kind > 8.5)
+	{
+		float2 p=st*2-1;
+		float speckle=sin(WP.x*.13+sin(WP.y*.15))+sin(WP.y*.19);
+		float puddle=1-smoothstep(.64,1.03,length(p)+speckle*.085);
+		float glimmer=pow(saturate(cos(WP.x*.045+WP.y*.19+Time*1.9+speckle)),16.);
+		return float4(float3(.025,.135,.20)+float3(.19,.30,.34)*glimmer,puddle*.69);
+	}
+	float f=floor(frac(Time*(Kind<6.5 ? .91 : Kind<7.5 ? .66 : 1.21)+seed)*64.);
+	float2 page=(float2(fmod(f,8.),floor(f/8.))+clamp(st,.012,.988))*.125;
+	float3 mask=Texture2DSampleLevel(RidgeSheet,RidgeSheetSampler,page,0).rgb;
+	if (Kind<6.5) return float4(lerp(float3(2.6,.14,.006),float3(3.6,1.56,.11),st.y*st.y),mask.r*.79);
+	if (Kind<7.5) return float4(float3(1.58,2.45,3.14),mask.g);
+	return float4(float3(.53,.79,.84),mask.b*.79);
+}
 if (Kind > 2.5)
 {
 	float h = Facet.r, faceShade = Facet.g;
@@ -913,6 +941,11 @@ static UMaterial* BuildField(UObject* Outer, FName Name, EObjectFlags Flags)
 	AddIn(TEXT("WaveRadius"), Data(10, TEXT("RadiusFallback")));
 	AddIn(TEXT("Forming"), Data(11, TEXT("FormingFallback")));
 	AddIn(TEXT("Facet"), AddExpr<UMaterialExpressionVertexColor>(M));
+	AddIn(TEXT("RidgeUV"), AddExpr<UMaterialExpressionTextureCoordinate>(M));
+	auto* RidgeTexture=AddExpr<UMaterialExpressionTextureObjectParameter>(M);
+	RidgeTexture->ParameterName=TEXT("RidgeSheet");
+	RidgeTexture->Texture=LoadObject<UTexture>(nullptr,TEXT("/Engine/EngineResources/WhiteSquareTexture.WhiteSquareTexture"));
+	AddIn(TEXT("RidgeSheet"),RidgeTexture);
 	AddIn(TEXT("Kind"), Scalar(TEXT("Kind"), 0.f));
 	AddIn(TEXT("TileM"), Scalar(TEXT("TileM"), 1.f));
 	AddIn(TEXT("Time"), AddExpr<UMaterialExpressionTime>(M));
@@ -1294,7 +1327,7 @@ void EnsureAssets()
 	{
 		UPackage* Pkg = CreatePackage(FieldPackage);
 		Pkg->FullyLoad();
-		UMaterial* M = BuildField(Pkg, TEXT("M_TileField5"), RF_Public | RF_Standalone);
+		UMaterial* M = BuildField(Pkg, TEXT("M_TileField6"), RF_Public | RF_Standalone);
 		SaveAsset(Pkg, M);
 	}
 	if (!LoadObject<UMaterialInterface>(nullptr, PuppetObject, nullptr, LOAD_NoWarn | LOAD_Quiet))

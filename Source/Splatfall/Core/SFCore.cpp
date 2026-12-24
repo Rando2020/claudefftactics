@@ -125,7 +125,7 @@ const std::map<std::string, Ability>& Abilities()
 			m["beacon"] = Make("beacon", "Storm Beacon", Kind::Mag, 6, 1, 0,
 				{Lv(12, 0.f, "Mark a tile. Lightning strikes after two more unit turns.")});
 			m["conduction"] = Make("conduction", "Conduction", Kind::Mag, 5, 1, 0,
-				{Lv(15, 1.05f, "Target water. Shock connected shores, including allies.")});
+				{Lv(15, 1.05f, "Target water or wet ground. Shock connected banks, including allies.")});
 			m["thermal"] = Make("thermal", "Thermal Shock", Kind::Mag, 5, 1, 0,
 				{Lv(13, 2.6f, "Shatter Glacial Prison or ice under a target.")});
 			AbilityLevel storm = Lv(22, 1.35f, "Lightning and frost. Slow and ice a cross. Hits allies.");
@@ -530,7 +530,7 @@ const std::vector<Stage>& Stages()
 	static const std::vector<Stage> S = [] {
 	std::vector<Stage> V = {
 		{
-			"ember_ridge", "Ember Ridge", "Chapter 1", "Defeat the raiders. Burning ground hurts anyone who walks through it.",
+			"ember_ridge", "Ember Ridge", "Chapter 1", "Defeat the raiders. Wet ground conducts lightning. Freeze it to slide or use fire to dry it.",
 			{
 				"000111000000",
 				"001221100000",
@@ -552,6 +552,8 @@ const std::vector<Stage>& Stages()
 				{"Snik", "goblin", Team::Enemy, 8, 7}, {"Grub", "goblin", Team::Enemy, 10, 8}, {"Morg", "brute", Team::Enemy, 9, 10},
 			},
 			{
+				{2,6,Field::Wet,12,0}, {1,6,Field::Wet,12,0}, {3,6,Field::Wet,12,0},
+				{2,5,Field::Wet,12,0}, {2,7,Field::Wet,12,0},
 				{4, 4, Field::Fire, 14, 4}, {5, 4, Field::Fire, 14, 4}, {6, 4, Field::Fire, 14, 4},
 				{3, 5, Field::Fire, 14, 4}, {4, 5, Field::Fire, 14, 4}, {5, 5, Field::Fire, 14, 4},
 			},
@@ -827,14 +829,24 @@ bool Battle::CanIgnite(int x, int z) const
 	return vegetated && t && t->grass && !t->tree && !t->crystal && !t->blocked && !t->water && !t->bridge && t->h <= 1 && !IsShore(x, z);
 }
 
+void Battle::Rain(int x, int z, int radius, int turns)
+{
+	if (turns <= 0 || !InBounds(x,z)) return;
+	for (int j=0; j<D; ++j)
+		for (int i=0; i<W; ++i)
+			if (Manh(i,j,x,z)<=radius)
+				Paint(i,j,Field::Wet,turns,0,Team::Player);
+}
+
 bool Battle::CanPaint(int x, int z, Field f) const
 {
 	const Tile* t = TileAt(x, z);
 	if (!t || t->tree || t->crystal) return false;
+	if (f == Field::Wet) return !t->blocked && !t->water && !t->bridge && t->field != Field::Holy && t->field != Field::Ice;
 	if (t->water)
 		return f == Field::Ice || ((f == Field::Fire || f == Field::None) && t->field == Field::Ice);
 	if (t->blocked || (t->field == Field::Holy && f != Field::Holy)) return false;
-	return f != Field::Fire || t->field == Field::Ice || CanIgnite(x, z);
+	return f != Field::Fire || t->field == Field::Wet || t->field == Field::Ice || CanIgnite(x, z);
 }
 
 std::vector<Step> Battle::FieldFootprint(const Resolved& ab, const Unit& caster, int tx, int tz) const
@@ -877,6 +889,8 @@ bool Battle::Paint(int x, int z, Field f, int turns, int power, Team team, Field
 	const Field before = t.field;
 	if (before == Field::Holy && f != Field::Holy) return false; // consecrated ground can't burn or freeze
 	Field after = f;
+	if (f==Field::Wet && before==Field::Wet) turns=std::max(turns,t.fieldTurns);
+	if (f==Field::Fire && before==Field::Wet) after=Field::None;
 	if ((f == Field::Fire && before == Field::Ice) || (f == Field::Ice && before == Field::Fire)) after = Field::None; // melt / put out
 	// A unit on a thawing crossing keeps its footing through its next move.
 	if (t.water && after == Field::None && UnitAt(x, z))
@@ -1192,15 +1206,16 @@ std::vector<Step> Battle::AoeTiles(const Resolved& ab, int tx, int tz) const
 	}
 	if (ab.id == "conduction")
 	{
-		if (!tiles[tz][tx].water) return out;
-		// Flood only water. Include each bank once, even where a river bends.
+		auto conducts = [](const Tile& t) { return t.water || t.field == Field::Wet; };
+		if (!InBounds(tx,tz) || !conducts(tiles[tz][tx])) return out;
+		// Wet ground extends the connected area. Dry banks take a hit but stop propagation.
 		bool marked[D][W] = {};
 		marked[tz][tx] = true;
 		out.push_back({tx,tz});
 		for (size_t i = 0; i < out.size(); ++i)
 		{
 			const Step s = out[i];
-			if (!tiles[s.z][s.x].water) continue;
+			if (!conducts(tiles[s.z][s.x])) continue;
 			for (Step d : {Step{1,0}, Step{-1,0}, Step{0,1}, Step{0,-1}})
 			{
 				const int x = s.x + d.x, z = s.z + d.z;

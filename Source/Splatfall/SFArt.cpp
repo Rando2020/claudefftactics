@@ -26,6 +26,7 @@ static UTexture2D* ReadPaletteArt(const FString& Path)
 	for (int32 I=0;I<Count;++I)
 	{
 		const FString& Row=Lines[I+2];
+		if (Row.Len()==9 && Row.Mid(2)==TEXT(" c None")) { Palette.Add(Code(Row,0),FColor::Transparent); continue; }
 		if (Row.Len()!=12 || Row.Mid(2,4)!=TEXT(" c #")) return nullptr;
 		Palette.Add(Code(Row,0),FColor::FromHex(Row.Right(6)));
 	}

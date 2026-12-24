@@ -23,7 +23,7 @@ enum class Kind { Phys, Mag, Heal, Buff, Thrown };
 //  Fire: damage when walked through and at the start of a turn spent on it. Melts ice.
 //  Ice:  stepping on it slides you until something stops you (free distance). Puts out fire.
 //  Holy: the consecrating team heals and loses Burn at turn start. Fire and ice can't overwrite it.
-enum class Field { None, Fire, Ice, Holy };
+enum class Field { None, Fire, Ice, Holy, Wet };
 
 // How long each field lasts, in unit turns (7 units on the board = about one round).
 constexpr int FIRE_TURNS = 8;
@@ -312,6 +312,7 @@ public:
 	bool IsShore(int x, int z) const;
 	bool CanIgnite(int x, int z) const;
 	bool CanHoldField(int x, int z) const { const Tile* t = TileAt(x, z); return t && !t->water && !t->blocked; }
+	void Rain(int x, int z, int radius, int turns);
 	bool CanPaint(int x, int z, Field f) const;
 	std::vector<Step> FieldFootprint(const Resolved& ab, const Unit& caster, int tx, int tz) const;
 	bool CanCastOnGround(const Resolved& ab, const Unit& caster, int tx, int tz) const;
