@@ -140,6 +140,12 @@ void ASFUnitActor::Setup(const sf::Unit& U, float InHeight)
 	P(Cylinder, {0, 0, 1}, {.75f, .75f, .02f}, bPlayer ? FLinearColor(.25f, .9f, .55f) : FLinearColor(.95f, .3f, .25f));
 }
 
+void ASFUnitActor::SetSpriteStencil(int32 Value)
+{
+	for (UStaticMeshComponent* C : PartComps)
+		if (C) C->SetCustomDepthStencilValue(FMath::Clamp(Value, 1, 255));
+}
+
 void ASFUnitActor::PlayPath(const TArray<FVector>& Points, const TArray<bool>& Slides)
 {
 	Path = Points;

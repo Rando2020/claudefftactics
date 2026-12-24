@@ -24,7 +24,8 @@ Tests/sftests*
 *.exe
 
 # Local agent/tool state
-.claude/
+.claude/*
+!.claude/settings.json
 .claude-flow/
 .swarm/
 
