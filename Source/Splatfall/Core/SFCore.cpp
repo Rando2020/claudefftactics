@@ -85,13 +85,13 @@ const std::map<std::string, Ability>& Abilities()
 			m["attack"] = a;
 		}
 		{
-			AbilityLevel l1 = Lv(10, 1.3f, "Arcing fire orb. Hits everyone in a cross."); l1.aoe = 1;
+			AbilityLevel l1 = Lv(10, 1.3f, "Hits a cross. Only grass and meadow stay alight."); l1.aoe = 1;
 			AbilityLevel l2 = Lv(14, 1.5f, "Bigger blast. Leaves targets burning."); l2.aoe = 1; l2.burn = 2;
 			AbilityLevel l3 = Lv(20, 1.7f, "Inferno: wide blast with chain explosions. Long burn."); l3.aoe = 2; l3.burn = 3;
 			m["fireball"] = Make("fireball", "Fireball", Kind::Mag, 5, 1, 1, {l1, l2, l3});
 		}
 		{
-			AbilityLevel l1 = Lv(7, 1.6f, "Ice needle. Crystals erupt, then shatter.");
+			AbilityLevel l1 = Lv(7, 1.6f, "Freeze water to cross it. Ice makes units slide.");
 			AbilityLevel l2 = Lv(10, 1.75f, "Pierces through to one unit behind."); l2.pierce = 1;
 			AbilityLevel l3 = Lv(14, 1.9f, "Pierces two deep and Slows everything it hits."); l3.pierce = 2; l3.slow = 2;
 			m["frost"] = Make("frost", "Frost Lance", Kind::Mag, 6, 1, 0, {l1, l2, l3});
@@ -182,7 +182,8 @@ Battle BuildBattle(uint32_t seed, const char* const* rows, const std::vector<std
 			t.z = z;
 			const char c = rows[z][x];
 			t.water = (c == 'w');
-			t.h = t.water ? 0 : (c - '0');
+			t.bridge = (c == 'b');
+			t.h = (t.water || t.bridge) ? 0 : (c - '0');
 			t.blocked = t.water;
 		}
 	for (const auto& tr : trees)
@@ -242,7 +243,13 @@ Battle Battle::FromStage(const Stage& s, uint32_t seed, const PartyXP* xp)
 	std::vector<RosterEntry> roster;
 	for (const StageUnit& u : s.units) roster.push_back({u.name, u.cls, u.team, u.x, u.z, u.bonus});
 	Battle b = BuildBattle(seed, s.map, s.trees, s.crystals, roster);
-	for (const StagePaint& p : s.paint) b.Paint(p.x, p.z, p.field, p.turns, p.power, p.team);
+	b.vegetated = std::string(s.id) != "frozen_mere" && std::string(s.id) != "sunken_chapel";
+	for (const StagePaint& p : s.paint)
+	{
+		if (std::string(s.id) == "frozen_mere" && p.field == Field::Ice && InBounds(p.x, p.z))
+			b.tiles[p.z][p.x].water = true;
+		b.Paint(p.x, p.z, p.field, p.turns, p.power, p.team);
+	}
 	if (xp)
 		for (Unit& u : b.units)
 		{
@@ -273,8 +280,8 @@ const std::vector<Stage>& Stages()
 				"000111000000",
 				"001221100000",
 				"001222110000",
-				"000111110000",
-				"000000111000",
+				"0001111wbwww",
+				"0000001110ww",
 				"00000112211w",
 				"0000112332ww",
 				"000011233210",
@@ -296,7 +303,7 @@ const std::vector<Stage>& Stages()
 			{
 				{"", "Where spells land, the ground remembers. Fire keeps burning. Frost stays frozen."},
 				{"Aldric", "Raiders torched the Hollow last night. Their tracks lead up Ember Ridge."},
-				{"Seren", "The brush they lit is still burning. Walk through it and you'll feel it."},
+				{"Seren", "I can freeze the stream if they hold the bridge. Watch your footing."},
 				{"Lys", "Then we go around it, or we make it burn for us."},
 			},
 			{
@@ -522,14 +529,75 @@ bool Battle::PaintsField(const Resolved& ab) const
 	return ab.id == "fireball" || ab.id == "bomb" || ab.id == "frost" || ab.id == "sanctuary";
 }
 
+bool Battle::IsShore(int x, int z) const
+{
+	const Tile* t = TileAt(x, z);
+	if (!t || t->h > 1 || t->water || t->bridge) return false;
+	for (int d : {-1, 1})
+	{
+		const Tile* a = TileAt(x + d, z);
+		const Tile* b = TileAt(x, z + d);
+		if ((a && a->water) || (b && b->water)) return true;
+	}
+	return false;
+}
+
+bool Battle::CanIgnite(int x, int z) const
+{
+	const Tile* t = TileAt(x, z);
+	return vegetated && t && !t->tree && !t->crystal && !t->blocked && !t->water && !t->bridge && t->h <= 1 && !IsShore(x, z);
+}
+
+bool Battle::CanPaint(int x, int z, Field f) const
+{
+	const Tile* t = TileAt(x, z);
+	if (!t || t->tree || t->crystal) return false;
+	if (t->water)
+		return f == Field::Ice || ((f == Field::Fire || f == Field::None) && t->field == Field::Ice);
+	if (t->blocked || (t->field == Field::Holy && f != Field::Holy)) return false;
+	return f != Field::Fire || t->field == Field::Ice || CanIgnite(x, z);
+}
+
+std::vector<Step> Battle::FieldFootprint(const Resolved& ab, const Unit& caster, int tx, int tz) const
+{
+	if (!InBounds(tx, tz) || !PaintsField(ab)) return {};
+	if (ab.id != "frost") return AoeTiles(ab, tx, tz);
+	const int vx = tx - caster.x, vz = tz - caster.z;
+	const int dx = std::abs(vx) >= std::abs(vz) ? Sign(vx) : 0;
+	const int dz = dx ? 0 : Sign(vz);
+	std::vector<Step> cells;
+	for (int k = 0; k <= ab.pierce && InBounds(tx, tz); ++k, tx += dx, tz += dz)
+	{
+		cells.push_back({tx, tz});
+		if (!dx && !dz) break;
+	}
+	return cells;
+}
+
+bool Battle::CanCastOnGround(const Resolved& ab, const Unit& caster, int tx, int tz) const
+{
+	if (!PaintsField(ab)) return false;
+	const Field f = ab.id == "frost" ? Field::Ice : ab.id == "sanctuary" ? Field::Holy : Field::Fire;
+	for (const Step& s : FieldFootprint(ab, caster, tx, tz))
+		if (CanPaint(s.x, s.z, f)) return true;
+	return false;
+}
+
 bool Battle::Paint(int x, int z, Field f, int turns, int power, Team team, FieldChange* out)
 {
-	if (!CanHoldField(x, z)) return false;
+	if (!CanPaint(x, z, f)) return false;
 	Tile& t = tiles[z][x];
 	const Field before = t.field;
 	if (before == Field::Holy && f != Field::Holy) return false; // consecrated ground can't burn or freeze
 	Field after = f;
 	if ((f == Field::Fire && before == Field::Ice) || (f == Field::Ice && before == Field::Fire)) after = Field::None; // melt / put out
+	// A unit on a thawing crossing keeps its footing through its next move.
+	if (t.water && after == Field::None && UnitAt(x, z))
+	{
+		t.fieldTurns = 1;
+		return false;
+	}
+	if (t.water) t.blocked = after != Field::Ice;
 	t.field = after;
 	t.fieldTurns = after == Field::None ? 0 : turns;
 	t.fieldPower = after == Field::None ? 0 : power;
@@ -546,6 +614,8 @@ std::vector<FieldChange> Battle::AgeFields()
 		{
 			Tile& t = tiles[z][x];
 			if (t.field == Field::None || --t.fieldTurns > 0) continue;
+			if (t.water && UnitAt(x, z)) { t.fieldTurns = 1; continue; }
+			if (t.water) t.blocked = true;
 			gone.push_back(FieldChange{x, z, t.field, Field::None});
 			t.field = Field::None;
 			t.fieldTurns = t.fieldPower = 0;
@@ -684,7 +754,7 @@ bool Battle::ValidTarget(const Resolved& ab, const Unit& caster, int tx, int tz)
 		const Tile* t = TileAt(tx, tz);
 		return t && !t->blocked && !UnitAt(tx, tz);
 	}
-	if (PaintsField(ab) && CanHoldField(tx, tz)) return true; // paint bare ground
+	if (CanCastOnGround(ab, caster, tx, tz)) return true; // paint bare ground
 	return !Affected(ab, caster, tx, tz).empty();
 }
 
@@ -752,7 +822,7 @@ ActionResult Battle::Perform(Unit& caster, const Resolved& ab, int tx, int tz)
 	ActionResult res;
 	FaceToward(caster, tx, tz);
 	res.hits = Resolve(ab, caster, tx, tz);
-	const bool paints = PaintsField(ab) && CanHoldField(tx, tz);
+	const bool paints = CanCastOnGround(ab, caster, tx, tz);
 	if (res.hits.empty() && !ab.leap && !paints) return res;
 	caster.mp -= ab.mp;
 	if (ab.leap) { caster.x = tx; caster.z = tz; }
@@ -800,11 +870,7 @@ ActionResult Battle::Perform(Unit& caster, const Resolved& ab, int tx, int tz)
 			for (const Step& s : AoeTiles(ab, tx, tz)) paint(s.x, s.z, Field::Holy, HOLY_TURNS, std::max(3, RoundI(caster.ma * .35f)));
 		else if (ab.id == "frost")
 		{
-			// the lance freezes its target tile and every tile it pierces through
-			const int vx = tx - caster.x, vz = tz - caster.z;
-			const int dx = std::abs(vx) >= std::abs(vz) ? Sign(vx) : 0;
-			const int dz = dx ? 0 : Sign(vz);
-			for (int k = 0; k <= ab.pierce; ++k) paint(tx + dx * k, tz + dz * k, Field::Ice, ICE_TURNS, 0);
+			for (const Step& s : FieldFootprint(ab, caster, tx, tz)) paint(s.x, s.z, Field::Ice, ICE_TURNS, 0);
 		}
 	}
 	if (ab.leap) FaceNearestFoe(caster);

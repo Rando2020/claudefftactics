@@ -2,6 +2,7 @@
 #include "SFHighlands.h"
 #include "Engine/Texture2D.h"
 #include "UnrealClient.h"
+#include "ProceduralMeshComponent.h"
 
 #include "Components/DirectionalLightComponent.h"
 #include "Components/ExponentialHeightFogComponent.h"
@@ -31,6 +32,8 @@
 #include "SFUnitActor.h"
 #include "Splatfall.h"
 #include "UObject/ConstructorHelpers.h"
+
+#include "SFEnvironment.inl"
 
 namespace
 {
@@ -461,12 +464,8 @@ void ASFBattleManager::BuildBoard()
 				: T.h == 2         ? ESFTerrain::Earth
 				: T.h == 3         ? ESFTerrain::Rock
 								   : ESFTerrain::Stone;
-			if (!T.water && T.h <= 1)
-			{
-				const int32 Nx[4] = {1, -1, 0, 0}, Nz[4] = {0, 0, 1, -1};
-				for (int32 n = 0; n < 4; ++n)
-					if (sf::Battle::InBounds(X + Nx[n], Z + Nz[n]) && Battle.tiles[Z + Nz[n]][X + Nx[n]].water) K = ESFTerrain::Sand;
-			}
+			if (Battle.IsShore(X, Z)) K = ESFTerrain::Sand;
+			if (T.bridge) K = ESFTerrain::Water;
 			Terrain[Z * sf::W + X] = K;
 		}
 
@@ -531,30 +530,7 @@ void ASFBattleManager::BuildBoard()
 		TileISMs.Add(I);
 	}
 
-	// rocks share the painted stone material (no tile grid on them)
-	RockISM = NewObject<UInstancedStaticMeshComponent>(this);
-	RockISM->SetStaticMesh(CubeMesh);
-	RockISM->SetupAttachment(RootComponent);
-	RockISM->SetNumCustomDataFloats(1);
-	RockISM->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-	RockISM->SetRenderCustomDepth(true);
-	RockISM->SetCustomDepthStencilValue(1);
-	if (TileMaterial)
-	{
-		const int32 k = static_cast<int32>(ESFTerrain::Stone);
-		UMaterialInstanceDynamic* M = UMaterialInstanceDynamic::Create(TileMaterial, this);
-		M->SetVectorParameterValue(TEXT("TopLight"), Hex(Pal[k].Accent));
-		M->SetVectorParameterValue(TEXT("TopDark"), Hex(Pal[k].Side));
-		M->SetVectorParameterValue(TEXT("Side"), Hex(Pal[k].Side));
-		M->SetVectorParameterValue(TEXT("SideDark"), Hex(Pal[k].SideDark));
-		M->SetVectorParameterValue(TEXT("Accent"), Hex(Pal[k].Accent));
-		M->SetScalarParameterValue(TEXT("AccentAmt"), 1.f);
-		M->SetScalarParameterValue(TEXT("Rims"), 0.f);
-		RockISM->SetMaterial(0, M);
-	}
-	RockISM->RegisterComponent();
-	AddInstanceComponent(RockISM);
-
+	SFEnvironment::FKit Kit(bFrost, bAbbey);
 	auto Prop = [this](UStaticMesh* Mesh, const FVector& At, const FRotator& Rot, const FVector& Scale, const FLinearColor& Color, bool bShadow = true) {
 		UStaticMeshComponent* C = NewObject<UStaticMeshComponent>(this);
 		C->SetStaticMesh(Mesh);
@@ -583,91 +559,36 @@ void ASFBattleManager::BuildBoard()
 		{
 			const sf::Tile& T = Battle.tiles[Z][X];
 			const ESFTerrain K = TerrainAt(X, Z);
-			const FVector Top = TileTop(X, Z) - FVector(0, 0, T.water ? 12.f : 0.f);
+			const FVector Top = TileTop(X, Z) - FVector(0, 0, T.bridge ? 30.f : T.water ? 12.f : 0.f);
 			const float H = Top.Z + Base;
 			const FTransform Xf(FRotator::ZeroRotator, FVector(Top.X, Top.Y, (Top.Z - Base) * .5f), FVector(TileSize / 100.f, TileSize / 100.f, H / 100.f));
 			UInstancedStaticMeshComponent* I = TileISMs[static_cast<int32>(K)];
 			const int32 Idx = I->AddInstance(Xf, false);
 			I->SetCustomDataValue(Idx, 0, Top.Z / 100.f, false);
 
-			// Only decorate exposed faces. Reuse the non-colliding rock batch
-			// so ledges cannot intercept a click or alter the walkable surface.
-			if (!T.water)
-			{
-				FRandomStream Faces(93 + X * 1619 + Z * 3571);
-				const int32 DX[] = {1, 0, -1, 0}, DZ[] = {0, 1, 0, -1};
-				for (int32 Edge = 0; Edge < 4; ++Edge)
-				{
-					const int32 Ex = X + DX[Edge], Ez = Z + DZ[Edge];
-					const bool bOutside = !sf::Battle::InBounds(Ex, Ez);
-					const bool bBank = !bOutside && Battle.tiles[Ez][Ex].water;
-					const float Drop = bOutside ? 165.f : float(Top.Z - TileTop(Ex, Ez).Z);
-					if (Drop < 15.f) continue;
-					const FVector Out(DX[Edge], DZ[Edge], 0);
-					const FVector Across(-Out.Y, Out.X, 0);
-					const int32 Courses = FMath::Clamp(int32(Drop / 42.f), 1, 4);
-					for (int32 Row = 0; Row < Courses; ++Row)
-					{
-						const int32 Count = bBank ? 3 : 2;
-						const float Span = TileSize / Count;
-						for (int32 Piece = 0; Piece < Count; ++Piece)
-						{
-							if (Faces.FRand() < .24f) continue;
-							const float Thick = FMath::Min(Drop / Courses * .55f, Faces.FRandRange(12.f, 26.f));
-							const float Offset = (Piece + .5f) * Span - .5f * TileSize;
-							const FVector Pos = Top + Out * (TileSize * .5f - 2.f) + Across * Offset
-								- FVector(0, 0, (Row + .55f) * Drop / Courses);
-							const FVector Dim(Faces.FRandRange(.12f, .25f), Span * .0095f, Thick * .01f);
-							const FRotator Tilt(0, Edge * 90.f + Faces.FRandRange(-6.f, 6.f), bBank ? 0.f : Faces.FRandRange(-5.f, 5.f));
-							const int32 FaceId = RockISM->AddInstance(FTransform(Tilt, Pos, Dim), false);
-							RockISM->SetCustomDataValue(FaceId, 0, float(Pos.Z + Thick * .5f) / 100.f, false);
-						}
-					}
-				}
-			}
-
-			FRandomStream R(X * 7919 + Z * 104729 + 17);
 			const FVector Center = TileTop(X, Z);
+			if (T.bridge) { Kit.Bridge(Center); continue; }
+			if (T.water) continue;
+			const int32 DX[] = {1, 0, -1, 0}, DZ[] = {0, 1, 0, -1};
+			for (int32 Edge = 0; Edge < 4; ++Edge)
+			{
+				const int32 Ex = X + DX[Edge], Ez = Z + DZ[Edge];
+				const bool bOutside = !sf::Battle::InBounds(Ex, Ez);
+				const bool bBank = !bOutside && Battle.tiles[Ez][Ex].water;
+				const float Drop = bOutside ? 155.f : float(Top.Z - TileTop(Ex, Ez).Z);
+				if (Drop < 15.f) continue;
+				const bool bSteps = bAbbey && (X == 5 || X == 6) && Edge == 3 && Drop == LevelHeight;
+				Kit.Edge(Top, FVector(DX[Edge], DZ[Edge], 0), Drop, bBank, bSteps);
+			}
+			FRandomStream R(X * 7919 + Z * 104729 + 17);
 			if (T.tree)
 			{
-				const bool bPine = bFrost || T.h >= 3;
-				const FLinearColor Trunk(.16f, .08f, .04f);
-				Prop(CylinderMesh, Center + FVector(0, 0, 35), FRotator::ZeroRotator, FVector(.13f, .13f, .7f), Trunk);
-				if (bPine)
-				{
-					for (int32 L = 0; L < 3; ++L)
-						Prop(ConeMesh, Center + FVector(0, 0, 75 + L * 38), FRotator(0, R.FRandRange(0, 90), 0), FVector(.95f - L * .25f, .95f - L * .25f, .75f),
-							bFrost ? FLinearColor(.1f + L * .12f, .2f + L * .13f, .22f + L * .14f) : FLinearColor(.05f + L * .02f, .22f + L * .05f, .1f));
-				}
-				else
-				{
-					const FLinearColor Leaf[3] = {FLinearColor(.06f, .26f, .05f), FLinearColor(.1f, .38f, .07f), FLinearColor(.2f, .5f, .1f)};
-					Prop(SphereMesh, Center + FVector(0, 0, 108), FRotator::ZeroRotator, FVector(1.f, 1.f, .72f) * R.FRandRange(.9f, 1.08f), Leaf[0]);
-					Prop(SphereMesh, Center + FVector(R.FRandRange(-18, -8), R.FRandRange(6, 16), 132), FRotator::ZeroRotator, FVector(.74f, .74f, .6f), Leaf[1]);
-					Prop(SphereMesh, Center + FVector(R.FRandRange(6, 16), R.FRandRange(-14, -4), 150), FRotator::ZeroRotator, FVector(.5f, .5f, .44f), Leaf[2]);
-				}
+				if (bAbbey) Kit.Pillar(Center, X == 0 ? 116.f : 83.f);
+				else Kit.Tree(Center, bFrost || T.h >= 3);
 			}
-			else if (T.crystal)
-			{
-				// faceted crystal cluster: stretched cubes turned on their edges, glowing past 1 so bloom catches them
-				const FLinearColor Glow(.35f, 1.4f, 3.2f);
-				Prop(CubeMesh, Center + FVector(0, 0, 42), FRotator(8, 45, 45), FVector(.16f, .16f, .85f), Glow);
-				Prop(CubeMesh, Center + FVector(20, 10, 26), FRotator(-24, 20, 45), FVector(.11f, .11f, .55f), Glow * .8f);
-				Prop(CubeMesh, Center + FVector(-16, -12, 22), FRotator(28, 70, 45), FVector(.09f, .09f, .45f), Glow * .7f);
-			}
-			else if (T.blocked)
-			{
-				// a couple of weathered stones in the same painted material as the cliffs, kept low
-				auto Stone = [&](const FVector& At, const FVector& Size, float Yaw) {
-					const FTransform Sx(FRotator(R.FRandRange(-8, 8), Yaw, R.FRandRange(-8, 8)), At + FVector(0, 0, Size.Z * 50.f), Size);
-					const int32 Si = RockISM->AddInstance(Sx, false);
-					RockISM->SetCustomDataValue(Si, 0, (At.Z + Size.Z * 100.f) / 100.f, false);
-				};
-				Stone(Center + FVector(R.FRandRange(-10, 10), R.FRandRange(-10, 10), -4), FVector(.5f, .42f, .34f), R.FRandRange(0, 90));
-				Stone(Center + FVector(26, -22, -4), FVector(.24f, .22f, .18f), R.FRandRange(0, 90));
-				if (R.FRand() < .5f) Stone(Center + FVector(-28, 20, -4), FVector(.18f, .2f, .13f), R.FRandRange(0, 90));
-			}
-			else if (!T.water && T.field == sf::Field::None && R.FRand() < (bAbbey ? .11f : bFrost ? .18f : .45f))
+			else if (T.crystal) Kit.Crystal(Center);
+			else if (T.blocked) Kit.Rock(Center, 39, 37, 46, SFEnvironment::FKit::Slate);
+			else if (T.field == sf::Field::None && R.FRand() < (bAbbey ? .11f : bFrost ? .18f : .45f))
 			{
 				// little set dressing, kept low so it never hides a unit
 				const int32 Kind = static_cast<int32>(K);
@@ -688,12 +609,31 @@ void ASFBattleManager::BuildBoard()
 				else
 				{
 					for (int32 pbl = 0; pbl < 3; ++pbl)
-						Prop(CubeMesh, Center + FVector(R.FRandRange(-38, 38), R.FRandRange(-38, 38), 3), FRotator(R.FRandRange(-20, 20), R.FRandRange(0, 90), R.FRandRange(-20, 20)),
-							FVector(R.FRandRange(.06f, .12f)), FLinearColor(.4f, .39f, .35f), false);
+						Kit.Rock(Center + FVector(R.FRandRange(-38,38),R.FRandRange(-38,38),-1),
+							7, 6, 7, SFEnvironment::FKit::Shale);
 				}
 			}
 		}
 	}
+
+	// The arcades sit on narrow plinths beyond the playable rim.
+	if (bAbbey)
+	{
+		for (int32 SideSign : {-1, 1})
+		{
+			const FVector Seat(SideSign*290, 628, 78);
+			Kit.Beam(Seat - FVector(103,0,45), Seat + FVector(103,0,-45), 65, 90, SFEnvironment::FKit::Slate);
+			Kit.Ruin(Seat, FVector::ForwardVector);
+		}
+		for (int32 SideSign : {-1,1})
+		{
+			const FVector BasePoint(SideSign*621, 180, 35);
+			Kit.Beam(BasePoint - FVector(0,128,40), BasePoint + FVector(0,128,-40), 60, 80, SFEnvironment::FKit::Slate);
+			Kit.Pillar(BasePoint, 151);
+			Kit.Pillar(BasePoint + FVector(0,94,0), 58);
+		}
+	}
+	Kit.Finish(this, BaseMaterial.Get());
 
 	// highlight slabs: move (blue), range (red), area (orange), cursor (white)
 	UMaterialInterface* Glow = SFMaterials::TileHighlight();
@@ -892,6 +832,7 @@ FString ASFBattleManager::FieldLabel(int32 X, int32 Z, FLinearColor& Color) cons
 		return FString::Printf(TEXT("Fire  \u00B7  burns %d  \u00B7  %s"), T.fieldPower, *Turns);
 	case sf::Field::Ice:
 		Color = IceTint;
+		if (T.water && T.fieldTurns == 1 && Battle.UnitAt(X,Z)) return TEXT("Thin ice: holds until vacated");
 		return FString::Printf(TEXT("Ice  \u00B7  slides  \u00B7  %s"), *Turns);
 	case sf::Field::Holy:
 		Color = HolyTint;
@@ -1424,6 +1365,9 @@ void ASFBattleManager::UpdateTargetHint()
 	}
 	else
 		for (const sf::Step& St : Battle.AoeTiles(Targeting, HoverX, HoverZ)) AoeSet.Add(sf::Battle::Key(St.x, St.z));
+	if (Targeting.id == "frost")
+		for (const sf::Step& Cell : Battle.FieldFootprint(Targeting, U, HoverX, HoverZ))
+			AoeSet.Add(sf::Battle::Key(Cell.x, Cell.z));
 	if (!Aff.empty())
 	{
 		// preview the unit under the cursor if it's caught, else the first one hit
@@ -1455,16 +1399,22 @@ void ASFBattleManager::UpdateTargetHint()
 	if (Battle.PaintsField(Targeting))
 	{
 		const bool bFire = Targeting.id == "fireball" || Targeting.id == "bomb", bIce = Targeting.id == "frost";
-		int32 Melts = 0, Blessed = 0;
-		for (int32 K : AoeSet)
+		int32 Melts = 0, Painted = 0, Crossings = 0, Held = 0;
+		const sf::Field Kind = bFire ? sf::Field::Fire : bIce ? sf::Field::Ice : sf::Field::Holy;
+		for (const sf::Step& Cell : Battle.FieldFootprint(Targeting, U, HoverX, HoverZ))
 		{
-			const sf::Field F = Battle.tiles[K / sf::W][K % sf::W].field;
-			if ((bFire && F == sf::Field::Ice) || (bIce && F == sf::Field::Fire)) ++Melts;
-			if (!(Targeting.id == "sanctuary") && F == sf::Field::Holy) ++Blessed;
+			if (!Battle.CanPaint(Cell.x, Cell.z, Kind)) continue;
+			const sf::Tile& Ground = Battle.tiles[Cell.z][Cell.x];
+			if (bFire && Ground.field == sf::Field::Ice && Ground.water && Battle.UnitAt(Cell.x,Cell.z)) ++Held;
+			else if ((bFire && Ground.field == sf::Field::Ice) || (bIce && Ground.field == sf::Field::Fire)) ++Melts;
+			else if (bIce && Ground.water) ++Crossings;
+			else ++Painted;
 		}
-		Line += bFire ? TEXT("   \u00B7  sets the ground alight") : bIce ? TEXT("   \u00B7  freezes the ground") : TEXT("   \u00B7  consecrates the ground");
-		if (Melts > 0) Line += bFire ? FString::Printf(TEXT(", melts %d ice"), Melts) : FString::Printf(TEXT(", puts out %d fire"), Melts);
-		if (Blessed > 0) Line += TEXT(", holy ground resists");
+		if (Painted) Line += FString::Printf(TEXT("  %s %d"), bFire ? TEXT("ignites") : bIce ? TEXT("freezes") : TEXT("blesses"), Painted);
+		if (Crossings) Line += FString::Printf(TEXT("  freezes %d water"), Crossings);
+		if (Melts) Line += FString::Printf(TEXT("  %s %d"), bFire ? TEXT("melts") : TEXT("extinguishes"), Melts);
+		if (Held) Line += TEXT("  ice holds until vacated");
+		if (!Painted && !Crossings && !Melts && !Held) Line += TEXT("  no terrain change");
 	}
 	Hint = Line + TEXT("   [click to confirm]");
 }

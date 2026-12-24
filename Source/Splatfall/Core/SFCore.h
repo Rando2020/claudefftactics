@@ -35,6 +35,7 @@ struct Tile
 {
 	int x = 0, z = 0, h = 0;
 	bool water = false;
+	bool bridge = false;
 	bool blocked = false;
 	bool tree = false;
 	bool crystal = false;
@@ -202,7 +203,7 @@ struct Stage
 	const char* title;   // "Ember Ridge"
 	const char* chapter; // "Chapter 1"
 	const char* goal;    // one line shown before the fight
-	const char* map[D];  // heights 0-9, 'w' water
+	const char* map[D];  // heights 0-9, 'w' water, 'b' timber crossing
 	std::vector<std::pair<int, int>> trees, crystals;
 	std::vector<StageUnit> units;
 	std::vector<StagePaint> paint;
@@ -220,6 +221,7 @@ class Battle
 {
 public:
 	Tile tiles[D][W];
+	bool vegetated = true; // snow and chapel paving are not grass, even at low elevation
 	std::vector<Unit> units;
 	std::mt19937 rng;
 
@@ -244,7 +246,11 @@ public:
 
 	// splat terrain
 	Field FieldAt(int x, int z) const { const Tile* t = TileAt(x, z); return t ? t->field : Field::None; }
-	bool CanHoldField(int x, int z) const { const Tile* t = TileAt(x, z); return t && !t->water && !t->blocked; }
+	bool IsShore(int x, int z) const;
+	bool CanIgnite(int x, int z) const;
+	bool CanPaint(int x, int z, Field f) const;
+	std::vector<Step> FieldFootprint(const Resolved& ab, const Unit& caster, int tx, int tz) const;
+	bool CanCastOnGround(const Resolved& ab, const Unit& caster, int tx, int tz) const;
 	bool PaintsField(const Resolved& ab) const; // can target empty ground because it leaves terrain
 	// Paints one tile, applying the interactions (fire melts ice, ice puts out fire, holy resists both).
 	// Returns true and fills Out if the tile changed.

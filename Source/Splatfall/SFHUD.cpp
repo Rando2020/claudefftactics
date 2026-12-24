@@ -551,7 +551,9 @@ void ASFHUD::DrawHeight(ASFBattleManager* M)
 	TxtRight(TEXT("Height"), R - Nz.X - 40.f * s, 92.f * s, Serif(), 30.f * s, Parch);
 	Hair(SW - 520.f * s, 156.f * s, 520.f * s, 0.f, .55f, Parch);
 	FString Info = ASFBattleManager::TerrainName(M->TerrainAt(Hx, Hz));
-	if (T.tree) Info += TEXT("  \u00B7  Tree");
+	if (T.bridge) Info = TEXT("Timber bridge");
+	else if (T.water && !T.blocked) Info = TEXT("Frozen water");
+	else if (T.tree) Info += TEXT("  \u00B7  Tree");
 	else if (T.crystal) Info += TEXT("  \u00B7  Crystal");
 	else if (T.blocked) Info += TEXT("  \u00B7  Impassable");
 	TxtRight(Info, R, 166.f * s, Serif(), 24.f * s, ParchDim);

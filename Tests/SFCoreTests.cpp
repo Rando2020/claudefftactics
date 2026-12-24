@@ -199,10 +199,10 @@ static void TestFieldsPainting()
 	const int mp0 = m.mp;
 	const ActionResult r = b.Perform(m, f, 5, 2);
 	EXPECT(r.hits.empty() && m.mp == mp0 - f.mp, "casting at the ground spends MP without hits");
-	EXPECT(r.fields.size() == 4, "Fireball paints its cross, minus the water tile");
-	EXPECT(b.FieldAt(5, 2) == Field::Fire && b.FieldAt(4, 2) == Field::Fire && b.FieldAt(5, 1) == Field::Fire, "fire on the blast");
-	EXPECT(b.FieldAt(5, 3) == Field::None, "water never holds a field");
-	EXPECT(b.tiles[2][5].fieldTurns == FIRE_TURNS && b.tiles[2][5].fieldPower >= 2, "fire has a duration and power");
+	EXPECT(r.fields.size() == 3, "Fireball skips the water and its sandy shore");
+	EXPECT(b.FieldAt(5, 2) == Field::None && b.FieldAt(4, 2) == Field::Fire && b.FieldAt(5, 1) == Field::Fire, "fire on the blast");
+	EXPECT(b.FieldAt(5, 3) == Field::None, "open water rejects fire");
+	EXPECT(b.tiles[2][4].fieldTurns == FIRE_TURNS && b.tiles[2][4].fieldPower >= 2, "fire has a duration and power");
 	for (const FieldChange& c : r.fields) EXPECT(c.before == Field::None && c.after == Field::Fire, "change records before/after");
 
 	// Firebomb leaves a single burning tile
@@ -211,10 +211,10 @@ static void TestFieldsPainting()
 	const ActionResult rb = b.Perform(g, b.AbFor(g, "bomb"), 8, 10);
 	EXPECT(rb.fields.size() == 1 && b.FieldAt(8, 10) == Field::Fire && b.tiles[10][8].fieldTurns == BOMB_FIRE_TURNS, "Firebomb burns one tile");
 
-	// demo map: water tiles can't be painted, so they aren't valid empty-ground targets
+	// Frost can open an otherwise blocked crossing.
 	Battle d = Battle::Demo();
 	Unit& dm = U(d, "Seren");
-	EXPECT(!d.ValidTarget(d.AbFor(dm, "frost"), dm, 8, 2), "no painting water");
+	EXPECT(d.ValidTarget(d.AbFor(dm, "frost"), dm, 8, 2), "water accepts frost");
 }
 
 static void TestFireDamage()
@@ -271,6 +271,71 @@ static void TestFieldsExpire()
 	b.Paint(6, 6, Field::Ice, 1, 0, Team::Player);
 	b.EndTurn(U(b, "Aldric"), false, false);
 	EXPECT(b.FieldAt(6, 6) == Field::None, "EndTurn ages fields");
+}
+
+static void TestCrossings()
+{
+	Battle b = FlatBoard();
+	Unit& m = U(b, "Seren");
+	Put(m, 2, 5);
+	Tile& lake = b.tiles[5][3];
+	lake.water = lake.blocked = true;
+	EXPECT(!b.CanIgnite(2, 5) && b.IsShore(2, 5), "sand cannot ignite");
+	EXPECT(b.CanIgnite(5, 5), "meadow can ignite");
+	b.tiles[5][5].h = 1;
+	EXPECT(b.CanIgnite(5, 5), "grass can ignite");
+	for (int h : {2, 3, 4})
+	{
+		b.tiles[5][5].h = h;
+		EXPECT(!b.Paint(5, 5, Field::Fire, 2, 3, m.team), "bare earth and stone reject fire");
+	}
+	EXPECT(!b.Paint(3, 5, Field::Holy, 3, 0, m.team), "no sanctifying open water");
+	EXPECT(b.PathTo(m, 3, 5).empty(), "open water blocks entry");
+	const auto fr = b.Perform(m, b.AbFor(m, "frost"), 3, 5);
+	EXPECT(fr.fields.size() == 1 && !lake.blocked && lake.water, "Frost Lance opens water");
+	auto path = b.PathTo(m, 4, 5);
+	EXPECT(path.size() == 2 && path[0].x == 3 && path[0].z == 5, "slide across water");
+	b.Perform(m, b.AbFor(m, "fireball"), 3, 5);
+	EXPECT(lake.blocked && lake.field == Field::None && b.PathTo(m, 3, 5).empty(), "fire returns lake to water");
+	b.Paint(3, 5, Field::Ice, 1, 0, m.team);
+	b.AgeFields();
+	EXPECT(lake.blocked && lake.field == Field::None, "natural thaw restores blocking");
+	b.Paint(3, 5, Field::Ice, 4, 0, m.team);
+	Put(m, 3, 5);
+	b.Paint(3, 5, Field::Fire, 4, 3, m.team);
+	b.AgeFields();
+	EXPECT(!lake.blocked && lake.field == Field::Ice && lake.fieldTurns == 1, "occupied ice holds");
+	b.MoveUnit(m, b.PathTo(m, 2, 5));
+	b.AgeFields();
+	EXPECT(lake.blocked && lake.field == Field::None, "thaw once vacated");
+	Battle open = FlatBoard();
+	Unit& archer = U(open, "Seren");
+	Put(archer, 1, 5);
+	archer.xp["frost"] = 3;
+	for (int x = 3; x <= 5; ++x) open.tiles[5][x].blocked = open.tiles[5][x].water = true;
+	const auto chain = open.Perform(archer, open.AbFor(archer, "frost"), 3, 5);
+	EXPECT(chain.fields.size() == 3 && !open.tiles[5][5].blocked, "piercing lance builds a three-tile crossing");
+	EXPECT(!open.CanPaint(4, 5, Field::Holy), "holy cannot erase a water crossing");
+	const auto blast = open.Perform(archer, open.AbFor(archer, "fireball"), 4, 5);
+	EXPECT(blast.fields.size() == 3 && open.tiles[5][5].blocked && open.tiles[5][3].blocked, "blast melts the full crossing without burning sand");
+	Battle stone = FlatBoard();
+	Unit& mage = U(stone, "Seren");
+	Put(mage, 1, 5);
+	for (auto& row : stone.tiles) for (Tile& cell : row) cell.h = 3;
+	const auto spell = stone.AbFor(mage, "fireball");
+	EXPECT(!stone.ValidTarget(spell, mage, 4, 5), "no empty fire cast on all-rock footprint");
+	const int mana = mage.mp;
+	stone.Perform(mage, spell, 4, 5);
+	EXPECT(mage.mp == mana, "invalid ground cast spends no MP");
+	Put(U(stone, "Snik"), 4, 5);
+	const auto hit = stone.Perform(mage, spell, 4, 5);
+	EXPECT(!hit.hits.empty() && hit.fields.empty(), "fire still hits units on rock without ground fire");
+	Battle ridge = Battle::FromStage(Stages()[0], 3);
+	EXPECT(ridge.tiles[3][8].bridge && !ridge.tiles[3][8].blocked && !ridge.CanIgnite(8, 3), "safe bridge");
+	Battle mere = Battle::FromStage(Stages()[1], 3);
+	EXPECT(mere.tiles[5][5].water && !mere.tiles[5][5].blocked, "lake starts frozen");
+	EXPECT(mere.Paint(5, 5, Field::Fire, 3, 2, m.team) && mere.tiles[5][5].blocked, "melt opens water");
+	EXPECT(!mere.CanIgnite(0, 5) && !Battle::FromStage(Stages()[2], 3).CanIgnite(3, 2), "snow and paving reject fire");
 }
 
 static void TestFieldInteractions()
@@ -469,7 +534,7 @@ static void TestStages()
 			for (int x = 0; x < W; ++x)
 			{
 				const char c = s.map[z][x];
-				EXPECT(c == 'w' || (c >= '0' && c <= '9'), "map rows use heights and water only");
+				EXPECT(c == 'w' || c == 'b' || (c >= '0' && c <= '9'), "map rows use heights, bridges and water");
 			}
 		int painted = 0;
 		for (int z = 0; z < D; ++z)
@@ -528,6 +593,7 @@ int main()
 	TestAbilities();
 	TestStatusesAndTurns();
 	TestFieldsPainting();
+	TestCrossings();
 	TestFireDamage();
 	TestFieldsExpire();
 	TestFieldInteractions();
