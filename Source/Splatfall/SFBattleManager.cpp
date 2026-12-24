@@ -152,10 +152,11 @@ void ASFBattleManager::BeginPlay()
 		if (Lab.Active) return;
 	}
 	// Isolated menu smoke test. No writes to the campaign or live combat.
-	if (FParse::Param(FCommandLine::Get(), TEXT("MasteryPreview")))
+	const bool WhitePreview = FParse::Param(FCommandLine::Get(), TEXT("WhiteMasteryPreview"));
+	if (WhitePreview || FParse::Param(FCommandLine::Get(), TEXT("MasteryPreview")))
 	{
 		for (int32 I=0; I<UnitActors.Num(); ++I)
-			if (Battle.units[I].cls == "mage" && Battle.units[I].team == sf::Team::Player) Active = I;
+			if (Battle.units[I].cls == (WhitePreview ? "cleric" : "mage") && Battle.units[I].team == sf::Team::Player) Active = I;
 		if (Active >= 0)
 		{
 			const auto Original = Battle.units[Active].job;
@@ -165,10 +166,10 @@ void ASFBattleManager::BeginPlay()
 			OpenAct();
 			OpenTree();
 			for (int32 Pick : {0,1,6,9}) MenuSelect(Pick);
-			const bool Passed = Mage.job.jp == 0 && Battle.Linked(Mage,"fireball") && Battle.SpellLv(Mage,"sunfall") == 1;
+			const bool Passed = Mage.job.jp == 0 && Battle.Linked(Mage,WhitePreview ? "renewal" : "fireball") && Battle.SpellLv(Mage,WhitePreview ? "daybreak" : "sunfall") == 1;
 			UE_LOG(LogTemp, Display, TEXT("MasteryPreview purchases=%d balance=%d"), int32(Passed), Mage.job.jp);
-			Hint = TEXT("Mastery preview    /    Fire and Ice linked    /    Esc to close");
-			After(1.2f, [] { FScreenshotRequest::RequestScreenshot(TEXT("MasteryTree.png"),false,true); });
+			Hint = WhitePreview ? TEXT("Restoration and Divine linked    /    Grace learned") : TEXT("Fire and Ice linked    /    Steam learned");
+			After(1.2f, [WhitePreview] { FScreenshotRequest::RequestScreenshot(WhitePreview ? TEXT("WhiteMastery.png") : TEXT("MasteryTree.png"),false,true); });
 			Mage.job = Original;
 			Results = FSFResults();
 			After(2.f, [] { FPlatformMisc::RequestExit(false); });
@@ -1450,7 +1451,7 @@ void ASFBattleManager::OpenAct()
 		if (sf::Battlefield(Id) && Battle.SpellLv(U, Id)) { Menu.Add({TEXT("Field Arts"), TEXT(""), TEXT("arts"), !bActed}); break; }
 	for (const auto& Id : U.spells)
 		if (sf::Battlefield(Id) && Battle.LearnCost(U, Id)) { Menu.Add({TEXT("Learn Arts"), TEXT(""), TEXT("learnarts"), !bActed}); break; }
-	if (U.cls == "mage")
+	if (U.cls == "mage" || U.cls == "cleric")
 	{
 		Menu.Add({TEXT("Skill Tree"), TEXT(""), TEXT("tree"), !bActed});
 		for (const auto& Id : U.spells)
@@ -1468,16 +1469,21 @@ void ASFBattleManager::OpenTree(int32 Selected)
 {
 	const auto& U = Battle.units[Active];
 	MenuDepth = 3;
-	MenuTitle = FString::Printf(TEXT("Black Magic    /    %d JP"),U.job.jp);
+	const bool White = U.cls == "cleric";
+	MenuTitle = FString::Printf(TEXT("%s    /    %d JP"),*SkillsetName(U.cls),U.job.jp);
 	Menu.Reset();
 	// Columns are elements. The third row links each column to its neighbour.
+	const char* WhiteIds[] = {"renewal","sunlance","sanctuary","renewal","sunlance","sanctuary",
+		"grace","vigil","refuge","daybreak","judgment","haven"};
+	const TCHAR* WhitePairs[] = {TEXT("Restoration + Divine"),TEXT("Divine + Protection"),TEXT("Protection + Restoration")};
+	const TCHAR* WhiteLinks[] = {TEXT("Grace"),TEXT("Vigil"),TEXT("Refuge")};
 	const char* Ids[] = {"fireball","frost","chain","fireball","frost","chain",
 		"steam","sleet","plasma","sunfall","winterhold","thundercrown"};
 	const TCHAR* Pairs[] = {TEXT("Fire + Ice"),TEXT("Ice + Lightning"),TEXT("Lightning + Fire")};
 	const TCHAR* Links[] = {TEXT("Steam"),TEXT("Sleet"),TEXT("Plasma")};
 	for (int32 I=0; I<12; ++I)
 	{
-		const std::string Id = Ids[I];
+		const std::string Id = White ? WhiteIds[I] : Ids[I];
 		const int32 Known = Battle.SpellLv(U,Id);
 		const int32 Rank = I < 3 ? 2 : I < 6 ? 3 : 1;
 		const bool Owned = Known >= Rank;
@@ -1491,8 +1497,8 @@ void ASFBattleManager::OpenTree(int32 Selected)
 		E.Detail = Owned ? TEXT("Learned") : FString::Printf(TEXT("%s%d JP"),Ready ? TEXT("") : TEXT("Locked   "),Cost);
 		if (sf::Mastery(Id))
 		{
-			E.Label = Links[I-6];
-			E.Desc = FString::Printf(TEXT("%s at II. Recover 2 MP per linked cast. Does not stack."),Pairs[I-6]);
+			E.Label = White ? WhiteLinks[I-6] : Links[I-6];
+			E.Desc = FString::Printf(TEXT("%s at II. Recover 2 MP per linked cast. Does not stack."),White ? WhitePairs[I-6] : Pairs[I-6]);
 		}
 		else
 		{
@@ -1536,6 +1542,13 @@ void ASFBattleManager::OpenMagic(bool Learn, bool Variants, bool Arts, bool Ulti
 			E.MaxLv = static_cast<int32>(Ability.levels.size());
 			E.Mp = Learn ? Cost : Level.mp;
 			E.Desc = Learn ? FString::Printf(TEXT("%d MP   %s"), Level.mp, *ToF(Level.desc)) : ToF(Level.desc);
+			const auto School = sf::ElementFX(Id);
+			if (!Learn && Battle.Concord(U,School))
+			{
+				if (Id == "renewal") E.Desc += TEXT("   Thaw clears Slow and Prison.");
+				if (School == "sunlance") E.Desc += TEXT("   Sunfire gives +30% vs burning foes.");
+				if (School == "sanctuary") E.Desc += TEXT("   Stormguard restores 3 MP to allies.");
+			}
 			Menu.Add(E);
 		}
 	}
@@ -1690,7 +1703,7 @@ void ASFBattleManager::UpdateTargetHint()
 		{
 			const sf::Field F = Battle.tiles[K / sf::W][K % sf::W].field;
 			if ((bFire && F == sf::Field::Ice) || (bIce && F == sf::Field::Fire)) ++Melts;
-			if (!(Targeting.id == "sanctuary") && F == sf::Field::Holy) ++Blessed;
+			if (sf::ElementFX(Targeting.id) != "sanctuary" && F == sf::Field::Holy) ++Blessed;
 		}
 		Line += bFire ? TEXT("   \u00B7  sets the ground alight") : bIce ? TEXT("   \u00B7  freezes the ground") : TEXT("   \u00B7  consecrates the ground");
 		if (Melts > 0) Line += bFire ? FString::Printf(TEXT(", melts %d ice"), Melts) : FString::Printf(TEXT(", puts out %d fire"), Melts);
@@ -1787,7 +1800,7 @@ void ASFBattleManager::Execute(int32 CasterIdx, const sf::Resolved& Ab, int32 Tx
 			Fx.LineCoords.Add(FIntPoint(X, Z));
 		}
 	}
-	if (Ab.id == "sunlance" && Ab.lv >= 3)
+	if (Fx.Id == TEXT("sunlance") && Fx.Lv >= 3)
 	{
 		for (int32 Z = 0; Z < sf::D; ++Z)
 			for (int32 X = 0; X < sf::W; ++X)
@@ -1822,7 +1835,7 @@ void ASFBattleManager::Execute(int32 CasterIdx, const sf::Resolved& Ab, int32 Tx
 	if (Fx.Id == TEXT("fireball") || Ab.id == "bomb") Impact = TEXT("boom");
 	else if (Fx.Id == TEXT("frost")) Impact = TEXT("ice");
 	else if (Fx.Id == TEXT("chain")) Impact = TEXT("zap");
-	else if (Ab.id == "sunlance" || Ab.id == "sanctuary") Impact = TEXT("holy");
+	else if (Fx.Id == TEXT("sunlance") || Fx.Id == TEXT("sanctuary")) Impact = TEXT("holy");
 	else if (Ab.id == "voidbolt" || Ab.id == "hex") Impact = TEXT("void");
 	else if (Ab.id == "shockwave" || Ab.id == "slam" || Ab.leap) Impact = TEXT("quake");
 	TSharedPtr<bool> bImpactPlayed = MakeShared<bool>(false);

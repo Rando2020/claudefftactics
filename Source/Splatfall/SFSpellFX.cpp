@@ -863,6 +863,32 @@ float FSFSpellFX::Play(const FSFFxCast& C, TFunction<void(int32)> Land)
 		OnHit(Index);
 	};
 	// Field arts share elemental palettes, but have their own footprints and timing.
+	if (C.Art == TEXT("daybreak") || C.Art == TEXT("judgment") || C.Art == TEXT("haven"))
+	{
+		const bool Dawn = C.Art == TEXT("daybreak");
+		const bool Ward = C.Art == TEXT("haven");
+		const auto Tint = L(Dawn ? TEXT("#88ffd0") : Ward ? TEXT("#84dfff") : TEXT("#ffe491"),2.1f);
+		At(.42f,[this,C,Tint,Dawn,Ward] {
+			Glyph(Up(C.Target,.04f),2.08f,Tint,1.25f,Ward ? -1.6f : .85f);
+			for (const auto& P : C.AoeTiles)
+			{
+				const float Wait = .09f*(P-C.Target).Size();
+				if (Ward) Glyph(Up(P,.07f),.39f,Tint,1.15f,2.f);
+				for (int32 J=0; J<7; ++J)
+				{
+					const float A = .897598f*J;
+					const FVector3f Dir(FMath::Cos(A),FMath::Sin(A),0);
+					const FVector3f V = Dawn ? FVector3f(-Dir.Y,Dir.X,2.f) : Ward ? Dir*.18f+FVector3f(0,0,.55f) : FVector3f(0,0,-3.8f);
+					Emit(FSplat(Up(P,(Dawn || Ward) ? .07f : 1.9f)+Dir*.35f).Delay(Wait+J*.026f)
+						.Vel(V).Lifetime((Dawn || Ward) ? .9f : .5f).Rad(.036f,.012f)
+						.Stretch(Ward ? 4.f : 2.f,2,V.GetSafeNormal()).Color(Tint).Alpha(.86f).Fade(.07f,.42f));
+				}
+			}
+		});
+		if (Dawn) return Renewal(C,Land);
+		if (Ward) return Sanctuary(C,Land);
+		return Sun(C,Land);
+	}
 	if (C.Art == TEXT("thundercrown"))
 	{
 		const auto Violet = L(TEXT("#b38bff"),2.6f);

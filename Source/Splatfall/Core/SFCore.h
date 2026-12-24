@@ -306,6 +306,7 @@ public:
 
 	// abilities
 	int SpellLv(const Unit& u, const std::string& id) const;
+	bool Concord(const Unit& u, const std::string& school) const;
 	bool Linked(const Unit& u, const std::string& element) const;
 	bool Prerequisite(const Unit& u, const std::string& id) const;
 	int LearnCost(const Unit& u, const std::string& id) const;
