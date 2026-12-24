@@ -728,6 +728,61 @@ static void TestTileKit()
 	}
 }
 
+static void TestEquipment()
+{
+	const std::vector<Stage>& st = Stages();
+	Battle b = Battle::FromStage(st[0], 5);
+	Unit& ald = U(b, "Aldric");
+	EXPECT(ald.hpMax == 46 && ald.pa == 13 && ald.def == 7 && ald.move == 4, "the starting outfit adds up to the class table");
+	EXPECT(ald.base.pa == 10, "bare stats exclude the sword");
+	for (const Unit& u : b.units)
+		for (int k = 0; k < SLOTS; ++k)
+		{
+			const Item* it = FindItem(u.gear[k]);
+			EXPECT(it && static_cast<int>(it->slot) == k && Battle::CanEquip(u, *it), "everyone starts with something wearable in every slot");
+		}
+	std::string old;
+	EXPECT(Battle::Equip(ald, 0, "lionheart", &old) && old == "squire_sword", "swapping returns the old sword");
+	EXPECT(ald.pa == 15 && ald.hpMax == 50 && ald.hp == 46, "new sword: stronger, more max HP, no free healing");
+	EXPECT(!Battle::Equip(ald, 0, "tidecaller") && ald.gear[0] == "lionheart", "a knight can't wield a staff");
+	EXPECT(!Battle::Equip(ald, 1, "lionheart"), "a sword isn't a hat");
+	EXPECT(Battle::Equip(ald, 3, "") && ald.hpMax == 47, "a slot can be left empty");
+	ald.hp = ald.hpMax;
+	Battle::Equip(ald, 2, "");
+	EXPECT(ald.hp == ald.hpMax && ald.hpMax == 39, "HP never exceeds the new maximum");
+
+	// ground effects
+	Battle f = Battle::FromStage(st[1], 5);
+	Unit& s = U(f, "Seren");
+	for (Unit& u : f.units) if (u.name != "Seren") u.alive = false;
+	Put(s, 2, 5);
+	for (int z = 0; z < D; ++z) for (int x = 0; x < W; ++x) f.tiles[z][x].field = Field::None;
+	for (int x = 3; x <= 8; ++x) f.Paint(x, 5, Field::Ice, 99, 0, Team::Enemy);
+	bool far = false;
+	for (const Step& q : f.Reachable(s)) far |= q.x > 2 + s.move;
+	EXPECT(far, "ice carries Seren past her Move");
+	Battle::Equip(s, 3, "frost_greaves");
+	far = false;
+	bool near = false;
+	for (const Step& q : f.Reachable(s)) { far |= q.x > 2 + s.move; near |= q.x == 3 && q.z == 5; }
+	EXPECT(!far && near, "Frostspike Greaves: walk on ice like ground");
+	f.Paint(3, 4, Field::Fire, 99, 6, Team::Enemy);
+	Battle::Equip(s, 3, "cinder_boots");
+	const int hp = s.hp;
+	EXPECT(f.MoveUnit(s, {{2, 4}, {3, 4}}).fireDamage == 0 && f.TickStatus(s).fireDamage == 0 && s.hp == hp, "Cinder Boots: fire doesn't hurt");
+
+	// carrying it to the next battle
+	PartyGear g = StartingGear();
+	Battle c = Battle::FromStage(st[0], 6);
+	Battle::Equip(U(c, "Aldric"), 0, "lionheart");
+	c.CollectGear(g);
+	EXPECT(g.worn.size() == 3 && !g.worn.count("Morg"), "only the party's gear is kept");
+	Battle n = Battle::FromStage(st[1], 6, nullptr, &g);
+	EXPECT(U(n, "Aldric").gear[0] == "lionheart" && U(n, "Aldric").hp == U(n, "Aldric").hpMax, "Lionheart comes along, at full HP");
+	for (const Stage& sg : st) for (const std::string& id : sg.loot) EXPECT(FindItem(id), "loot exists");
+	for (const std::string& id : g.bag) EXPECT(FindItem(id), "starting bag exists");
+}
+
 static void TestBattlefield()
 {
 	Battle b = Battle::Demo();
@@ -784,6 +839,59 @@ static void TestBattlefield()
 	EXPECT(b.Perform(m,spell("conduction"),3,4).hits.size()==2, "connected banks include caster and foe");
 }
 
+static void TestMastery()
+{
+	Battle b = Battle::Demo();
+	Unit& m = U(b,"Seren");
+	m.job.jp = 300;
+	EXPECT(!b.Learn(m,"steam") && !b.Learn(m,"sunfall") && m.job.jp==300,"no prerequisites, no debit");
+	U(b,"Aldric").job.jp=100;
+	EXPECT(!b.Learn(U(b,"Aldric"),"plasma"),"mage only");
+	EXPECT(b.Learn(m,"fireball") && !b.Learn(m,"steam") && !b.Learn(m,"sunfall"),"one branch II insufficient");
+	EXPECT(b.Learn(m,"frost") && b.Learn(m,"steam") && m.job.jp == 230,"two II branches connect");
+	EXPECT(!b.Learn(m,"steam") && !b.Learn(m,"thundercrown"),"no duplicate or unrelated unlock");
+	EXPECT(b.Learn(m,"sunfall") && b.Learn(m,"winterhold") && m.job.jp == 170,"linked ultimates");
+	EXPECT(!b.Learn(m,"sunfall") && b.AbFor(m,"fireball",1).mp == 10,"retain base skill");
+	EXPECT(b.Learn(m,"chain") && b.Learn(m,"plasma") && b.Learn(m,"sleet"),"complete links");
+	EXPECT(b.Learn(m,"thundercrown") && m.job.jp == 90,"full tree cost");
+	auto& foe = U(b,"Snik");
+	auto& ally = U(b,"Aldric");
+	Put(m,1,4); Put(foe,5,4); Put(ally,5,5);
+	for (auto& u : b.units) { u.hp=400; u.mdef=0; }
+	for (auto& row : b.tiles) for (auto& t : row) { t.blocked=t.water=false; t.grass=true; t.field=Field::None; }
+	b.tiles[5][5].grass=false;
+	const int before=m.mp;
+	const auto sun = b.Perform(m,b.AbFor(m,"sunfall"),5,4);
+	EXPECT(sun.jpEarned==10 && sun.mpReturned==2 && m.mp==before-24,"links refund once per action");
+	EXPECT(foe.st.burn && ally.st.burn && b.tiles[4][5].field==Field::Fire && b.tiles[5][5].field==Field::None,"sunfall burns units, grass only for terrain");
+	m.mp=48;
+	const auto ice=b.Perform(m,b.AbFor(m,"winterhold"),5,4);
+	EXPECT(ice.mpReturned==2 && foe.st.prison && ally.st.prison && b.tiles[4][5].field==Field::None && b.tiles[5][5].field==Field::Ice,"winterhold roots and extinguishes");
+	Put(U(b,"Grub"),6,4);
+	m.mp=48;
+	const auto thunder=b.Perform(m,b.AbFor(m,"thundercrown"),5,4);
+	EXPECT(thunder.hits.size()>=2,"thundercrown chains");
+	// Resolve applies independent damage variance. Compare base damage before that roll.
+	const auto crown=b.AbFor(m,"thundercrown");
+	EXPECT(b.CalcHit(crown,m,foe,1,4,0).amount==b.CalcHit(crown,m,foe,1,4,5).amount,"no bounce falloff");
+	const auto basic=b.AbFor(m,"chain",1);
+	EXPECT(b.CalcHit(basic,m,foe,1,4,0).amount>b.CalcHit(basic,m,foe,1,4,1).amount,"normal chain retains falloff");
+	for (auto& hit : thunder.hits) EXPECT(b.units[hit.unit].team==Team::Enemy,"lightning stays on one side");
+	const auto progress = b.CollectXP();
+	Battle next=Battle::FromStage(Stages()[1],2,&progress);
+	auto& hero=U(next,"Seren");
+	EXPECT(next.Linked(hero,"frost") && next.SpellLv(hero,"winterhold")==1,"masteries survive victory");
+	for (const char* id : {"sunfall","winterhold","thundercrown"})
+	{
+		hero.job = {};
+		hero.job.jp=109;
+		EXPECT(next.Learn(hero,ElementFX(id)) && next.Learn(hero,ElementFX(id)),"single specialization");
+		EXPECT(!next.Learn(hero,id) && hero.job.jp==29,"insufficient JP preserved");
+		hero.job.jp++;
+		EXPECT(next.Learn(hero,id) && hero.job.jp==0,"rank III solo path");
+	}
+}
+
 int main()
 {
 	TestElementVariants();
@@ -793,6 +901,7 @@ int main()
 	TestCombatMath();
 	TestAbilities();
 	TestBattlefield();
+	TestMastery();
 	TestStatusesAndTurns();
 	TestFieldsPainting();
 	TestCrossings();
@@ -804,6 +913,7 @@ int main()
 	TestAIAndFields();
 	TestSimulations();
 	TestStages();
+	TestEquipment();
 	std::printf("%d passed, %d failed\n", g_pass, g_fail);
 	return g_fail ? 1 : 0;
 }

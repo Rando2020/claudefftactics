@@ -863,6 +863,60 @@ float FSFSpellFX::Play(const FSFFxCast& C, TFunction<void(int32)> Land)
 		OnHit(Index);
 	};
 	// Field arts share elemental palettes, but have their own footprints and timing.
+	if (C.Art == TEXT("thundercrown"))
+	{
+		const auto Violet = L(TEXT("#b38bff"),2.6f);
+		At(.42f,[this,C,Violet] {
+			for (const auto& H : C.Hits)
+			{
+				const auto Point = Up(H.Feet,2.2f);
+				Glyph(Point,.34f,Violet,.68f,6.f);
+				DrawBolt(BoltPts(Up(Point,2.4f),Point,9,.15f),.025f,.16f,true);
+			}
+		});
+		return Chain(C,Land);
+	}
+	if (C.Art == TEXT("sunfall") || C.Art == TEXT("winterhold"))
+	{
+		const bool Solar = C.Art == TEXT("sunfall");
+		const auto Color = L(Solar ? TEXT("#ff9b32") : TEXT("#93ebff"),2.3f);
+		const auto& Palette = Ramps();
+		const float Start = Charge(0.f,C,Solar ? Palette.Fire : Palette.Ice,Color,.72f);
+		DimEnv(.55f,1.8f);
+		At(Start,[this,C,Solar,Color] {
+			Glyph(Up(C.Target,.04f),1.8f,Color,.82f,Solar ? 3.f : -3.f);
+			if (Solar)
+			{
+				Flash(Up(C.Target,3.f),.72f,Color,.32f);
+				for (int32 J=0; J<52; ++J)
+					Emit(FSplat(Up(C.Target,3.f)+Sph()*.29f).Vel(FVector3f(0,0,-7.5f))
+						.Lifetime(.41f).Rad(.105f,.045f).Stretch(2.8f,1).WithRamp(Ramps().Fire).Fade(.05f,.15f));
+			}
+			else
+				for (const auto& P : C.AoeTiles)
+					Glyph(Up(P,.04f),.38f,Color,.68f,-4.f);
+		});
+		At(Start+.4f,[this,C,Solar,Color,Land] {
+			Flash(Up(C.Target,.35f),.82f,Color,.19f);
+			HitStop(.055f);
+			for (const auto& P : C.AoeTiles)
+			{
+				const float Delay = (P-C.Target).Size()*.06f;
+				for (int32 J=0; J<12; ++J)
+				{
+					const float A = J*.523599f;
+					const FVector3f Dir(FMath::Cos(A),FMath::Sin(A),0);
+					const auto Axis = (Dir*(Solar ? .7f : .16f)+FVector3f(0,0,1)).GetSafeNormal();
+					Emit(FSplat(Up(P,.09f)+Dir*.34f).Delay(Delay+J*.009f)
+						.Vel(Axis*(Solar ? Rand(1.3f,2.8f) : .73f)).Lifetime(Solar ? .56f : 1.1f)
+						.Rad(.065f,.018f).Stretch(Solar ? 3.f : 7.f,2,Axis)
+						.WithRamp(Solar ? Ramps().Fire : Ramps().Ice).Fade(.06f,.48f));
+				}
+			}
+			for (int32 J=0; J<C.Hits.Num(); ++J) Land(J);
+		});
+		return Start + 1.68f;
+	}
 	if (!C.Art.IsEmpty())
 	{
 		const bool FireArt = C.Id == TEXT("fireball");
