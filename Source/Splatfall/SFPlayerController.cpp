@@ -40,6 +40,17 @@ void ASFPlayerController::PlayerTick(float DeltaTime)
 #if !UE_BUILD_SHIPPING
 	if (USFAudioComponent* Bank = M->Audio.Get(); Bank && !M->Lab.Active && M->GetState() == ESFState::Title)
 	{
+		if (Bank->MusicPage >= 0)
+		{
+			if (WasInputKeyJustPressed(EKeys::F6) || WasInputKeyJustPressed(EKeys::Escape)) Bank->BrowseMusic(0, true);
+			else if (WasInputKeyJustPressed(EKeys::Left)) Bank->BrowseMusic(-1);
+			else if (WasInputKeyJustPressed(EKeys::Right)) Bank->BrowseMusic(1);
+			else if (WasInputKeyJustPressed(EKeys::Up)) Bank->AdjustMusic(.05f);
+			else if (WasInputKeyJustPressed(EKeys::Down)) Bank->AdjustMusic(-.05f);
+			else if (WasInputKeyJustPressed(EKeys::SpaceBar)) Bank->BrowseMusic(0);
+			return;
+		}
+		if (!Bank->bSoundLab && WasInputKeyJustPressed(EKeys::F6)) { Bank->BrowseMusic(0); return; }
 		if (WasInputKeyJustPressed(EKeys::F7)) { Bank->ToggleLab(); return; }
 		if (Bank->bSoundLab)
 		{

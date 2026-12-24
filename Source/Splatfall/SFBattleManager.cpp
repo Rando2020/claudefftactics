@@ -153,6 +153,29 @@ ASFBattleManager::ASFBattleManager()
 }
 
 // ------------------------------------------------------------------ setup
+namespace
+{
+void RefreshScore(USFAudioComponent* Bank, const sf::Battle& Board)
+{
+	if (!Bank) return;
+	int32 Fire = 0, Ice = 0, Holy = 0, Enemies = 0;
+	bool bFallen = false;
+	for (const auto& Row : Board.tiles)
+		for (const auto& Tile : Row)
+		{
+			Fire += Tile.field == sf::Field::Fire;
+			Ice += Tile.field == sf::Field::Ice;
+			Holy += Tile.field == sf::Field::Holy;
+		}
+	for (const auto& Unit : Board.units)
+	{
+		if (Unit.team == sf::Team::Player && !Unit.alive) bFallen = true;
+		if (Unit.team == sf::Team::Enemy && Unit.alive) ++Enemies;
+	}
+	Bank->UpdateScore(Fire, Ice, Holy, bFallen, Enemies == 1);
+}
+}
+
 void ASFBattleManager::BeginPlay()
 {
 	Super::BeginPlay();
@@ -258,6 +281,7 @@ void ASFBattleManager::StartStory(bool bInOutro)
 
 void ASFBattleManager::BeginBattle()
 {
+	if (Audio) Audio->EnterCombatMusic();
 	const sf::Stage& St = GetStage();
 	SetBanner(FString(UTF8_TO_TCHAR(St.title)).ToUpper(), FString(UTF8_TO_TCHAR(St.goal)));
 	Results = FSFResults();
@@ -757,6 +781,7 @@ void ASFBattleManager::BuildFieldLayers()
 
 void ASFBattleManager::SyncFields(bool bFromSpell)
 {
+	RefreshScore(Audio.Get(), Battle);
 	if (FieldTarget.Num() != 3 * sf::W * sf::D) return;
 	const int32 N = sf::W * sf::D;
 	for (int32 Z = 0; Z < sf::D; ++Z)
@@ -1196,7 +1221,7 @@ void ASFBattleManager::StartNextTurn()
 		const bool bWin = Winner == sf::Team::Player;
 		After(2.6f, [this, bWin]() { if (bWin) StartStory(true); else ShowResults(false); });
 		Sfx(Winner == sf::Team::Player ? FName(TEXT("victory")) : FName(TEXT("defeat")));
-		if (Audio) Audio->DuckMusic(.2f, 6.f);
+		if (Audio) Audio->FinishCombatMusic();
 		return;
 	}
 	Active = Battle.NextTurn();
@@ -1509,6 +1534,7 @@ FSFFxHit ASFBattleManager::FxHit(int32 Idx) const
 
 void ASFBattleManager::DissolveUnit(int32 Idx)
 {
+	RefreshScore(Audio.Get(), Battle);
 	if (!UnitActors.IsValidIndex(Idx) || Dissolved.Contains(Idx)) return;
 	Dissolved.Add(Idx);
 	TArray<FVector3f> Pts;

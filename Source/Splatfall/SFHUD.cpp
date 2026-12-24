@@ -341,6 +341,35 @@ void ASFHUD::DrawHUD()
 	UIScale = Canvas->ClipY / 1080.f;
 	HudTime += GetWorld() ? GetWorld()->GetDeltaSeconds() : 1.f / 60.f;
 #if !UE_BUILD_SHIPPING
+	if (const USFAudioComponent* Music = M->Audio.Get(); Music && Music->MusicPage >= 0)
+	{
+		const float W = Canvas->ClipX, H = Canvas->ClipY, K = FMath::Min(UIScale, W / 1480.f);
+		const float Center = W*.5f, Top = H*.5f - 370*K;
+		const FLinearColor Crystal(.38f,.88f,.97f);
+		const int32 Page = Music->MusicPage;
+		const TCHAR* Names[] = {TEXT("Title"), TEXT("Battle"), TEXT("Fire"), TEXT("Ice"), TEXT("Holy ground"),
+			TEXT("Fallen ally"), TEXT("Final enemy"), TEXT("Victory"), TEXT("Defeat")};
+		FadeV(0,0,W,H,WithA(Ink,.97f),FLinearColor(.01f,.025f,.05f,.98f));
+		TxtCenter(TEXT("S P L A T F A L L     /     M U S I C   R O O M"), Center, Top, Sans(), 24*K, Gold);
+		Hair(Center-580*K, Top+72*K, 1160*K, .65f, .65f, Gold);
+		for (int32 I = 0; I < UE_ARRAY_COUNT(Names); ++I)
+		{
+			const float Y = Top+(125+I*54)*K;
+			if (I == Page) Diamond(Center-559*K, Y+16*K, 7*K, Crystal);
+			Txt(Names[I], Center-530*K, Y, Sans(), 27*K, I == Page ? Crystal : ParchDim);
+		}
+		const bool bWav = Music->HasTrack(Page);
+		const TCHAR* Title = Page >= 7 ? Names[Page] : !bWav ? TEXT("Built-in score")
+			: Page == 0 ? TEXT("Where the Light Fractures") : TEXT("The Weight of an Oath");
+		const float L = Center-160*K;
+		Txt(Title, L, Top+201*K, Serif(), 47*K, Parch);
+		Txt(FString::Printf(TEXT("%s    /    %s"), Names[Page], bWav ? TEXT("WAV") : TEXT("BUILT IN")), L, Top+292*K, Sans(), 24*K, Crystal);
+		Txt(FString::Printf(TEXT("MUSIC VOLUME    %d%%"), FMath::RoundToInt(Music->MusicVolume*100)), L, Top+415*K, Sans(), 21*K, Gold);
+		Bar(L, Top+461*K, 620*K, 10*K, FMath::Min(Music->MusicVolume,1.f), Ally, Crystal);
+		Hair(Center-580*K, Top+660*K, 1160*K, .65f, .65f, Gold);
+		TxtCenter(TEXT("Left / Right   Compare      Space   Replay      Up / Down   Volume      Esc   Return"), Center, Top+702*K, Sans(), 24*K, Parch);
+		return;
+	}
 	if (const USFAudioComponent* Bank = M->Audio.Get(); Bank && Bank->bSoundLab && Bank->CueList.IsValidIndex(Bank->CueIndex))
 	{
 		const float W = Canvas->ClipX, H = Canvas->ClipY;
@@ -950,7 +979,7 @@ void ASFHUD::DrawTitle(ASFBattleManager* M)
 		TxtCenter(TEXT("Click or press Enter to begin"), SW * .5f, SH * .68f, Sf, 32.f * s, WithA(Parch, Blink));
 	}
 #if !UE_BUILD_SHIPPING
-	TxtCenter(TEXT("F7    Sound Lab           F8    FX Lab"), SW * .5f, SH * .79f, Sans(), 23.f * s, WithA(Gold, A));
+	TxtCenter(TEXT("F6    Music Room        F7    Sound Lab        F8    FX Lab"), SW * .5f, SH * .79f, Sans(), 23.f * s, WithA(Gold, A));
 #endif
 	TxtCenter(TEXT("Vertical slice  \u00B7  three chapters"), SW * .5f, SH - 70.f * s, Sans(), 20.f * s, WithA(ParchDim, .8f * A));
 }
