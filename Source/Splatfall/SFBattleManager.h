@@ -249,6 +249,8 @@ public:
 	const FString& GetBanner() const { return Banner; }
 	const FString& GetBannerSub() const { return BannerSub; }
 	FString CutInUnit;
+	FString ReactionIcon, ReactionName;
+	float ReactionAge=99.f;
 	float CutInAge = 99.f;
 	float GetBannerAge() const { return BannerAge; }
 	const TArray<FString>& GetLog() const { return LogLines; }

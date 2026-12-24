@@ -14,7 +14,7 @@ public class Splatfall : ModuleRules
 			if (!System.IO.Directory.Exists(ArtDir)) continue;
 			foreach (string Image in System.IO.Directory.GetFiles(ArtDir, "*", System.IO.SearchOption.AllDirectories))
 			{
-				if (!(Image.EndsWith(".png") || Image.EndsWith(".pup") || Image.EndsWith(".ttf"))) continue;
+				if (!(Image.EndsWith(".xpm") || Image.EndsWith(".png") || Image.EndsWith(".pup") || Image.EndsWith(".ttf"))) continue;
 				if (Folder == "Concepts" && System.IO.Path.GetFileName(Image) != "grub_turnaround.png") continue;
 				RuntimeDependencies.Add(System.IO.Path.GetFullPath(Image), StagedFileType.NonUFS);
 			}

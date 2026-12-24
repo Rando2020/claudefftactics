@@ -34,6 +34,7 @@ public:
 	void SetActiveTurn(bool bOn) { bActiveTurn = bOn; }
 	void Dodge() { DodgeT = 1.f; }
 	void Die();
+	void Revive() { DeathT=-1.f; SetActorHiddenInGame(false); SetShown(true); }
 	void Cast(float Seconds, bool bEmpowered = false) { CastT = CastDuration = Seconds; bGrandCast = bEmpowered; }
 	bool IsBusy() const { return Path.Num() > 0 || LungeT >= 0.f || LeapT >= 0.f; }
 	FVector Chest() const { return GetActorLocation() + FVector(0, 0, Height * .5f); }

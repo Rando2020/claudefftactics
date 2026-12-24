@@ -6,10 +6,51 @@
 #include "ImageCore.h"
 #include "ImageUtils.h"
 #include "Misc/Paths.h"
+#include "Misc/FileHelper.h"
 #include "UObject/StrongObjectPtr.h"
 
 namespace SFArt
 {
+// Indexed XPM2 art. The project palette uses two printable characters per pixel.
+static UTexture2D* ReadPaletteArt(const FString& Path)
+{
+	TArray<FString> Lines;
+	if (!FFileHelper::LoadFileToStringArray(Lines, *Path) || Lines.Num()<3 || Lines[0]!=TEXT("! XPM2")) return nullptr;
+	TArray<FString> Header;
+	Lines[1].ParseIntoArrayWS(Header);
+	if (Header.Num()!=4 || Header[3]!=TEXT("2")) return nullptr;
+	const int32 Width=FCString::Atoi(*Header[0]), Height=FCString::Atoi(*Header[1]), Count=FCString::Atoi(*Header[2]);
+	if (Width<1 || Width>2048 || Height<1 || Height>2048 || Count<1 || Count>4096 || Lines.Num()!=Count+Height+2) return nullptr;
+	TMap<uint32,FColor> Palette;
+	auto Code=[](const FString& Row,int32 Offset) { return uint32(Row[Offset])*256u+uint32(Row[Offset+1]); };
+	for (int32 I=0;I<Count;++I)
+	{
+		const FString& Row=Lines[I+2];
+		if (Row.Len()!=12 || Row.Mid(2,4)!=TEXT(" c #")) return nullptr;
+		Palette.Add(Code(Row,0),FColor::FromHex(Row.Right(6)));
+	}
+	TArray<FColor> Pixels;
+	Pixels.Reserve(Width*Height);
+	for (int32 Y=0;Y<Height;++Y)
+	{
+		const FString& Row=Lines[2+Count+Y];
+		if (Row.Len()!=2*Width) return nullptr;
+		for (int32 X=0;X<Width;++X)
+		{
+			const FColor* Pixel=Palette.Find(Code(Row,X*2));
+			if (!Pixel) return nullptr;
+			Pixels.Add(*Pixel);
+		}
+	}
+	UTexture2D* Texture=UTexture2D::CreateTransient(Width,Height,PF_B8G8R8A8);
+	if (!Texture) return nullptr;
+	auto& Bulk=Texture->GetPlatformData()->Mips[0].BulkData;
+	void* Dst=Bulk.Lock(LOCK_READ_WRITE);
+	FMemory::Memcpy(Dst,Pixels.GetData(),Pixels.Num()*sizeof(FColor));
+	Bulk.Unlock();
+	return Texture;
+}
+
 UTexture2D* Load(const FString& RelPath, bool bPixelArt)
 {
 	static TMap<FString, TStrongObjectPtr<UTexture2D>> Cache;
@@ -17,6 +58,11 @@ UTexture2D* Load(const FString& RelPath, bool bPixelArt)
 	UTexture2D* T = nullptr;
 	const FString File = FPaths::ProjectDir() / TEXT("RawAssets") / (RelPath + TEXT(".png"));
 	if (FPaths::FileExists(File)) T = FImageUtils::ImportFileAsTexture2D(File);
+	if (!T)
+	{
+		const FString Indexed=FPaths::ChangeExtension(File,TEXT("xpm"));
+		if (FPaths::FileExists(Indexed)) T=ReadPaletteArt(Indexed);
+	}
 	if (T)
 	{
 		if (bPixelArt) T->Filter = TF_Nearest;
