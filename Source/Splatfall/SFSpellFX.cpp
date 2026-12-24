@@ -763,12 +763,126 @@ void PaintImpact(USFSplatComponent& Pool, const FString& Skill, int32 Rank,
 }
 }
 
-void FSFSpellFX::StormBurst(bool Ice, FVector3f Contact, float Size)
+bool FSFFxCast::WhiteMagic() const
 {
-	StormPool.RemoveAll([](const auto& Item) { return !Item.IsValid() || !Item->IsActive(); });
-	if (StormPool.Num() >= 4) return;
-	const FString Name = Ice ? TEXT("NS_Spell_Ice_FrostLance") : TEXT("NS_Spell_Lightning_ChainLightning");
-	auto* System = LoadObject<UNiagaraSystem>(nullptr,*(TEXT("/Game/Splatfall/VFX/Storm/")+Name+TEXT(".")+Name));
+	return Id==TEXT("renewal") || Id==TEXT("sunthread") || Id==TEXT("sanctuary") || Id==TEXT("sunlance");
+}
+
+FLinearColor FSFFxCast::WhiteTint() const
+{
+	if (Art==TEXT("purify")) return L(TEXT("#8ffaff"));
+	if (Art==TEXT("rebirth") || Art==TEXT("seraph")) return L(TEXT("#ffc5ca"));
+	if (Art==TEXT("daybreak") || Art==TEXT("mend")) return L(TEXT("#beef7c"));
+	if (Art==TEXT("protect") || Art==TEXT("haven")) return L(TEXT("#88e7f8"));
+	if (Art==TEXT("shell") || Art==TEXT("celestial")) return L(TEXT("#beafff"));
+	if (Art==TEXT("hallow") || Art==TEXT("veil")) return L(TEXT("#fff1b2"));
+	if (Art==TEXT("revelation") || Art==TEXT("judgment")) return L(TEXT("#ffab68"));
+	if (Art==TEXT("trinity") || Art==TEXT("radiance")) return L(TEXT("#fff3da"));
+	if (Id==TEXT("sunthread")) return L(TEXT("#ffae53"));
+	if (Id==TEXT("sanctuary")) return L(TEXT("#70beff"));
+	if (Id==TEXT("sunlance")) return L(TEXT("#ffde70"));
+	return L(TEXT("#6affc4"));
+}
+
+float FSFSpellFX::White(const FSFFxCast& C, float Size, TFunction<void(int32)> Land, TFunction<void()> Ground)
+{
+	const bool Particles = !FParse::Param(FCommandLine::Get(),TEXT("FXNoParticles"));
+	const bool Thread = C.Id==TEXT("sunthread"), Shield = C.Id==TEXT("sanctuary"), Sun = C.Id==TEXT("sunlance");
+	const FVector3f Hand = C.Hand(C.Target);
+	const FLinearColor Tint = C.WhiteTint();
+	if (Particles)
+	{
+		for (int32 J=0; J<10; ++J)
+		{
+			const float A = J*UE_PI*.2f;
+			const FVector3f Offset(.32f*FMath::Cos(A),.32f*FMath::Sin(A),.10f*FMath::Sin(2*A));
+			Emit(FSplat(Hand+Offset).Delay(J*.014f).Vel(-Offset*4.f).Lifetime(.25f)
+				.Rad(.023f,.052f).Color(Tint).Alpha(.72f).Fade(.1f,.35f));
+		}
+		if (Thread)
+		{
+			const FVector3f End = C.Hits.IsEmpty() ? Up(C.Target,.5f) : C.Hits[0].Chest();
+			FVector3f Side = FVector3f::CrossProduct(End-Hand,FVector3f::UpVector).GetSafeNormal();
+			if (Side.IsNearlyZero()) Side = FVector3f(1,0,0);
+			for (int32 J=0; J<=32; ++J)
+			{
+				const float T = J/32.f;
+				const FVector3f P = Up(FMath::Lerp(Hand,End,T),.32f*FMath::Sin(UE_PI*T));
+				for (float Sign : {-1.f,1.f})
+					Emit(FSplat(P+Side*(Sign*.115f*FMath::Sin(T*UE_PI*4))).Delay(.4f+T*.2f)
+						.Lifetime(.19f).Rad(.052f,.012f).Color(Sign>0 ? Tint : L(TEXT("#fff4cf"))).Alpha(.9f).Fade(.05f,.5f));
+			}
+		}
+		else if (!Sun)
+			Flight(.4f,Hand,Up(C.Target,.18f),.2f,.23f,[this,Tint](const FVector3f& P,float,const FVector3f&,float) {
+				Emit(FSplat(P).Lifetime(.16f).Rad(.09f,.02f).Color(Tint).Alpha(.8f).Fade(.04f,.55f));
+			});
+		else
+			for (const auto& H : C.Hits)
+				Emit(FSplat(Up(H.Feet,1.32f)).Delay(.4f).Vel(FVector3f(0,0,-5.f)).Lifetime(.24f)
+					.Rad(.065f).Stretch(7.f,2,FVector3f::UpVector).Color(Tint).Alpha(.7f).Fade(.05f,.35f));
+	}
+	At(.6f,[this,C,Size,Land,Ground,Tint,Shield,Thread,Sun,Particles] {
+		Ground();
+		for (int32 I=0; I<C.Hits.Num(); ++I) Land(I);
+		if (!Particles) return;
+		// Even an empty Sanctuary gets a sigil. Global heals only draw at actual recipients.
+		TArray<FVector3f> Points;
+		// Prioritize occupied tiles when a large blessing exceeds the Niagara budget.
+		for (const auto& H : C.Hits) if (!H.bMiss) Points.AddUnique(H.Feet);
+		if (Shield)
+			for (const auto& Tile : C.AoeTiles) Points.AddUnique(Tile);
+		if (Points.IsEmpty() && C.Hits.IsEmpty()) Points.Add(C.Target);
+		for (const auto& P : C.PillarTiles)
+			Emit(FSplat(Up(P,.33f)).Lifetime(.22f).Rad(.045f,.022f).Stretch(6.f,2,FVector3f::UpVector)
+				.Color(Tint).Alpha(.48f).Fade(.06f,.6f));
+		for (const FVector3f& Feet : Points)
+		{
+			const FVector3f Center = Up(Feet,.13f);
+			const bool Heal = Sun && C.Hits.ContainsByPredicate([&](const FSFFxHit& H) { return H.bHeal && H.Feet.Equals(Feet,.01f); });
+			const FLinearColor Hue = Heal ? L(TEXT("#6affc4")) : Tint;
+			SpellBurst(Thread ? TEXT("White/NS_Spell_Holy_SunThread") : Shield ? TEXT("White/NS_Spell_Holy_Sanctuary") :
+				Sun && !Heal ? TEXT("White/NS_Spell_Holy_Sunlance") : TEXT("White/NS_Spell_Holy_Renewal"),Center,Size);
+			Flash(Center,.19f,Hue*1.6f,.18f);
+			const bool Grand = C.Lv==3 && C.Art!=C.Id;
+			if (Grand || C.Art==TEXT("rebirth"))
+			{
+				// Paired wings unfurl low on either side of the recipient.
+				for (float Side : {-1.f,1.f})
+					for (int J=0; J<4; ++J)
+					{
+						const FVector3f Axis(Side*.7f,0,.7f-J*.12f);
+						Emit(FSplat(Up(Center,.18f)+Axis*.34f).Vel(Axis*.54f).Lifetime(.36f)
+							.Rad(.043f,.018f).Stretch(4.f,2,Axis).Color(Hue).Alpha(.76f).Fade(.08f,.45f));
+					}
+			}
+			const int32 Count = Shield ? 12 : Sun && !Heal ? 8 : 6;
+			for (int32 J=0; J<Count; ++J)
+			{
+				const float A = 2.f*UE_PI*J/Count;
+				const FVector3f D(FMath::Cos(A),FMath::Sin(A),0);
+				const FVector3f Tangent(-D.Y,D.X,0);
+				if (Shield || Thread)
+					Emit(FSplat(Center+D*.41f).Vel(FVector3f(0,0,Thread ? 1.6f : .75f)).Lifetime(.38f)
+						.Rad(.038f,.015f).Stretch(Shield ? 3.4f : 4.f,2,Tangent).Color(Hue).Alpha(.88f).Fade(.05f,.48f));
+				else if (Sun && !Heal)
+					Emit(FSplat(Center+D*.22f).Lifetime(.24f).Rad(.06f,.014f)
+						.Stretch(J%2 ? 2.f : 4.f,2,D).Color(Hue*2.1f).Alpha(.95f).Fade(.03f,.52f));
+				else
+					Emit(FSplat(Center+D*.12f).Vel(D*.76f+FVector3f(0,0,1.1f)).Lifetime(.4f)
+						.Rad(.073f,.02f).Stretch(2.4f,2,D).Color(Hue).Alpha(.87f).Fade(.06f,.6f));
+			}
+		}
+	});
+	return 1.12f;
+}
+
+void FSFSpellFX::SpellBurst(const FString& Package, FVector3f Contact, float Size)
+{
+	SpellPool.RemoveAll([](const auto& Item) { return !Item.IsValid() || !Item->IsActive(); });
+	if (SpellPool.Num() >= 4) return;
+	const FString Name = FPaths::GetCleanFilename(Package);
+	auto* System = LoadObject<UNiagaraSystem>(nullptr,*(TEXT("/Game/Splatfall/VFX/")+Package+TEXT(".")+Name));
 	if (!System) return;
 	auto* NC = UNiagaraFunctionLibrary::SpawnSystemAtLocation(Owner,System,FVector(Contact)*100.,FRotator::ZeroRotator,
 		FVector::OneVector,true,false,ENCPoolMethod::AutoRelease,true);
@@ -776,7 +890,7 @@ void FSFSpellFX::StormBurst(bool Ice, FVector3f Contact, float Size)
 	NC->SetVariableFloat(TEXT("User.TileSize"),Size);
 	NC->SetVariableFloat(TEXT("User.Density"),Scalability::GetQualityLevels().EffectsQuality < 2 ? .5f : 1.f);
 	NC->SetSystemFixedBounds(FBox(FVector(-Size),FVector(Size)));
-	StormPool.Add(NC);
+	SpellPool.Add(NC);
 	NC->Activate(true);
 }
 
@@ -838,7 +952,7 @@ float FSFSpellFX::Storm(const FSFFxCast& C, float Size, TFunction<void(int32)> L
 						.Color(L(TEXT("#bfffff"),2.f)).Alpha(1.f).Fade(.04f,.5f));
 				}
 			}
-			StormBurst(Ice,To,Size);
+			SpellBurst(Ice ? TEXT("Storm/NS_Spell_Ice_FrostLance") : TEXT("Storm/NS_Spell_Lightning_ChainLightning"),To,Size);
 		});
 		From = To;
 		if (!Ice) Time += .20f;

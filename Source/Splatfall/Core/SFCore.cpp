@@ -179,9 +179,9 @@ const std::map<std::string, Ability>& Abilities()
 				{Lv(13, 1.85f, "Long-range lightning strike. No bounces.")});
 		}
 		{
-			AbilityLevel l1 = Lv(8, 1.6f, "Restores HP to everyone in a cross."); l1.aoe = 1;
-			AbilityLevel l2 = Lv(11, 2.f, "Stronger healing."); l2.aoe = 1;
-			AbilityLevel l3 = Lv(15, 2.1f, "Wide heal that adds Regen."); l3.aoe = 2; l3.regen = 2;
+			AbilityLevel l1 = Lv(8, 1.6f, "Heal a cross. Quench fire under allies."); l1.aoe = 1;
+			AbilityLevel l2 = Lv(11, 2.f, "Stronger cross heal. Quench fire under allies."); l2.aoe = 1;
+			AbilityLevel l3 = Lv(15, 2.1f, "Wide heal with Regen. Quench fire under allies."); l3.aoe = 2; l3.regen = 2;
 			AbilityLevel dawn = Lv(22,2.4f,"Heal allies, cleanse Burn, Slow and Prison, and grant Regen.");
 			dawn.regen = 3;
 			m["daybreak"] = Make("daybreak","Daybreak",Kind::Heal,5,0,2,{dawn});
@@ -193,9 +193,9 @@ const std::map<std::string, Ability>& Abilities()
 			m["renewal"] = Make("renewal", "Renewal", Kind::Heal, 4, 0, 1, {l1, l2, l3});
 		}
 		{
-			AbilityLevel l1 = Lv(9, 1.5f, "A pillar of light on one target."); l1.aoe = 0;
-			AbilityLevel l2 = Lv(12, 1.55f, "Pillars fall on everyone in a cross."); l2.aoe = 1;
-			AbilityLevel l3 = Lv(16, 1.8f, "A storm of pillars around the cross."); l3.aoe = 1; l3.pillars = true;
+			AbilityLevel l1 = Lv(9, 1.5f, "Strike one target. Consecrate fire underfoot."); l1.aoe = 0;
+			AbilityLevel l2 = Lv(12, 1.55f, "Strike a cross. Consecrate fire beneath hits."); l2.aoe = 1;
+			AbilityLevel l3 = Lv(16, 1.8f, "Pillar storm. Consecrate fire beneath hits."); l3.aoe = 1; l3.pillars = true;
 			m["sunlance"] = Make("sunlance", "Sunlance", Kind::Mag, 4, 1, 0, {l1, l2, l3});
 		}
 		{
@@ -287,7 +287,7 @@ const std::map<std::string, Ability>& Abilities()
 		for (auto id : {"bash","rush","cleave","split","breakarmor","wrath","heavenfall","lionheart"}) m[id].hitMin = 100;
 		m["anchorfall"]=Make("anchorfall","Anchor Fall",Kind::Phys,2,1,0,{Lv(6,1.25f,"Strike and steal 20 CT. Gain 6 barrier against Broken foes.")});
 		m["stormdebt"]=Make("stormdebt","Storm Debt",Kind::Mag,4,1,0,{Lv(7,1.45f,"Drain a Charged foe for 5 MP and inflict Slow for two turns.")});
-		m["sunthread"]=Make("sunthread","Sun Thread",Kind::Heal,4,0,0,{Lv(6,1.15f,"Heal and weave a 4 HP ward. Extinguish Burn to double the ward.")});
+		m["sunthread"]=Make("sunthread","Sun Thread",Kind::Heal,4,0,0,{Lv(6,1.15f,"Heal and ward 4 HP, or 8 by consuming Burn or ground fire.")});
 		return m;
 	}();
 	return A;
@@ -1012,7 +1012,7 @@ bool Battle::Paint(int x, int z, Field f, int turns, int power, Team team, Field
 		if (out) *out = FieldChange{x, z, before, before};
 		return true;
 	}
-	if ((t.water || t.fieldTurns == LASTING) && before == Field::Ice && after == Field::Ice)
+	if (before == after && (t.fieldTurns == LASTING || (t.water && before == Field::Ice)))
 		turns = std::max(turns, t.fieldTurns);
 	if (t.water) t.blocked = after != Field::Ice;
 	t.field = after;
@@ -1459,6 +1459,12 @@ std::vector<Step> Battle::AoeTiles(const Resolved& ab, int tx, int tz) const
 	return out;
 }
 
+bool Battle::ReactsToFire(const Resolved& ab, const Unit& caster, const Unit& target) const
+{
+	if (FieldAt(target.x,target.z) != Field::Fire) return false;
+	return ab.id == "sunlance" || (caster.team == target.team && (ab.id == "renewal" || ab.id == "sunthread"));
+}
+
 int Battle::ChainReach(int x, int z) const
 {
 	const Tile* t = TileAt(x,z);
@@ -1780,6 +1786,18 @@ ActionResult Battle::Perform(Unit& caster, const Resolved& ab, int tx, int tz)
 	{
 		Unit& u = units[h.unit];
 		if (h.miss) continue;
+		const bool fireReaction = ReactsToFire(ab,caster,u);
+		if (fireReaction)
+		{
+			FieldChange change;
+			const bool bless = id == "sunlance";
+			if (Paint(u.x,u.z,bless ? Field::Holy : Field::None,bless ? HOLY_TURNS : 0,
+				bless ? std::max(3,RoundI(caster.ma*.35f)) : 0,caster.team,&change))
+			{
+				if (bless) tiles[u.z][u.x].freshCaster = caster.id;
+				res.fields.push_back(change);
+			}
+		}
 		if (h.buff)
 		{
 			if (id=="iron") u.st.iron=3;
@@ -1806,7 +1824,7 @@ ActionResult Battle::Perform(Unit& caster, const Resolved& ab, int tx, int tz)
 			if (u.team==caster.team && (u.hp<u.hpMax || u.st.burn || u.st.prison || u.st.slow || u.st.broken)) earned=true;
 			if (id=="sunthread")
 			{
-				u.st.barrier=std::max(u.st.barrier,u.st.burn ? 8 : 4);
+				u.st.barrier=std::max(u.st.barrier,(u.st.burn || fireReaction) ? 8 : 4);
 				u.st.burn=u.st.burnDmg=0;
 			}
 			if (id=="seraph") u.st.protect=3;

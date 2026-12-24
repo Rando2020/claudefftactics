@@ -364,6 +364,7 @@ public:
 	Resolved AbFor(const Unit& u, const std::string& id, int rank = 0) const;
 	std::vector<Step> RangeTiles(const Resolved& ab, int fromX, int fromZ) const;
 	std::vector<Step> AoeTiles(const Resolved& ab, int tx, int tz) const;
+	bool ReactsToFire(const Resolved& ab, const Unit& caster, const Unit& target) const;
 	int ChainReach(int x, int z) const;
 	std::vector<int> Affected(const Resolved& ab, const Unit& caster, int tx, int tz) const;
 	bool ValidTarget(const Resolved& ab, const Unit& caster, int tx, int tz) const;

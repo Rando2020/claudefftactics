@@ -141,7 +141,7 @@ void ASFBattleManager::CastLab()
 	}
 	FSFFxCast Fx;
 	Fx.Id = (Id==TEXT("anchorfall") || Id==TEXT("stormdebt") || Id==TEXT("sunthread")) ? Id : School;
-	if (sf::Battlefield(TCHAR_TO_UTF8(*Id))) Fx.Art = Id;
+	if (Fx.WhiteMagic() || sf::Battlefield(TCHAR_TO_UTF8(*Id))) Fx.Art = Id;
 	const bool Grand = sf::Ultimate(TCHAR_TO_UTF8(*Id));
 	if (Grand) Fx.Art = Id;
 	if (School==TEXT("runeblade")) Fx.Art = Lab.Rank==2 ? TEXT("frostedge") : TEXT("flameedge");
@@ -236,6 +236,7 @@ void ASFBattleManager::CastLab()
 			if (!sf::Battle::InBounds(X,Z)) continue;
 			auto& H = Fx.Hits.AddDefaulted_GetRef();
 			H.Unit = I;
+			H.bHeal = School==TEXT("renewal") || ((Id==TEXT("radiance") || Id==TEXT("trinity")) && IsParty);
 			H.Tx = X;
 			H.Tz = Z;
 			H.Feet = FVector3f(TileTop(X,Z) / 100.);
@@ -286,6 +287,18 @@ void ASFBattleManager::CastLab()
 	StormRoute = bIceRoute ? Fx.LineCoords : TArray<FIntPoint>();
 	if (Id == TEXT("chain"))
 		for (const auto& H : Fx.Hits) StormRoute.Add(FIntPoint(H.Tx,H.Tz));
+	WhiteTiles.Reset();
+	if (Fx.WhiteMagic())
+	{
+		WhiteColor = Fx.WhiteTint();
+		if (Id==TEXT("sanctuary") || Id==TEXT("hallow") || Id==TEXT("haven") || Id==TEXT("celestial"))
+			WhiteTiles = Fx.AoeTiles;
+		else
+		{
+			for (const auto& H : Fx.Hits) WhiteTiles.Add(H.Feet);
+			Fx.AoeTiles = WhiteTiles;
+		}
+	}
 	const float Length = Fireball ? SpellFX.SquareFire(Fx,TileSize,OnHit,[this] {
 		for (int32 Key : FireArea)
 		{
@@ -305,6 +318,22 @@ void ASFBattleManager::CastLab()
 			}
 		StormRoute.Reset();
 		bFieldsDirty = true;
+	}) : Fx.WhiteMagic() ? SpellFX.White(Fx,TileSize,OnHit,[this,Id] {
+		const bool Bless = Id==TEXT("sanctuary") || Id==TEXT("hallow") || Id==TEXT("haven") || Id==TEXT("celestial");
+		const bool Quench = Id==TEXT("renewal") || Id==TEXT("sunthread");
+		const int32 N = sf::W*sf::D;
+		if (FieldTarget.Num()==3*N && (Bless || Quench || Id==TEXT("sunlance")))
+			for (int32 Z=0; Z<sf::D; ++Z)
+				for (int32 X=0; X<sf::W; ++X)
+				{
+					const int32 K = sf::Battle::Key(X,Z);
+					if (!Bless && FieldTarget[K]<=0.f) continue;
+					if (!WhiteTiles.Contains(FVector3f(TileTop(X,Z)/100.))) continue;
+					FieldTarget[K] = FieldTarget[N+K] = 0.f;
+					FieldTarget[2*N+K] = Quench ? 0.f : 1.f;
+					bFieldsDirty = true;
+				}
+		WhiteTiles.Reset();
 	}) : SpellFX.Play(Fx,OnHit);
 	Lab.Peak = Lab.Frames = Lab.StageFrame = 0;
 	Lab.MaxMs = Lab.SumMs = 0.;
@@ -320,6 +349,74 @@ void ASFBattleManager::CastLab()
 }
 
 // Development-only fixture. Use normal targeting and combat resolution without saving a campaign.
+void ASFBattleManager::TestCombatWhite()
+{
+	Battle.rng.seed(42);
+	State = ESFState::Animating; // Keep the turn scheduler idle until the first test input.
+	Active = 2;
+	const int32 Xs[] = {4,5,2,6,6,6}, Zs[] = {9,9,9,9,8,10};
+	for (int I=0; I<6; ++I)
+	{
+		auto& U = Battle.units[I];
+		U.x = Xs[I];
+		U.z = Zs[I];
+		U.hpMax = 150;
+		U.hp = I<3 ? 30 : 150;
+		UnitActors[I]->SetActorLocation(TileTop(U.x,U.z));
+		UnitActors[I]->SetFacing(I<3 ? 1 : -1,0);
+		UnitActors[I]->SetShown(true);
+	}
+	auto& Lys = Battle.units[Active];
+	Lys.mp = Lys.mpMax = 120;
+	if (auto* Cam = CameraPawn()) Cam->FocusOn(TileTop(4,9));
+	const auto Passed = MakeShared<bool>(true);
+	auto Shot = [](FString Name) {
+		if (FParse::Param(FCommandLine::Get(),TEXT("FXCapture")))
+			FScreenshotRequest::RequestScreenshot(Name+TEXT(".png"),false,false);
+	};
+	const char* Ids[] = {"renewal","sunthread","sunlance","sanctuary"};
+	for (int I=0; I<4; ++I)
+	{
+		const std::string Id = Ids[I];
+		const int Rank = I==1 ? 1 : 3, X = I==2 ? 6 : 4;
+		Lys.job.learned[Id] = Rank;
+		const FString Name = TEXT("White_")+ToF(Id);
+		After(.6f+I*2.8f,[=,this] {
+			bActed = false;
+			if (I!=3) *Passed &= Battle.Paint(X,9,sf::Field::Fire,2,3,sf::Team::Enemy);
+			SyncFields(false);
+			BeginTarget(Id,Rank);
+			HoverTile(X,9);
+			*Passed &= WhiteTiles.Num()>0;
+			Shot(Name+TEXT("_Aim"));
+		});
+		After(1.2f+I*2.8f,[=,this] {
+			HoverTile(X,9);
+			ClickTile(X,9);
+			After(.54f,[=] { Shot(Name+TEXT("_Cast")); });
+			After(.74f,[=] { Shot(Name+TEXT("_Hit")); });
+			After(1.13f,[=,this] {
+				const auto& A = Battle.units[0];
+				const auto Field = Battle.FieldAt(X,9);
+				const bool OK = WhiteTiles.IsEmpty() && (I==0 ? A.hp>30 && A.st.regen && Field==sf::Field::None :
+					I==1 ? A.st.barrier==8 && Field==sf::Field::None :
+					I==2 ? Battle.units[3].hp<150 && Field==sf::Field::Holy :
+					A.st.protect==3 && Field==sf::Field::Holy);
+				*Passed &= OK;
+				Shot(Name+TEXT("_Result"));
+				UE_LOG(LogTemp,Display,TEXT("WhiteCombat %s ok=%d field=%d floaters=%d"),*Name,OK,int32(Field),Floaters.Num());
+			});
+		});
+	}
+	After(11.6f,[this,Passed] {
+		for (int I=0; I<sf::HOLY_TURNS; ++I) Battle.AgeFields();
+		SyncFields(false);
+		*Passed &= Battle.FieldAt(4,9)==sf::Field::None && Battle.FieldAt(6,9)==sf::Field::None;
+		UE_LOG(LogTemp,Display,TEXT("WhiteCombat passed=%d"),*Passed);
+		FPlatformMisc::RequestExitWithStatus(false,*Passed ? 0 : 1);
+	});
+}
+
 void ASFBattleManager::TestCombatStorm()
 {
 	const bool Water = FParse::Param(FCommandLine::Get(),TEXT("StormWater"));
