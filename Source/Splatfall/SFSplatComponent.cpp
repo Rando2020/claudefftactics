@@ -337,14 +337,14 @@ namespace SFMaterials
 static const TCHAR* SplatPackage = TEXT("/Game/Splatfall/Materials/M_GaussianSplat");
 static const TCHAR* SplatObject = TEXT("/Game/Splatfall/Materials/M_GaussianSplat.M_GaussianSplat");
 static TWeakObjectPtr<UMaterialInterface> Cached;
-static const TCHAR* TilePackage = TEXT("/Game/Splatfall/Materials/M_PaintedTile4");
-static const TCHAR* TileObject = TEXT("/Game/Splatfall/Materials/M_PaintedTile4.M_PaintedTile4");
+static const TCHAR* TilePackage = TEXT("/Game/Splatfall/Materials/M_PaintedTile5");
+static const TCHAR* TileObject = TEXT("/Game/Splatfall/Materials/M_PaintedTile5.M_PaintedTile5");
 static TWeakObjectPtr<UMaterialInterface> CachedTile;
-static const TCHAR* GlowPackage = TEXT("/Game/Splatfall/Materials/M_TileHighlight");
-static const TCHAR* GlowObject = TEXT("/Game/Splatfall/Materials/M_TileHighlight.M_TileHighlight");
+static const TCHAR* GlowPackage = TEXT("/Game/Splatfall/Materials/M_TileHighlight2");
+static const TCHAR* GlowObject = TEXT("/Game/Splatfall/Materials/M_TileHighlight2.M_TileHighlight2");
 static TWeakObjectPtr<UMaterialInterface> CachedGlow;
-static const TCHAR* FieldPackage = TEXT("/Game/Splatfall/Materials/M_TileField1");
-static const TCHAR* FieldObject = TEXT("/Game/Splatfall/Materials/M_TileField1.M_TileField1");
+static const TCHAR* FieldPackage = TEXT("/Game/Splatfall/Materials/M_TileField2");
+static const TCHAR* FieldObject = TEXT("/Game/Splatfall/Materials/M_TileField2.M_TileField2");
 static TWeakObjectPtr<UMaterialInterface> CachedField;
 static const TCHAR* PixelPackage = TEXT("/Game/Splatfall/Materials/PP_PixelUnits");
 static const TCHAR* PixelObject = TEXT("/Game/Splatfall/Materials/PP_PixelUnits.PP_PixelUnits");
@@ -585,8 +585,8 @@ static UMaterial* BuildPaintedTile(UObject* Outer, FName Name, EObjectFlags Flag
 	M->MaterialDomain = MD_Surface;
 	M->BlendMode = BLEND_Opaque;
 	M->SetShadingModel(MSM_DefaultLit);
-	bool bRecompile = false;
-	M->SetMaterialUsage(bRecompile, MATUSAGE_InstancedStaticMeshes);
+	// Set before shader compilation, including standalone -game without GIsEditor.
+	M->SetUsageByFlag(MATUSAGE_InstancedStaticMeshes, true);
 
 	auto* Cu = AddExpr<UMaterialExpressionCustom>(M);
 	Cu->Description = TEXT("PaintedTile");
@@ -678,8 +678,8 @@ static UMaterial* BuildHighlight(UObject* Outer, FName Name, EObjectFlags Flags)
 	M->MaterialDomain = MD_Surface;
 	M->BlendMode = BLEND_Translucent;
 	M->SetShadingModel(MSM_Unlit);
-	bool bRecompile = false;
-	M->SetMaterialUsage(bRecompile, MATUSAGE_InstancedStaticMeshes);
+	// Set before shader compilation, including standalone -game without GIsEditor.
+	M->SetUsageByFlag(MATUSAGE_InstancedStaticMeshes, true);
 
 	auto* Cu = AddExpr<UMaterialExpressionCustom>(M);
 	Cu->Description = TEXT("TileHighlight");
@@ -795,8 +795,8 @@ static UMaterial* BuildField(UObject* Outer, FName Name, EObjectFlags Flags)
 	M->MaterialDomain = MD_Surface;
 	M->BlendMode = BLEND_Translucent;
 	M->SetShadingModel(MSM_Unlit);
-	bool bRecompile = false;
-	M->SetMaterialUsage(bRecompile, MATUSAGE_InstancedStaticMeshes);
+	// Set before shader compilation, including standalone -game without GIsEditor.
+	M->SetUsageByFlag(MATUSAGE_InstancedStaticMeshes, true);
 
 	auto* Cu = AddExpr<UMaterialExpressionCustom>(M);
 	Cu->Description = TEXT("TileField");
@@ -982,7 +982,7 @@ UMaterialInterface* TileHighlight()
 	if (CachedGlow.IsValid()) return CachedGlow.Get();
 	UMaterialInterface* M = LoadObject<UMaterialInterface>(nullptr, GlowObject, nullptr, LOAD_NoWarn | LOAD_Quiet);
 #if WITH_EDITOR
-	if (!M) M = BuildHighlight(GetTransientPackage(), TEXT("M_TileHighlight_Transient"), RF_Transient);
+	if (!M) M = BuildHighlight(GetTransientPackage(), TEXT("M_TileHighlight2_Transient"), RF_Transient);
 #endif
 	CachedGlow = M;
 	return M;
@@ -1034,21 +1034,21 @@ void EnsureAssets()
 	{
 		UPackage* Pkg = CreatePackage(TilePackage);
 		Pkg->FullyLoad();
-		UMaterial* M = BuildPaintedTile(Pkg, TEXT("M_PaintedTile4"), RF_Public | RF_Standalone);
+		UMaterial* M = BuildPaintedTile(Pkg, TEXT("M_PaintedTile5"), RF_Public | RF_Standalone);
 		SaveAsset(Pkg, M);
 	}
 	if (!LoadObject<UMaterialInterface>(nullptr, GlowObject, nullptr, LOAD_NoWarn | LOAD_Quiet))
 	{
 		UPackage* Pkg = CreatePackage(GlowPackage);
 		Pkg->FullyLoad();
-		UMaterial* M = BuildHighlight(Pkg, TEXT("M_TileHighlight"), RF_Public | RF_Standalone);
+		UMaterial* M = BuildHighlight(Pkg, TEXT("M_TileHighlight2"), RF_Public | RF_Standalone);
 		SaveAsset(Pkg, M);
 	}
 	if (!LoadObject<UMaterialInterface>(nullptr, FieldObject, nullptr, LOAD_NoWarn | LOAD_Quiet))
 	{
 		UPackage* Pkg = CreatePackage(FieldPackage);
 		Pkg->FullyLoad();
-		UMaterial* M = BuildField(Pkg, TEXT("M_TileField1"), RF_Public | RF_Standalone);
+		UMaterial* M = BuildField(Pkg, TEXT("M_TileField2"), RF_Public | RF_Standalone);
 		SaveAsset(Pkg, M);
 	}
 	if (!LoadObject<UMaterialInterface>(nullptr, PixelObject, nullptr, LOAD_NoWarn | LOAD_Quiet))
