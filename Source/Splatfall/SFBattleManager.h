@@ -242,12 +242,12 @@ private:
 	void StartNextTurn();
 	void OpenMenu();
 	void OpenAct();
-	void OpenMagic();
+	void OpenMagic(bool Learn = false, bool Variants = false);
 	void BeginFacing();
 	void ConfirmFacing();
 	void Sfx(FName Id, float Volume = 1.f);
 	void BeginMove();
-	void BeginTarget(const std::string& AbilityId);
+	void BeginTarget(const std::string& AbilityId, int32 Rank = 1);
 	void UpdateTargetHint();
 	void Execute(int32 CasterIdx, const sf::Resolved& Ab, int32 Tx, int32 Tz);
 	void AfterPlayerAction();
