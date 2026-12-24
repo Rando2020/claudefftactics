@@ -165,7 +165,7 @@ void ASFUnitActor::SetupPuppet(const sf::Unit& U)
 {
 	Phase = U.id * 1.37f;
 	CmPerPx = KnightCm * Rig->Size / FMath::Max(1.f, Rig->Tall);
-	SpriteTop = (Rig->Neck.Y + (Rig->Tall - Rig->Neck.Y) * 1.2f) * CmPerPx * CardStretch - 6.f;
+	SpriteTop = (Rig->Neck.Y + (Rig->Tall - Rig->Neck.Y) * 1.2f) * CmPerPx * CardStretch - 28.f;
 	Pose = SFPuppet::Pose(*Rig, ESFAct::Idle, Phase);
 
 	Body = NewObject<UProceduralMeshComponent>(this);
@@ -271,7 +271,7 @@ void ASFUnitActor::TickPuppet(float DeltaSeconds)
 	}
 	if (BodyMid)
 	{
-		const float Grand = CastT > 0.f && bGrandCast ? .22f * FMath::Sin(UE_PI * (1.f - CastT / CastDuration)) : 0.f;
+		const float Grand = CastT > 0.f && bGrandCast ? .06f * FMath::Sin(UE_PI * (1.f - CastT / CastDuration)) : 0.f;
 		BodyMid->SetVectorParameterValue(TEXT("Flash"), FlashT > 0.f ? FLinearColor(2.2f, 1.9f, 1.5f, FlashT * .85f) : FLinearColor(1.6f, 1.5f, 1.2f, Grand));
 	}
 	FlashT = FMath::Max(0.f, FlashT - DeltaSeconds * 5.f);

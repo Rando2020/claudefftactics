@@ -21,9 +21,9 @@ ASFCameraPawn::ASFCameraPawn()
 	FPostProcessSettings& PS = Camera->PostProcessSettings;
 	Camera->PostProcessBlendWeight = 1.f;
 	PS.bOverride_DepthOfFieldFstop = true;
-	PS.DepthOfFieldFstop = 2.6f; // the far corners go soft; the characters stay sharp
+	PS.DepthOfFieldFstop = 6.f; // the far corners go soft; the characters stay sharp
 	PS.bOverride_DepthOfFieldMinFstop = true;
-	PS.DepthOfFieldMinFstop = 1.6f;
+	PS.DepthOfFieldMinFstop = 3.f;
 	PS.bOverride_DepthOfFieldSensorWidth = true;
 	PS.DepthOfFieldSensorWidth = 150.f;
 	PS.bOverride_DepthOfFieldFocalDistance = true;

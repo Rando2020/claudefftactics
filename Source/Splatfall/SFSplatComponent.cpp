@@ -348,8 +348,8 @@ static TWeakObjectPtr<UMaterialInterface> CachedGlow;
 static const TCHAR* FieldPackage = TEXT("/Game/Splatfall/Materials/M_TileField2");
 static const TCHAR* FieldObject = TEXT("/Game/Splatfall/Materials/M_TileField2.M_TileField2");
 static TWeakObjectPtr<UMaterialInterface> CachedField;
-static const TCHAR* PuppetPackage = TEXT("/Game/Splatfall/Materials/M_Puppet2");
-static const TCHAR* PuppetObject = TEXT("/Game/Splatfall/Materials/M_Puppet2.M_Puppet2");
+static const TCHAR* PuppetPackage = TEXT("/Game/Splatfall/Materials/M_Puppet3");
+static const TCHAR* PuppetObject = TEXT("/Game/Splatfall/Materials/M_Puppet3.M_Puppet3");
 static TWeakObjectPtr<UMaterialInterface> CachedPuppet;
 static const TCHAR* RingPackage = TEXT("/Game/Splatfall/Materials/M_UnitRing1");
 static const TCHAR* RingObject = TEXT("/Game/Splatfall/Materials/M_UnitRing1.M_UnitRing1");
@@ -908,6 +908,10 @@ static UMaterial* BuildUnitMaterial(UObject* Outer, FName Name, EObjectFlags Fla
 	M->TwoSided = true;
 	M->SetShadingModel(MSM_Unlit);
 
+	// the mesh is reposed every frame without motion vectors: ask temporal upscaling not to smear it
+	if (!bRing)
+		if (const FBoolProperty* Anim = CastField<FBoolProperty>(UMaterial::StaticClass()->FindPropertyByName(TEXT("bHasPixelAnimation")))) Anim->SetPropertyValue_InContainer(M, true);
+
 	auto* Cu = AddExpr<UMaterialExpressionCustom>(M);
 	Cu->Description = bRing ? TEXT("UnitRing") : TEXT("Puppet");
 	Cu->OutputType = CMOT_Float4;
@@ -1223,7 +1227,7 @@ void EnsureAssets()
 	{
 		UPackage* Pkg = CreatePackage(PuppetPackage);
 		Pkg->FullyLoad();
-		UMaterial* M = BuildUnitMaterial(Pkg, TEXT("M_Puppet2"), RF_Public | RF_Standalone, false);
+		UMaterial* M = BuildUnitMaterial(Pkg, TEXT("M_Puppet3"), RF_Public | RF_Standalone, false);
 		SaveAsset(Pkg, M);
 	}
 	if (!LoadObject<UMaterialInterface>(nullptr, RingObject, nullptr, LOAD_NoWarn | LOAD_Quiet))
