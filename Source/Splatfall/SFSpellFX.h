@@ -26,6 +26,7 @@ struct FSFFxCast
 	FString Id;
 	int32 Lv = 1;
 	int32 Aoe = 0;
+	FString Art;
 	FString CasterClass;
 	FVector3f CasterFeet = FVector3f::ZeroVector;
 	float CasterH = 1.25f;
