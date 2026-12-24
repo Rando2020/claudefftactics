@@ -1147,7 +1147,7 @@ static void TestCutIn()
 	Put(g,5,4);
 	Resolved atk = b.AbFor(a,"attack");
 	Resolved finisher = atk;
-	finisher.id = "lionheart";
+	finisher.id = "wrath";
 	EXPECT(b.ShouldCutIn(finisher,a,5,4),"Valor finisher has a cue");
 	finisher.id = "haven";
 	EXPECT(b.ShouldCutIn(finisher,a,4,4),"support finisher has a cue");
