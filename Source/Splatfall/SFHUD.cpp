@@ -551,8 +551,13 @@ void ASFHUD::DrawHeight(ASFBattleManager* M)
 	TxtRight(TEXT("Height"), R - Nz.X - 40.f * s, 92.f * s, Serif(), 30.f * s, Parch);
 	Hair(SW - 520.f * s, 156.f * s, 520.f * s, 0.f, .55f, Parch);
 	FString Info = ASFBattleManager::TerrainName(M->TerrainAt(Hx, Hz));
+	const bool bChapel = FCStringAnsi::Strcmp(M->GetStage().id, "sunken_chapel") == 0;
+	if (!T.water && bChapel) Info = T.h >= 2 ? TEXT("Altar stone") : TEXT("Mossy paving");
+	if (!T.water && FCStringAnsi::Strcmp(M->GetStage().id, "frozen_mere") == 0)
+		Info = T.h <= 1 ? TEXT("Snow") : TEXT("Slate");
 	if (T.bridge) Info = TEXT("Timber bridge");
 	else if (T.water && !T.blocked) Info = TEXT("Frozen water");
+	else if (T.tree && bChapel) Info = TEXT("Pillar  \u00B7  Impassable");
 	else if (T.tree) Info += TEXT("  \u00B7  Tree");
 	else if (T.crystal) Info += TEXT("  \u00B7  Crystal");
 	else if (T.blocked) Info += TEXT("  \u00B7  Impassable");

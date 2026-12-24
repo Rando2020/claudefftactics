@@ -332,6 +332,14 @@ static void TestCrossings()
 	EXPECT(!hit.hits.empty() && hit.fields.empty(), "fire still hits units on rock without ground fire");
 	Battle ridge = Battle::FromStage(Stages()[0], 3);
 	EXPECT(ridge.tiles[3][8].bridge && !ridge.tiles[3][8].blocked && !ridge.CanIgnite(8, 3), "safe bridge");
+	Unit& seren = U(ridge, "Seren");
+	Put(seren, 4, 3);
+	seren.xp["frost"] = 3;
+	auto crossing = ridge.Perform(seren, ridge.AbFor(seren,"frost"), 9, 3);
+	EXPECT(crossing.fields.size() == 3 && !ridge.tiles[3][11].blocked, "Ember Ridge can freeze three stream tiles together");
+	Put(seren, 9, 2);
+	auto over = ridge.PathTo(seren, 9, 4);
+	EXPECT(over.size() == 2 && over.front().z == 3, "the new route crosses the stream");
 	Battle mere = Battle::FromStage(Stages()[1], 3);
 	EXPECT(mere.tiles[5][5].water && !mere.tiles[5][5].blocked, "lake starts frozen");
 	EXPECT(mere.Paint(5, 5, Field::Fire, 3, 2, m.team) && mere.tiles[5][5].blocked, "melt opens water");

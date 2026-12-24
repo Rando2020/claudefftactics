@@ -18,7 +18,6 @@
 #include "Engine/StaticMeshActor.h"
 #include "Engine/StaticMesh.h"
 #include "EngineUtils.h"
-#include "Engine/Texture2D.h"
 #include "ImageCore.h"
 #include "ImageUtils.h"
 #include "Kismet/GameplayStatics.h"

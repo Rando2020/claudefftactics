@@ -164,10 +164,17 @@ struct FKit
 		for (int32 S : {-1,1}) Pillar(P+Along*(S*67),113);
 		for (int32 I=0; I<13; ++I)
 		{
+			if (P.X < 0 && I >= 4 && I <= 8) continue;
 			const float A=PI*I/13.f, B=PI*(I+1)/13.f;
 			const V From=P+Along*(67*FMath::Cos(A))+V(0,0,113+67*FMath::Sin(A));
 			const V To=P+Along*(67*FMath::Cos(B))+V(0,0,113+67*FMath::Sin(B));
 			Beam(From,To,24,I==6 ? 33 : 23,I==6 ? Brass : (I%2 ? Chalk : Shale));
+		}
+		if (P.X < 0)
+		{
+			Rock(P+Along*15,25,21,20,Shale);
+			Rock(P-Along*21,18,18,29,Slate);
+			return;
 		}
 		Beam(P+V(0,0,136),P+V(0,0,169),3,3,Brass);
 		Band(P+V(0,0,134),P+V(0,0,149),V(10,10,0),0,Light,5);
@@ -203,7 +210,7 @@ struct FKit
 			else
 			{
 				Rock(C-V(0,0,Drop+3),Out.X ? A : B,Out.X ? B : A,H,Slate);
-				if (Bank || Dice.FRand() < .28f)
+				if ((Bank && Dice.FRand() < .65f) || Dice.FRand() < .18f)
 					Rock(C+Out*13-V(0,0,Drop+2),9,11,9,Winter ? Snow : Moss);
 			}
 		}
