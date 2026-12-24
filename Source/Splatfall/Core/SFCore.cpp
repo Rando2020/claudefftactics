@@ -1482,6 +1482,7 @@ ActionResult Battle::Perform(Unit& caster, const Resolved& ab, int tx, int tz)
 	}
 	if (ab.id=="guard" || ab.id=="bastion")
 	{
+		caster.st.wardTarget=-1;
 		caster.st.cover = ab.id=="bastion" ? 3 : ab.lv==3 ? 2 : 1;
 		caster.st.coverRange = std::max(1,ab.aoe);
 	}
@@ -1499,7 +1500,7 @@ ActionResult Battle::Perform(Unit& caster, const Resolved& ab, int tx, int tz)
 			if (Paint(t->x,t->z,Field::None,0,0,caster.team,&change)) res.fields.push_back(change);
 		}
 	if (ab.leap) { caster.x = tx; caster.z = tz; }
-	for (const Hit& h : res.hits)
+	for (Hit& h : res.hits)
 	{
 		Unit& u = units[h.unit];
 		if (h.miss) continue;
@@ -1544,7 +1545,7 @@ ActionResult Battle::Perform(Unit& caster, const Resolved& ab, int tx, int tz)
 			u.ct=std::max(0.f,u.ct-30.f);
 			if (u.st.charged) { u.st.charged=0; u.ct=0; u.st.prison=1; res.combo="thunderclap"; }
 		}
-		if (u.team!=caster.team) earned=true;
+		if (u.team!=caster.team && caster.cls!="cleric") earned=true;
 		if (u.cls=="knight" && (u.st.protect || u.st.barrier || u.st.iron)) u.focus=std::min(3,u.focus+1);
 		if (ab.id=="revelation" || ab.id == "judgment" || ab.id=="prismatic" || (ab.id=="runeblade" && ab.lv==3)) u.st.protect = 0;
 		if (ab.id == "prison" || ab.id == "winterhold") u.st.prison = 1;
@@ -1558,7 +1559,8 @@ ActionResult Battle::Perform(Unit& caster, const Resolved& ab, int tx, int tz)
 		}
 		const int absorbed=std::min(h.amount,u.st.barrier);
 		u.st.barrier-=absorbed;
-		u.hp = std::max(0, u.hp - (h.amount-absorbed));
+		h.amount-=absorbed;
+		u.hp = std::max(0, u.hp - h.amount);
 		if (u.hp <= 0 && u.alive)
 		{
 			u.alive = false;
@@ -1586,7 +1588,7 @@ ActionResult Battle::Perform(Unit& caster, const Resolved& ab, int tx, int tz)
 			if (!InBounds(x,z)) continue;
 			Tile& tile=tiles[z][x];
 			FieldChange change;
-			if (id=="split" && !tile.blocked) tile.rubble=8;
+			if (id=="split" && !tile.blocked && !tile.water) tile.rubble=8;
 			if (id!="shockwave" && tile.field==Field::Ice && Paint(x,z,Field::None,0,0,caster.team,&change))
 			{ res.fields.push_back(change); res.combo="shatter"; }
 			if (id=="shockwave" && tile.field==Field::Fire && CanIgnite(x+dx,z+dz) && FieldAt(x+dx,z+dz)==Field::None &&

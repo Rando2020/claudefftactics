@@ -503,6 +503,11 @@ void ASFHUD::DrawWorldOverlays(ASFBattleManager* M)
 		for (int32 X = 0; X < sf::W; ++X)
 		{
 			const auto& Cell = B.tiles[Z][X];
+			if (Cell.rubble && !Cell.wall && !Cell.beacon)
+			{
+				const FVector Mark=Project(M->TileTop(X,Z)+FVector(0,0,6));
+				if (Mark.Z>0) TxtCenter(TEXT("+1"),Mark.X,Mark.Y,Sans(),17*s,Gold);
+			}
 			if (!Cell.wall && !Cell.beacon) continue;
 			const FVector P = Project(M->TileTop(X,Z) + FVector(0,0,10));
 			if (P.Z <= 0) continue;

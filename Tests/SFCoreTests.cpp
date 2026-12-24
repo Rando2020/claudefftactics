@@ -1045,7 +1045,7 @@ static void TestValorGrace()
 {
 	Battle b=Battle::Demo();
 	auto& a=U(b,"Aldric"); auto& l=U(b,"Lys"); auto& s=U(b,"Seren"); auto& g=U(b,"Grub");
-	for (auto& row:b.tiles) for (auto& t:row) { t.blocked=t.water=false; t.grass=true; t.h=0; t.field=Field::None; }
+	for (auto& row:b.tiles) for (auto& t:row) { t.blocked=t.water=t.tree=t.crystal=t.bridge=false; t.grass=true; t.h=0; t.field=Field::None; }
 	Put(a,4,4); Put(l,4,3); Put(s,3,4); Put(g,5,4);
 	g.hp=g.hpMax=999;
 	for (Unit* hero : {&a,&l})
@@ -1081,6 +1081,9 @@ static void TestValorGrace()
 	b.Paint(5,4,Field::Ice,5,0,a.team);
 	EXPECT(cast(a,"split",5,4).combo=="shatter" && b.tiles[4][5].rubble && b.FieldAt(5,4)==Field::None,"shatter creates rubble");
 	b.Paint(5,4,Field::Fire,5,4,a.team);
+	b.tiles[4][6].tree=b.tiles[4][6].blocked=true;
+	EXPECT(cast(a,"shockwave",5,4).combo.empty() && b.FieldAt(6,4)==Field::None,"firestorm cannot ignite trees");
+	b.tiles[4][6].tree=b.tiles[4][6].blocked=false;
 	EXPECT(cast(a,"shockwave",5,4).combo=="firestorm" && b.FieldAt(6,4)==Field::Fire,"firestorm");
 	Put(g,7,4);
 	cast(l,"hallow",6,4);
@@ -1108,6 +1111,31 @@ static void TestValorGrace()
 	l.focus=3; a.st.burn=1; a.hp=2;
 	cast(l,"seraph",4,3);
 	EXPECT(a.hp>2 && !a.st.burn && a.st.protect && !l.focus,"party healing finisher");
+	Put(a,4,4); Put(g,7,4);
+	b.tiles[4][6].blocked=true;
+	EXPECT(cast(a,"rush",7,4).hits.empty() && a.x==4,"cannot rush through obstacles");
+	b.tiles[4][6].blocked=false;
+	cast(a,"rush",7,4);
+	EXPECT(a.x==6 && g.x==8,"rush advances and displaces");
+	Put(a,4,4); Put(g,5,4);
+	cast(a,"intercept",4,3);
+	EXPECT(b.Affected(b.AbFor(g,"attack"),g,4,3)==std::vector<int>{a.id},"intercept redirects intended ally");
+	EXPECT(b.Affected(b.AbFor(g,"attack"),g,3,4)==std::vector<int>{s.id},"other ally not covered");
+	a.focus=3;
+	cast(a,"eternal",4,4);
+	EXPECT(a.st.cover==3 && a.st.wardTarget<0 && l.st.barrier>0,"eternal covers the party");
+	l.focus=3;
+	cast(l,"celestial",4,3);
+	EXPECT(a.st.shell && b.FieldAt(4,3)==Field::Holy,"celestial blessings");
+	a.focus=3;
+	cast(a,"wrath",5,4);
+	EXPECT(g.st.broken && !a.focus,"wrath sunders");
+	l.focus=3; g.st.protect=3;
+	cast(l,"revelation",5,4);
+	EXPECT(!g.st.protect && !l.focus,"revelation dispels");
+	a.focus=3;
+	cast(a,"lionheart",5,4);
+	EXPECT(!a.focus,"lionheart consumes Valor");
 }
 
 int main()
