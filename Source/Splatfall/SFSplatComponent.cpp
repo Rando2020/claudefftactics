@@ -345,8 +345,8 @@ static TWeakObjectPtr<UMaterialInterface> CachedTile;
 static const TCHAR* GlowPackage = TEXT("/Game/Splatfall/Materials/M_TileHighlight2");
 static const TCHAR* GlowObject = TEXT("/Game/Splatfall/Materials/M_TileHighlight2.M_TileHighlight2");
 static TWeakObjectPtr<UMaterialInterface> CachedGlow;
-static const TCHAR* FieldPackage = TEXT("/Game/Splatfall/Materials/M_TileField3");
-static const TCHAR* FieldObject = TEXT("/Game/Splatfall/Materials/M_TileField3.M_TileField3");
+static const TCHAR* FieldPackage = TEXT("/Game/Splatfall/Materials/M_TileField4");
+static const TCHAR* FieldObject = TEXT("/Game/Splatfall/Materials/M_TileField4.M_TileField4");
 static TWeakObjectPtr<UMaterialInterface> CachedField;
 static const TCHAR* PuppetPackage = TEXT("/Game/Splatfall/Materials/M_Puppet3");
 static const TCHAR* PuppetObject = TEXT("/Game/Splatfall/Materials/M_Puppet3.M_Puppet3");
@@ -782,7 +782,9 @@ if (Kind < 0.5)
 else if (Kind < 1.5)
 {
 	// A world-space fracture network stays stationary as adjacent tiles freeze.
-	float2 q = w / TileM * 1.86 + (n-0.5)*0.13;
+	float2 sheet = w / TileM;
+	float2 warp = float2(SFN(sheet*1.44),SFN(sheet*1.71+4.25)) - 0.5;
+	float2 q = mul(float2x2(1.06,0.44,-0.62,1.58),sheet) + warp*0.32 + (n-0.5)*0.085;
 	float nearest = 10.0, second = 10.0, tint = 0.0;
 	[unroll] for (int j=-1; j<=1; ++j)
 	[unroll] for (int i=-1; i<=1; ++i)
@@ -804,9 +806,14 @@ else if (Kind < 1.5)
 	float aa = clamp(fwidth(gap),0.008,0.085);
 	float crack = (1.0 - smoothstep(0.009,0.021+aa,gap)) * smoothstep(0.23,0.76,n);
 	float bevel = 1.0 - smoothstep(0.015,0.105+aa,gap);
+	float drift = SFN(sheet*0.81+7.2);
+	float vein = abs(frac(dot(q,float2(0.46,0.81)) + warp.x*0.32) - 0.5);
+	float splinter = (1.0-smoothstep(0.003,0.016+aa*0.35,vein)) * saturate(1.0-gap*2.7);
+	crack = crack*smoothstep(0.16,0.77,drift) + splinter*0.56;
+	bevel *= 0.3+0.57*drift;
 	float rim = 1.0 - smoothstep(0.01,0.39,m+n*0.16);
 	float glint = pow(saturate(cos(dot(w,float2(2.7,4.9)) - Time*0.74 + n)),18.0);
-	float3 blue = lerp(float3(0.036,0.16,0.27),float3(0.27,0.65,0.81),saturate(n*0.86+tint*0.32));
+	float3 blue = lerp(float3(0.036,0.16,0.27),float3(0.27,0.65,0.81),saturate(n*0.51+tint*0.24+drift*0.49));
 	col = blue + float3(0.17,0.25,0.30)*bevel + float3(0.68,0.93,1.0)*crack
 		+ float3(0.4,0.55,0.62)*rim + float3(0.3,0.45,0.48)*glint*(0.16+bevel);
 	// Solid, bank-to-bank on water. A thinner irregular coating on soil.
@@ -827,6 +834,18 @@ else
 	float lines = ring + inner * 0.7 + rays * 0.8;
 	col = float3(1.0, 0.82, 0.42) * 0.7 + float3(1.7, 1.3, 0.55) * lines * pulse * 1.5;
 	a = shape * (0.2 + lines * 0.65 * pulse) * Str;
+}
+// All cells of a cast share an origin. World-space noise bends the front
+// without restarting at a tile boundary, including when a crossing melts.
+if (WaveRadius >= 0.0)
+{
+	float2 rel = float2(OffsetX,OffsetY) + l - 0.5;
+	float d = WaveRadius - length(rel) + (n-0.5)*0.39;
+	float cover = smoothstep(-0.065,0.12,d);
+	float crest = 1.0-smoothstep(0.015,0.20,abs(d-0.045));
+	float3 light = Kind < 0.5 ? float3(3.1,0.69,0.05) : float3(0.49,1.46,2.15);
+	col += lerp(float3(0.46,0.52,0.56),light,Forming) * crest;
+	a *= lerp(1.0-cover,cover,Forming);
 }
 return float4(col, saturate(a));
 )HLSL");
@@ -874,6 +893,10 @@ static UMaterial* BuildField(UObject* Outer, FName Name, EObjectFlags Flags)
 	AddIn(TEXT("NPY"), Data(5, TEXT("NPYFallback")));
 	AddIn(TEXT("NNY"), Data(6, TEXT("NNYFallback")));
 	AddIn(TEXT("Lake"), Data(7, TEXT("LakeFallback")));
+	AddIn(TEXT("OffsetX"), Data(8, TEXT("OffsetXFallback")));
+	AddIn(TEXT("OffsetY"), Data(9, TEXT("OffsetYFallback")));
+	AddIn(TEXT("WaveRadius"), Data(10, TEXT("RadiusFallback")));
+	AddIn(TEXT("Forming"), Data(11, TEXT("FormingFallback")));
 	AddIn(TEXT("Kind"), Scalar(TEXT("Kind"), 0.f));
 	AddIn(TEXT("TileM"), Scalar(TEXT("TileM"), 1.f));
 	AddIn(TEXT("Time"), AddExpr<UMaterialExpressionTime>(M));
@@ -1255,7 +1278,7 @@ void EnsureAssets()
 	{
 		UPackage* Pkg = CreatePackage(FieldPackage);
 		Pkg->FullyLoad();
-		UMaterial* M = BuildField(Pkg, TEXT("M_TileField3"), RF_Public | RF_Standalone);
+		UMaterial* M = BuildField(Pkg, TEXT("M_TileField4"), RF_Public | RF_Standalone);
 		SaveAsset(Pkg, M);
 	}
 	if (!LoadObject<UMaterialInterface>(nullptr, PuppetObject, nullptr, LOAD_NoWarn | LOAD_Quiet))

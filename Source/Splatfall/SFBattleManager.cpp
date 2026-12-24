@@ -898,13 +898,14 @@ void ASFBattleManager::BuildFieldLayers()
 {
 	FieldStr.Init(0.f, 3 * sf::W * sf::D);
 	FieldTarget.Init(0.f, 3 * sf::W * sf::D);
+	FieldWaves.Init(FVector3f(0,0,-1), FieldTarget.Num());
 	UMaterialInterface* Mat = SFMaterials::TileField();
 	for (int32 L = 0; L < 3; ++L)
 	{
 		UInstancedStaticMeshComponent* I = NewObject<UInstancedStaticMeshComponent>(this);
 		I->SetStaticMesh(CubeMesh);
 		I->SetupAttachment(RootComponent);
-		I->SetNumCustomDataFloats(8);
+		I->SetNumCustomDataFloats(12);
 		if (Mat)
 		{
 			UMaterialInstanceDynamic* M = UMaterialInstanceDynamic::Create(Mat, this);
@@ -920,7 +921,7 @@ void ASFBattleManager::BuildFieldLayers()
 	}
 }
 
-void ASFBattleManager::SyncFields(bool bFromSpell)
+void ASFBattleManager::SyncFields(bool bFromSpell, int32 HitX, int32 HitZ)
 {
 	RefreshScore(Audio.Get(), Battle);
 	if (FieldTarget.Num() != 3 * sf::W * sf::D) return;
@@ -937,21 +938,30 @@ void ASFBattleManager::SyncFields(bool bFromSpell)
 			{
 				float& Tg = FieldTarget[L * N + K];
 				const float Next = L == Want ? Str : 0.f;
-				// a spell that wipes a field (fire meeting ice) bursts into steam
-				if (bFromSpell && Tg > 0.f && Next <= 0.f) FieldBurst(X, Z, L);
-				if (bFromSpell && Tg <= 0.f && Next > 0.f) FieldBurst(X, Z, L);
+				// The rules resolve immediately. Only newly gained or lost surfaces ripple.
+				if ((Tg > 0.f) != (Next > 0.f))
+				{
+					FVector3f& Wave = FieldWaves[L * N + K];
+					Wave.Z = -1.f;
+					if (bFromSpell && L < 2 && sf::Battle::InBounds(HitX, HitZ))
+					{
+						Wave = FVector3f(X - HitX, Z - HitZ, 0.f);
+						if (Next > 0.f) FieldStr[L * N + K] = Next;
+						bFieldsDirty = true;
+					}
+					else if (bFromSpell) FieldBurst(X, Z, L, false);
+				}
 				Tg = Next;
 			}
 		}
 }
 
-void ASFBattleManager::FieldBurst(int32 X, int32 Z, int32 Layer)
+void ASFBattleManager::FieldBurst(int32 X, int32 Z, int32 Layer, bool bSteam)
 {
 	if (!Splats) return;
 	const FVector3f C(TileTop(X, Z) / 100.f);
 	const float Tm = TileSize / 100.f;
 	const FFieldRamps& R = FieldRamps();
-	const bool bSteam = Layer < 2 && FieldTarget[Layer * sf::W * sf::D + sf::Battle::Key(X, Z)] > 0.f; // field going away
 	const int32 BurstCount = bSteam || Layer == 2 ? 10 : 20;
 	for (int32 i = 0; i < BurstCount; ++i)
 	{
@@ -980,6 +990,20 @@ void ASFBattleManager::TickFields(float Dt)
 	{
 		float& S = FieldStr[i];
 		const float Tg = FieldTarget[i];
+		FVector3f& Wave = FieldWaves[i];
+		if (Wave.Z >= 0.f)
+		{
+			const int32 L = i / N, K = i % N;
+			const float Distance = FMath::Sqrt(Wave.X*Wave.X + Wave.Y*Wave.Y);
+			const float Previous = Wave.Z;
+			Wave.Z += Dt * (L == 0 ? 4.8f : 3.9f);
+			const float Trigger = FMath::Max(.025f, Distance - .17f);
+			if (Previous < Trigger && Wave.Z >= Trigger)
+				FieldBurst(K % sf::W, K / sf::W, L, Tg <= 0.f);
+			bFieldsDirty = true;
+			if (Wave.Z > Distance + 1.15f) { Wave.Z = -1.f; S = Tg; }
+			continue;
+		}
 		if (S == Tg) continue;
 		const float Rate = Tg > S ? 2.2f : 1.4f; // paint in quickly, wear off a little slower
 		S = Tg > S ? FMath::Min(Tg, S + Rate * Dt) : FMath::Max(Tg, S - Rate * Dt);
@@ -988,7 +1012,13 @@ void ASFBattleManager::TickFields(float Dt)
 	if (bFieldsDirty) RebuildFieldInstances();
 	for (int32 L = 0; L < 3; ++L)
 		for (int32 K = 0; K < N; ++K)
-			if (FieldStr[L * N + K] > .02f) EmitFieldSplats(L, K % sf::W, K / sf::W, FieldStr[L * N + K], Dt);
+		{
+			const int32 Index = L * N + K;
+			if (FieldStr[Index] <= .02f || FieldTarget[Index] <= 0.f) continue;
+			const FVector3f& Wave = FieldWaves[Index];
+			if (Wave.Z >= 0.f && Wave.Z * Wave.Z < Wave.X*Wave.X + Wave.Y*Wave.Y) continue;
+			EmitFieldSplats(L, K % sf::W, K / sf::W, FieldStr[Index], Dt);
+		}
 }
 
 void ASFBattleManager::RebuildFieldInstances()
@@ -996,7 +1026,7 @@ void ASFBattleManager::RebuildFieldInstances()
 	bFieldsDirty = false;
 	if (FieldISMs.Num() < 3) return;
 	const int32 N = sf::W * sf::D;
-		for (int32 L = 0; L < 3; ++L)
+	for (int32 L = 0; L < 3; ++L)
 	{
 		UInstancedStaticMeshComponent* I = FieldISMs[L];
 		I->ClearInstances();
@@ -1015,8 +1045,10 @@ void ASFBattleManager::RebuildFieldInstances()
 			const float Thickness = bLake ? 13.7f : 1.f;
 			const int32 Idx = I->AddInstance(FTransform(FRotator::ZeroRotator, Top + FVector(0, 0, 1.7f - Thickness*.5f),
 				FVector(TileSize / 100.f, TileSize / 100.f, Thickness/100.f)), false);
-			const float Data[8] = {S, static_cast<float>(Top.X / 100.f), static_cast<float>(Top.Y / 100.f), Has(X + 1, Z), Has(X - 1, Z), Has(X, Z + 1), Has(X, Z - 1), bLake ? 1.f : 0.f};
-			I->SetCustomData(Idx, TArrayView<const float>(Data, 8), false);
+			const FVector3f& Wave = FieldWaves[L*N+K];
+			const float Data[12] = {S, static_cast<float>(Top.X / 100.f), static_cast<float>(Top.Y / 100.f), Has(X + 1, Z), Has(X - 1, Z), Has(X, Z + 1), Has(X, Z - 1), bLake ? 1.f : 0.f,
+				Wave.X, Wave.Y, Wave.Z, FieldTarget[L*N+K] > 0.f ? 1.f : 0.f};
+			I->SetCustomData(Idx, TArrayView<const float>(Data, 12), false);
 		}
 		I->MarkRenderStateDirty();
 	}
@@ -1035,9 +1067,9 @@ void ASFBattleManager::EmitFieldSplats(int32 Layer, int32 X, int32 Z, float Str,
 		if (Chance(9.f)) // embers drifting up off the scorch
 			Splats->Add(FSplat(Spot(.03f)).Vel(FVector3f(FMath::FRandRange(-.08f, .08f), FMath::FRandRange(-.08f, .08f), FMath::FRandRange(.45f, 1.f)))
 							.Lifetime(FMath::FRandRange(.6f, 1.1f)).Rad(.02f, .01f).WithRamp(R.Ember).Flicker(.5f).Fade(.05f, .5f));
-		if (Chance(13.f)) // wind-bent tongues above the coal bed
+		if (Chance(17.f)) // wind-bent tongues above the coal bed
 			Splats->Add(FSplat(Spot(.02f)).Vel(FVector3f(.12f, -.04f, FMath::FRandRange(.7f, 1.18f))).Damp(1.6f)
-							.Lifetime(FMath::FRandRange(.35f, .55f)).Rad(.086f, .012f).Stretch(2.65f, 1).WithRamp(R.Ember).Alpha(.94f).Flicker(.3f).Fade(.08f, .5f));
+							.Lifetime(FMath::FRandRange(.35f, .55f)).Rad(.051f, .006f).Stretch(3.4f, 1).WithRamp(R.Ember).Alpha(.94f).Flicker(.3f).Fade(.08f, .5f));
 		if (Chance(1.2f)) // a thin smoke
 			Splats->Add(FSplat(Spot(.15f)).Vel(FVector3f(FMath::FRandRange(-.05f, .05f), FMath::FRandRange(-.05f, .05f), .32f))
 							.Lifetime(FMath::FRandRange(1.4f, 2.f)).Rad(.06f, .2f).WithRamp(R.Smoke).Alpha(.22f).Fade(.2f, .6f));
@@ -1887,8 +1919,8 @@ void ASFBattleManager::Execute(int32 CasterIdx, const sf::Resolved& Ab, int32 Tx
 		if (ASFCameraPawn* Cam = CameraPawn())
 			Cam->FrameSkill(FVector(Fx.CasterChest()) * 100., FVector(Fx.Target) * 100. + FVector(0,0,55), Duration);
 	// the ground takes the paint as the spell lands
-	if (!R.fields.empty()) After(Duration * .5f, [this, Impact, bGroundOnly = Hits.IsEmpty()]() {
-		SyncFields(true);
+	if (!R.fields.empty()) After(Duration * .5f, [this, Impact, Tx, Tz, bGroundOnly = Hits.IsEmpty()]() {
+		SyncFields(true, Tx, Tz);
 		Sfx(TEXT("terrain"), bGroundOnly ? .85f : .44f);
 		if (bGroundOnly && !Impact.IsNone()) Sfx(Impact, .78f);
 	});

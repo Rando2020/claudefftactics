@@ -858,8 +858,25 @@ static void TestMastery()
 	auto& ally = U(b,"Aldric");
 	Put(m,1,4); Put(foe,5,4); Put(ally,5,5);
 	for (auto& u : b.units) { u.hp=400; u.mdef=0; }
-	for (auto& row : b.tiles) for (auto& t : row) { t.blocked=t.water=false; t.grass=true; t.field=Field::None; }
+	for (auto& row : b.tiles) for (auto& t : row) { t.blocked=t.water=t.bridge=t.crystal=t.tree=false; t.h=0; t.grass=true; t.field=Field::None; }
 	b.tiles[5][5].grass=false;
+	// Ultimate previews and resolution must agree even on an all-water footprint.
+	Battle lake = b;
+	Unit& wizard = U(lake,"Seren");
+	for (Unit& occupant : lake.units) if (&occupant != &wizard) occupant.alive=false;
+	for (auto& row : lake.tiles) for (auto& cell : row)
+	{
+		cell.grass=false;
+		cell.water=cell.blocked=true;
+	}
+	const auto freeze = lake.AbFor(wizard,"winterhold");
+	const auto thaw = lake.AbFor(wizard,"sunfall");
+	wizard.mp=100;
+	EXPECT(!lake.ValidTarget(thaw,wizard,3,2), "no solar fire on empty open water");
+	EXPECT(lake.Perform(wizard,freeze,3,2).fields.size()==13, "Winterhold creates a broad crossing");
+	EXPECT(lake.ValidTarget(thaw,wizard,3,2), "Sunfall can melt frozen water");
+	EXPECT(lake.Perform(wizard,thaw,3,2).fields.size()==13 && lake.tiles[2][3].blocked,
+		"Sunfall removes the entire crossing without igniting water");
 	const int before=m.mp;
 	const auto sun = b.Perform(m,b.AbFor(m,"sunfall"),5,4);
 	EXPECT(sun.jpEarned==10 && sun.mpReturned==2 && m.mp==before-24,"links refund once per action");
