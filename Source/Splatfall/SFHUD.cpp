@@ -407,9 +407,11 @@ void ASFHUD::DrawHUD()
 		return;
 	}
 	StatusHits.Reset();
+	StageRects.Reset();
 	if (M->InScene())
 	{
 		if (M->GetState() == ESFState::Title) DrawTitle(M);
+		else if (M->GetState() == ESFState::StageSelect) DrawStageSelect(M);
 		else if (M->GetState() == ESFState::Story) DrawStory(M);
 		else DrawResults(M);
 		return;
@@ -476,16 +478,16 @@ void ASFHUD::DrawHUD()
 			DrawTexture(Emblem,RX+5*s,RY+5*s,48*s,48*s,0,0,1,1,WithA(FLinearColor::White,Opacity));
 		TxtCenter(M->ReactionName,RX+225*s,RY+13*s,Serif(),24*s,WithA(Gold,Opacity));
 	}
-	if (M->CutInAge < .76f && !M->IsStatusOpen())
+	if (M->CutInAge < M->CutInDuration && !M->IsStatusOpen())
 	{
 		if (UTexture2D* Strip = Panel(TEXT("CutIns/") + M->CutInUnit))
 		{
 			const float T = M->CutInAge;
-			const float Opacity = FMath::Clamp(FMath::Min(T / .09f, (.76f - T) / .16f), 0.f, 1.f);
-			const float W = FMath::Min(SW, SH * 1.42f);
+			const float Opacity = FMath::Clamp(FMath::Min(T / .09f, (M->CutInDuration - T) / .11f), 0.f, 1.f);
+			const float W = FMath::Min(SW * .78f, SH * .135f * Strip->GetSizeX() / Strip->GetSizeY());
 			const float H = W * Strip->GetSizeY() / Strip->GetSizeX();
 			const float X = (SW - W) * .5f + W * .09f * (T < .3f ? -1.f : 1.f) * (1.f - Opacity);
-			const float Y = SH * .13f;
+			const float Y = SH * .012f;
 			DrawRect(WithA(Ink, .48f * Opacity), X, Y - 4*s, W, H + 10*s);
 			DrawTexture(Strip, X, Y, W, H, 0, 0, 1, 1, WithA(FLinearColor::White, Opacity));
 			DrawRect(WithA(Gold, Opacity), X, Y, W, 2*s);
@@ -1061,12 +1063,50 @@ void ASFHUD::DrawTitle(ASFBattleManager* M)
 	if (M->GetSceneAge() > .6f)
 	{
 		const float Blink = .55f + .45f * FMath::Sin(HudTime * 3.f);
-		TxtCenter(TEXT("Click or press Enter to begin"), SW * .5f, SH * .68f, Sf, 32.f * s, WithA(Parch, Blink));
+		TxtCenter(TEXT("Click or press Enter to choose a stage"), SW * .5f, SH * .68f, Sf, 32.f * s, WithA(Parch, Blink));
 	}
 #if !UE_BUILD_SHIPPING
 	TxtCenter(TEXT("F6    Music Room        F7    Sound Lab        F8    FX Lab"), SW * .5f, SH * .79f, Sans(), 23.f * s, WithA(Gold, A));
 #endif
 	TxtCenter(TEXT("Vertical slice  \u00B7  three chapters"), SW * .5f, SH - 70.f * s, Sans(), 20.f * s, WithA(ParchDim, .8f * A));
+}
+
+int32 ASFHUD::StageHitAt(const FVector2D& ScreenPos) const
+{
+	return StageRects.IndexOfByPredicate([&](const FBox2D& Box) { return Box.IsInside(ScreenPos); });
+}
+
+void ASFHUD::DrawStageSelect(ASFBattleManager* M)
+{
+	const float SW = Canvas->ClipX, SH = Canvas->ClipY;
+	const float K = FMath::Min(SW / 1600.f, SH / 900.f);
+	const int32 Count = M->GetStageCount();
+	const float Gap = 24.f * K, W = (1480.f * K - Gap * (Count - 1)) / Count;
+	const float H = W * .56f, Y = SH * .5f - 185.f * K;
+	DrawRect(Ink, 0, 0, SW, SH);
+	TxtCenter(TEXT("Choose a stage"), SW * .5f, Y - 158*K, Serif(), 68*K, Gold);
+	TxtCenter(TEXT("Start with a fresh party and continue through the remaining chapters."), SW * .5f, Y - 68*K, Sans(), 23*K, ParchDim);
+	for (int32 I = 0; I < Count; ++I)
+	{
+		const sf::Stage& St = sf::Stages()[I];
+		const bool Chosen = I == M->SelectedStage;
+		const float X = SW * .5f - 740*K + I * (W + Gap), FullH = H + 110*K;
+		const float Edge = Chosen ? 4*K : K;
+		StageRects.Emplace(FVector2D(X,Y), FVector2D(X+W,Y+FullH));
+		DrawRect(Chosen ? Gold : Grey, X-Edge, Y-Edge, W+2*Edge, FullH+2*Edge);
+		DrawRect(FLinearColor(.013f,.016f,.025f), X, Y, W, FullH);
+		if (UTexture2D* Vista = Panel(TEXT("Backdrops/") + FString(UTF8_TO_TCHAR(St.id))))
+		{
+			const float Ratio = W * Vista->GetSizeY() / (H * Vista->GetSizeX());
+			const float U = FMath::Min(1.f, Ratio), V = FMath::Min(1.f, 1.f / Ratio);
+			DrawTexture(Vista, X, Y, W, H, (1-U)*.5f, (1-V)*.5f, U, V);
+			if (!Chosen) DrawRect(WithA(Ink,.28f), X,Y,W,H);
+		}
+		TxtCenter(UTF8_TO_TCHAR(St.chapter), X+W*.5f, Y+H+15*K, Sans(), 21*K, Chosen ? Gold : ParchDim);
+		TxtCenter(UTF8_TO_TCHAR(St.title), X+W*.5f, Y+H+45*K, Serif(), 38*K, Parch);
+	}
+	TxtCenter(UTF8_TO_TCHAR(sf::Stages()[M->SelectedStage].goal), SW*.5f, Y+H+166*K, Sans(), 26*K, Parch);
+	TxtCenter(TEXT("Click a stage to begin     /     Arrows to select     /     Enter to begin     /     Esc to return"), SW*.5f, Y+H+262*K, Sans(), 21*K, Gold);
 }
 
 void ASFHUD::DrawStory(ASFBattleManager* M)
@@ -1077,13 +1117,6 @@ void ASFHUD::DrawStory(ASFBattleManager* M)
 	UFont* Sf = Serif();
 	const sf::Stage& St = M->GetStage();
 
-	if (UTexture2D* Vista = Panel(TEXT("Backdrops/") + FString(UTF8_TO_TCHAR(St.id))))
-	{
-		const float H = SW * Vista->GetSizeY() / Vista->GetSizeX();
-		DrawTexture(Vista, 0, 0, SW, H, 0, 0, 1, 1);
-		FadeV(0, H * .68f, SW, H * .32f, WithA(Ink, 0.f), WithA(Ink, .78f));
-		FadeV(0, H, SW, SH * .15f, WithA(Ink, .78f), WithA(Ink, 0.f));
-	}
 	// chapter heading, top left
 	FadeH(0.f, 34.f * s, 720.f * s, 92.f * s, Ink, .8f, 0.f);
 	Txt(FString(UTF8_TO_TCHAR(St.chapter)), 60.f * s, 40.f * s, Sans(), 22.f * s, Gold);
@@ -1151,11 +1184,6 @@ void ASFHUD::DrawResults(ASFBattleManager* M)
 	const sf::Stage& St = M->GetStage();
 	const float CX = SW * .5f;
 	float Y = SH * .16f;
-	if (UTexture2D* Vista = Panel(TEXT("Backdrops/") + FString(UTF8_TO_TCHAR(St.id))))
-	{
-		const float H = SW * Vista->GetSizeY() / Vista->GetSizeX();
-		DrawTexture(Vista, 0, 0, SW, H, 0, 0, 1, 1, WithA(FLinearColor::White, .32f * A));
-	}
 	const float PW = FMath::Min(192*s, FMath::Max(0.f, CX - 395*s));
 	int32 Slot = 0;
 	for (const sf::Unit& Unit : M->GetBattle().units)

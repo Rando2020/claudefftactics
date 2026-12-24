@@ -1,5 +1,6 @@
 #include "SFBattleManager.h"
 #include "SFVariation.h"
+#include "SFArt.h"
 #include "Engine/Texture2D.h"
 #include "UnrealClient.h"
 #include "ProceduralMeshComponent.h"
@@ -339,9 +340,20 @@ void ASFBattleManager::Advance()
 	if (State == ESFState::Title)
 	{
 		if (SceneAge < .6f) return;
-		if (GI) GI->bShowTitle = false;
+		SelectedStage = StageIndex;
+		State = ESFState::StageSelect;
+		SceneAge = 0.f;
 		Sfx(TEXT("menu_open"));
-		StartStory(false);
+	}
+	else if (State == ESFState::StageSelect)
+	{
+		if (GI)
+		{
+			GI->bShowTitle = false;
+			GI->StageIndex = SelectedStage;
+		}
+		if (GI && SelectedStage != StageIndex) ReloadForNextBattle();
+		else StartStory(false);
 	}
 	else if (State == ESFState::Story)
 	{
@@ -573,6 +585,13 @@ void ASFBattleManager::RunTour()
 
 void ASFBattleManager::SkipScene()
 {
+	if (bReloading) return;
+	if (State == ESFState::StageSelect)
+	{
+		State = ESFState::Title;
+		SceneAge = 0.f;
+		return;
+	}
 	if (State != ESFState::Story) return;
 	const std::vector<sf::StoryLine>& Lines = bOutro ? GetStage().outro : GetStage().intro;
 	StoryIdx = FMath::Max(0, static_cast<int32>(Lines.size()) - 1);
@@ -1850,6 +1869,27 @@ void ASFBattleManager::ToggleMusic()
 
 void ASFBattleManager::Execute(int32 CasterIdx, const sf::Resolved& Ab, int32 Tx, int32 Tz)
 {
+	const sf::Unit& C = Battle.units[CasterIdx];
+	if (Battle.ShouldCutIn(Ab, C, Tx, Tz))
+	{
+		CutInUnit = sf::FocusCost(Ab.id) == 3 && Ab.id != "trinity" ? ToF(Ab.id) : ToF(C.name);
+		if (SFArt::Panel(TEXT("CutIns/") + CutInUnit))
+		{
+			State = ESFState::Animating;
+			CutInAge = 0.f;
+			After(CutInDuration, [this, CasterIdx, Ab, Tx, Tz]()
+			{
+				CutInAge = 99.f;
+				ExecuteAttack(CasterIdx, Ab, Tx, Tz);
+			});
+			return;
+		}
+	}
+	ExecuteAttack(CasterIdx, Ab, Tx, Tz);
+}
+
+void ASFBattleManager::ExecuteAttack(int32 CasterIdx, const sf::Resolved& Ab, int32 Tx, int32 Tz)
+{
 	sf::Unit& C = Battle.units[CasterIdx];
 	ASFUnitActor* CA = UnitActors[CasterIdx];
 	const FVector Target = TileTop(Tx, Tz);
@@ -1861,13 +1901,6 @@ void ASFBattleManager::Execute(int32 CasterIdx, const sf::Resolved& Ab, int32 Tx
 	Fx.Lv = sf::Ultimate(Ab.id) ? 3 : Ab.lv;
 	Fx.Aoe = Ab.aoe;
 	Fx.CasterClass = ToF(C.cls);
-	// No extra turn delay. Reserve the overlay for finishers and signature moves.
-	if (Fx.Lv >= 3 || Ab.id == "leap" || Ab.id == "chain" || Ab.id == "sanctuary" ||
-		Ab.id == "bomb" || Ab.id == "slam" || Ab.id == "hex")
-	{
-		CutInUnit = sf::FocusCost(Ab.id)==3 && Ab.id!="trinity" ? ToF(Ab.id) : ToF(C.name);
-		CutInAge = 0.f;
-	}
 	Fx.CasterFeet = FVector3f(CA->GetActorLocation() / 100.f);
 	Fx.CasterH = CA->GetHeight() / 100.f;
 	Fx.Cx = C.x;
@@ -1994,7 +2027,7 @@ void ASFBattleManager::Execute(int32 CasterIdx, const sf::Resolved& Ab, int32 Tx
 		else if (H.heal) { AddFloater(H.unit, FString::Printf(TEXT("+%d"), H.amount), HealColor); Sfx(TEXT("heal")); }
 		else
 		{
-			AddFloater(H.unit, FString::FromInt(H.amount), DmgColor, H.dir == "front" || H.dir.empty() ? FString() : ToF(H.dir).ToUpper());
+			AddFloater(H.unit, FString::FromInt(H.amount), DmgColor, H.critical ? FString(TEXT("CRITICAL")) : H.dir == "front" || H.dir.empty() ? FString() : ToF(H.dir).ToUpper());
 			UnitActors[H.unit]->Flash();
 			const sf::Unit& Struck = Battle.units[H.unit];
 			if (std::find(Pushed.begin(),Pushed.end(),H.unit)!=Pushed.end())

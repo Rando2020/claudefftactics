@@ -24,6 +24,7 @@ public:
 	// Which command-menu row is under this screen point (-1 if none), so the mouse can drive the menu.
 	int32 MenuRowAt(const FVector2D& ScreenPos) const;
 	// What the mouse is on in the status screen: a row, 100 + unit, 200 + item, or -1.
+	int32 StageHitAt(const FVector2D& ScreenPos) const;
 	int32 StatusHitAt(const FVector2D& ScreenPos) const;
 
 private:
@@ -73,6 +74,8 @@ private:
 	int32 SkillTop = 0; // first skill shown when the list is long enough to scroll
 	void Quad(float X, float Y, float W, float H, const FLinearColor& TL, const FLinearColor& TR, const FLinearColor& BR, const FLinearColor& BL);
 	// campaign scenes
+	TArray<FBox2D> StageRects;
+	void DrawStageSelect(ASFBattleManager* M);
 	void DrawTitle(ASFBattleManager* M);
 	void DrawStory(ASFBattleManager* M);
 	void DrawResults(ASFBattleManager* M);

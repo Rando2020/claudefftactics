@@ -119,6 +119,28 @@ void ASFPlayerController::PlayerTick(float DeltaTime)
 	if (GetHitResultUnderCursor(ECC_Visibility, false, Hit) && M->WorldToTile(Hit.Location, X, Z)) M->HoverTile(X, Z);
 	else M->HoverTile(-1, -1);
 
+	if (M->GetState() == ESFState::StageSelect)
+	{
+		const int32 Count = M->GetStageCount();
+		if (WasInputKeyJustPressed(EKeys::Left) || WasInputKeyJustPressed(EKeys::Up))
+			M->SelectedStage = (M->SelectedStage + Count - 1) % Count;
+		if (WasInputKeyJustPressed(EKeys::Right) || WasInputKeyJustPressed(EKeys::Down))
+			M->SelectedStage = (M->SelectedStage + 1) % Count;
+		if (WasInputKeyJustPressed(EKeys::Escape) || WasInputKeyJustPressed(EKeys::RightMouseButton)) M->SkipScene();
+		else if (WasInputKeyJustPressed(EKeys::Enter) || WasInputKeyJustPressed(EKeys::SpaceBar)) M->Advance();
+		else if (WasInputKeyJustPressed(EKeys::LeftMouseButton))
+		{
+			float MX = 0.f, MY = 0.f;
+			if (const ASFHUD* Hud = Cast<ASFHUD>(GetHUD()))
+			{
+				const int32 Idx = GetMousePosition(MX, MY) ? Hud->StageHitAt(FVector2D(MX, MY)) : -1;
+				if (Idx >= 0 && Idx < Count) { M->SelectedStage = Idx; M->Advance(); }
+			}
+		}
+		if (WasInputKeyJustPressed(EKeys::M)) M->ToggleMusic();
+		return;
+	}
+
 	// title, story and results screens: click / Enter / Space moves on, Esc skips the rest of a story beat
 	if (M->InScene())
 	{
