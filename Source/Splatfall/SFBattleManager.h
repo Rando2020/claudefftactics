@@ -132,6 +132,7 @@ class SPLATFALL_API ASFBattleManager : public AActor
 
 public:
 	ASFBattleManager();
+	void DrawCastArt(UCanvas& Surface) const { SpellFX.DrawCastArt(Surface); }
 #if !UE_BUILD_SHIPPING
 	struct FLab
 	{

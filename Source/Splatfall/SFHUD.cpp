@@ -315,6 +315,7 @@ void ASFHUD::DrawHUD()
 	Super::DrawHUD();
 	ASFBattleManager* M = Manager();
 	if (!M || !Canvas || !GEngine) return;
+	M->DrawCastArt(*Canvas);
 	UIScale = Canvas->ClipY / 1080.f;
 	HudTime += GetWorld() ? GetWorld()->GetDeltaSeconds() : 1.f / 60.f;
 #if !UE_BUILD_SHIPPING

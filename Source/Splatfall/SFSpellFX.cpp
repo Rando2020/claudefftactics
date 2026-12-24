@@ -1,4 +1,7 @@
 #include "SFSpellFX.h"
+#include "CanvasItem.h"
+#include "Engine/Canvas.h"
+#include "RenderUtils.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
 #include "Materials/MaterialInstanceDynamic.h"
@@ -117,6 +120,7 @@ void FSFSpellFX::Init(AActor* InOwner, USFSplatComponent* InSplats, APostProcess
 void FSFSpellFX::Tick(float Dt)
 {
 	Now += Dt;
+	CastArt.RemoveAll([this](const FCastArt& Art) { return Now >= Art.Start + Art.Duration + .14f; });
 	{
 		TArray<FEvent> Due;
 		for (int32 i = Events.Num() - 1; i >= 0; --i)
@@ -279,6 +283,96 @@ void FSFSpellFX::Glyph(const FVector3f& C, float Radius, const FLinearColor& Col
 	}
 }
 
+// Draw tapered brush strokes at display resolution after scene lighting and depth of field.
+// Normalized coordinates keep the character's silhouette open as the camera moves.
+void FSFSpellFX::DrawCastArt(UCanvas& Canvas) const
+{
+	using V = FVector2D;
+	for (const FCastArt& Art : CastArt)
+	{
+		const float Age = Now - Art.Start;
+		if (Age < 0.f) continue;
+		const FVector Foot = Canvas.Project(FVector(Art.Feet) * 100.);
+		const FVector Head = Canvas.Project(FVector(Up(Art.Feet, Art.Height)) * 100.);
+		if (Foot.Z <= 0. || Head.Z <= 0.) continue;
+		const float H = FMath::Clamp(float(Foot.Y - Head.Y), .055f * Canvas.ClipY, .36f * Canvas.ClipY);
+		const V Origin(Head.X, Head.Y + H * .48f);
+		const float U = FMath::Min(1.f, Age / Art.Duration);
+		const float Release = FMath::Max(0.f, (Age - Art.Duration) / .14f);
+		const float Open = 1.f - FMath::Square(1.f - FMath::Min(1.f, U * 2.4f));
+		const float Scale = H * (.68f + .32f * Open + .24f * Release);
+		const float Alpha = Open * (1.f - Release);
+		const float Peak = FMath::Max3(Art.Tint.R, Art.Tint.G, Art.Tint.B);
+		FLinearColor Dye = Art.Tint / FMath::Max(Peak, .001f);
+		Dye.A = Alpha;
+		const FLinearColor Paper(1.f, .96f, .78f, Alpha);
+		const FLinearColor Edge(.055f, .018f, .065f, Alpha * .83f);
+		TArray<FCanvasUVTri> Tris;
+		Tris.Reserve(560);
+		auto Tri = [&](V A, V B, V C, FLinearColor Col) {
+			FCanvasUVTri& Face = Tris.AddDefaulted_GetRef();
+			Face.V0_Pos = Origin + A * Scale;
+			Face.V1_Pos = Origin + B * Scale;
+			Face.V2_Pos = Origin + C * Scale;
+			Face.V0_Color = Face.V1_Color = Face.V2_Color = Col;
+			Face.V0_UV = Face.V1_UV = Face.V2_UV = V::ZeroVector;
+		};
+		auto Brush = [&](V A, V B, V C, float Width, FLinearColor Col) {
+			V PrevL = A, PrevR = A;
+			for (int32 J = 1; J <= 12; ++J)
+			{
+				const float T = J / 12.f;
+				const V P = A * ((1-T)*(1-T)) + B * (2*T*(1-T)) + C * (T*T);
+				const V Tangent = (B-A)*(1-T) + (C-B)*T;
+				const V N = V(-Tangent.Y, Tangent.X).GetSafeNormal() * (4*T*(1-T)*Width);
+				Tri(PrevL, PrevR, P+N, Col);
+				Tri(PrevR, P-N, P+N, Col);
+				PrevL = P+N;
+				PrevR = P-N;
+			}
+		};
+		auto Star = [&](V P, float R) {
+			for (int32 K = 0; K < 4; ++K)
+			{
+				const float A = K * UE_HALF_PI;
+				const V Tip(FMath::Cos(A), FMath::Sin(A));
+				const V Side(-Tip.Y, Tip.X);
+				Tri(P-Side*R*.32, P+Side*R*.32, P+Tip*R*1.25, Dye);
+				Tri(P-Side*R*.18, P+Side*R*.18, P+Tip*R, Paper);
+			}
+		};
+		const bool Cleric = Art.Job == TEXT("cleric");
+		const bool Knight = Art.Job == TEXT("knight");
+		const bool Hexer = Art.Job == TEXT("hexer");
+		for (float S : {-1.f, 1.f})
+		{
+			// Split quills, shield chevrons, hooked crescents or swept flame blades.
+			for (int32 I = 0; I < Art.Rank; ++I)
+			{
+				const float Lift = .22f * U + .09f * FMath::Sin(U * PI);
+				const V Root(S*(.235+.048*I), .36-.018*I);
+				const V Bend(S*((Hexer ? .82 : Cleric ? .43 : Knight ? .53 : .66)+.12*I), .16-.055*I-Lift);
+				const V Tip(S*(Cleric ? .65+.13*I : Knight ? .47+.095*I : Hexer ? .29+.13*I : .35+.16*I),
+					-.29-.12*I-Lift);
+				const float W = (.024f - I*.005f) * (1.f + .42f*Release);
+				Brush(Root, Bend, Tip, W*1.42f, Edge);
+				Brush(Root, Bend, Tip, W, Dye);
+				Brush(Root, Bend, Tip, W*.38f, Paper);
+				Star(Tip, .029f+.016f*U);
+			}
+			for (int32 I = 0; I <= Art.Rank; ++I)
+			{
+				const float T = FMath::Frac(.82f*U + I*.31f + S*.07f + 1.f);
+				Star(V(S*(.38+.29*FMath::Sin(T*PI)), .42-T*.96), .038f*FMath::Sin(T*PI));
+			}
+		}
+		Star(V(0., -1.02-.065*U), (.043f+.013f*Art.Rank)*(1.f+Release));
+		FCanvasTriangleItem Item(Tris, GWhiteTexture);
+		Item.BlendMode = SE_BLEND_Translucent;
+		Canvas.DrawItem(Item);
+	}
+}
+
 // The seal identifies the caster. The smaller broken circles mark the spell's actual tiles.
 void FSFSpellFX::CastingSeal(const FSFFxCast& C, const FLinearColor& Tint, float Dur)
 {
@@ -344,21 +438,79 @@ void FSFSpellFX::CastingSeal(const FSFFxCast& C, const FLinearColor& Tint, float
 	}
 }
 
+namespace
+{
+void SFEmitBurst(AActor* Actor, const FString& Kind, FVector Point, float Size);
+}
+
 float FSFSpellFX::Charge(float T, const FSFFxCast& C, const FSplatRamp& Rmp, const FLinearColor& GlyphCol, float Dur)
 {
 	ChargeSeconds = Dur;
-	At(T, [this, C, &Rmp, GlyphCol, Dur] {
+	const int32 Rank = FMath::Clamp(C.Lv, 1, 3);
+	CastArt.Add({C.CasterFeet, C.CasterH, Now + T, Dur, GlyphCol, C.CasterClass, Rank});
+	const FVector3f Palm = C.Hand(C.Target);
+	const bool Flame = C.Id == TEXT("fireball");
+	const bool Arc = C.Id == TEXT("chain");
+	At(T + Dur, [this, Palm, GlyphCol, Rank, Flame, Arc] {
+		Flash(Palm, .12f + Rank * .04f, GlyphCol, .13f);
+		if (Rank == 3)
+			SFEmitBurst(Owner, Flame ? TEXT("Flame") : Arc ? TEXT("Arc") : TEXT("Rune"), FVector(Palm) * 100., .28f);
+		FLightDesc Pulse;
+		Pulse.Pos = Palm;
+		Pulse.Color = GlyphCol;
+		Pulse.I = 8.f + 6.f * Rank;
+		Pulse.Attack = .015f;
+		Pulse.Life = .18f;
+		Light(Pulse);
+	});
+	At(T, [this, C, &Rmp, GlyphCol, Dur, Palm, Rank] {
 		const FVector3f Base = C.CasterFeet;
 		const float HandZ = C.CasterFeet.Z + C.CasterH * .68f;
 		CastingSeal(C, GlyphCol, Dur);
 		FLightDesc D;
 		D.Pos = Up(Base, .5f);
 		D.Color = GlyphCol;
-		D.I = 7.f + 2.f * C.Lv;
-		D.Life = Dur + .12f;
-		D.Attack = Dur * .85f;
-		D.Curve = 1.5f;
+		D.I = 7.f + 2.f * Rank;
+		D.Life = Dur + .09f;
+		D.Attack = Dur * .72f;
+		D.Curve = .55f;
 		Light(D);
+
+		// A moving rim light follows the outer sparks, converging at the hand.
+		if (Rank > 1)
+		{
+			const auto Rim = MakeShared<FVector3f>(Up(Base, .22f));
+			D.Follow = Rim;
+			D.I = Rank * 3.f;
+			D.Life = Dur;
+			D.Attack = Dur * .35f;
+			Light(D);
+			During(0.f, Dur, [Rim, Base, Palm](float U, float) {
+				const float A = U * UE_TWO_PI;
+				*Rim = FMath::Lerp(Up(Base, .22f), Palm, U)
+					+ FVector3f(FMath::Cos(A), FMath::Sin(A), 0.f) * (.84f * (1.f - U * U));
+			});
+		}
+
+		// Lift embers off the traced bands and pull fine streaks into the casting hand.
+		const FLinearColor Spark = FMath::Lerp(GlyphCol, L(TEXT("#fff3ce"), 2.f), .24f);
+		for (int32 I = 0; I < 12 + Rank * 12; ++I)
+		{
+			const float A = I * 2.399963f;
+			const FVector3f Out(FMath::Cos(A), FMath::Sin(A), 0.f);
+			const FVector3f P = Up(Base, .07f) + Out * (.65f + .19f * (I % Rank));
+			const float Delay = Dur * Rand(.06f, .56f);
+			Emit(FSplat(P).Delay(Delay).Lifetime(Dur - Delay + .045f)
+				.Vel(FVector3f(-Out.Y, Out.X, Rand(1.4f, 3.8f)) * .65f)
+				.Rad(Rand(.012f, .023f), .005f).Stretch(3.f, 1)
+				.Color(Spark).Alpha(.56f).Fade(.08f, .56f));
+			if (I % 2) continue;
+			const FVector3f From = Up(P + Out * .28f, Rand(.1f, 1.25f));
+			Emit(FSplat(From).Delay(Delay).Lifetime(Dur - Delay)
+				.Rad(.009f, .018f).Stretch(3.5f, 2, (Palm - From).GetSafeNormal())
+				.Motion(ESplatFn::Converge, Palm).Param(0, From.X).Param(1, From.Y).Param(2, From.Z)
+				.Color(GlyphCol).Fade(.18f, .86f));
+		}
 		for (int32 i = 0; i < 24 + 16 * C.Lv; ++i)
 		{
 			const float Ang = FMath::FRand() * UE_TWO_PI;
@@ -684,7 +836,7 @@ void FSFSpellFX::SunDescend(float T0, const FVector3f& T, float S, bool bDeco)
 namespace
 {
 // Short-lived, collision-free world meshes. All dimensions below are centimetres.
-static void SFEmitBurst(AActor* Actor, const FString& Kind, FVector Point, float Size)
+void SFEmitBurst(AActor* Actor, const FString& Kind, FVector Point, float Size)
 {
 	if (!Actor || !Actor->GetWorld()) return;
 	const FString Name = TEXT("NS_SF_") + Kind;

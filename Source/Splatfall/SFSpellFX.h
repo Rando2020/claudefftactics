@@ -50,6 +50,7 @@ class FSFSpellFX
 public:
 	void Init(AActor* InOwner, USFSplatComponent* InSplats, APostProcessVolume* InPPV, TFunction<void(float)> InShake);
 	void Tick(float Dt);
+	void DrawCastArt(class UCanvas& Canvas) const;
 
 	// Plays a cast. Land(i) is called when hit i connects. Returns how long the whole thing takes.
 	float Play(const FSFFxCast& C, TFunction<void(int32)> Land);
@@ -138,6 +139,15 @@ private:
 	float EnvDim = 1.f, EnvDimT = 1.f, EnvDimUntil = -1.f;
 	float FringeV = 0.f;
 	double HitStopEnd = 0.0;
+	struct FCastArt
+	{
+		FVector3f Feet;
+		float Height, Start, Duration;
+		FLinearColor Tint;
+		FString Job;
+		int32 Rank;
+	};
+	TArray<FCastArt> CastArt;
 	float ChargeSeconds = 0.f;
 	float Now = 0.f;
 	TArray<FEvent> Events;
