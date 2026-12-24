@@ -1,7 +1,7 @@
 name: Splatfall rules
 on:
   push:
-    branches: [codex/valor-grace]
+    branches: [codex/valor-grace, codex/cut-in-timing]
 permissions:
   contents: read
 jobs:

@@ -1138,8 +1138,42 @@ static void TestValorGrace()
 	EXPECT(!a.focus,"lionheart consumes Valor");
 }
 
+static void TestCutIn()
+{
+	Battle b = Battle::Demo();
+	Unit& a = U(b,"Aldric");
+	Unit& g = U(b,"Snik");
+	Put(a,4,4);
+	Put(g,5,4);
+	Resolved atk = b.AbFor(a,"attack");
+	Resolved finisher = atk;
+	finisher.id = "lionheart";
+	EXPECT(b.ShouldCutIn(finisher,a,5,4),"Valor finisher has a cue");
+	finisher.id = "haven";
+	EXPECT(b.ShouldCutIn(finisher,a,4,4),"support finisher has a cue");
+	int cues = 0;
+	bool consistent = true;
+	for (unsigned seed = 0; seed < 500; ++seed)
+	{
+		b.rng.seed(seed);
+		const auto before = b.rng;
+		atk.lv = 3;
+		const bool cue = b.ShouldCutIn(atk,a,5,4);
+		atk.lv = 1;
+		consistent &= before == b.rng;
+		Battle actual = b;
+		const auto result = actual.Perform(actual.units[a.id],atk,5,4);
+		consistent &= result.hits.size() == 1 && cue == result.hits[0].critical &&
+			(!cue || !result.hits[0].miss);
+		if (cue) ++cues;
+	}
+	EXPECT(consistent,"rank alone never triggers a cue and preview preserves combat rolls");
+	EXPECT(cues > 0 && cues < 50,"crit cues are rare");
+}
+
 int main()
 {
+	TestCutIn();
 	TestValorGrace();
 	TestElementVariants();
 	TestTileKit();
