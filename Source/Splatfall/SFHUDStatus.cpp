@@ -78,7 +78,7 @@ bool GroundEffect(const std::string& Id, FString& Text, FString& IconId, FLinear
 {
 	if (Id == "fireball" || Id == "bomb" || Id == "firewall" || Id == "sunfall") { Text = TEXT("Sets the ground on fire"); IconId = TEXT("fx_fire"); Col = FLinearColor(1.f, .5f, .2f); return true; }
 	if (Id == "frost" || Id == "tempest" || Id == "winterhold") { Text = TEXT("Freezes the ground: units slide"); IconId = TEXT("fx_ice"); Col = FLinearColor(.6f, .88f, 1.f); return true; }
-	if (Id == "sanctuary") { Text = TEXT("Consecrates the ground: heals your side"); IconId = TEXT("fx_holy"); Col = FLinearColor(1.f, .86f, .45f); return true; }
+	if (Id == "sanctuary" || Id == "haven") { Text = TEXT("Consecrates the ground: heals your side"); IconId = TEXT("fx_holy"); Col = FLinearColor(1.f, .86f, .45f); return true; }
 	return false;
 }
 // a skill as the unit would cast it; one it hasn't learned yet is shown at rank 1
