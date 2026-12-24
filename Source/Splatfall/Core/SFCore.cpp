@@ -39,7 +39,7 @@ struct ClassDef
 const std::map<std::string, ClassDef>& Classes()
 {
 	static const std::map<std::string, ClassDef> C = {
-		{"knight", {"Knight", 46, 24, 13, 3, 7, 3, 8, 4, 3, 1.f, {"shockwave", "leap"}}},
+		{"knight", {"Knight", 46, 24, 13, 3, 7, 3, 8, 4, 3, 1.f, {"shockwave", "guard", "runeblade", "leap", "earthbreaker", "bastion", "prismatic"}}},
 		{"mage", {"Arcanist", 28, 48, 5, 15, 3, 8, 7, 3, 2, 1.f, {"fireball", "frost", "chain", "cinder", "rime", "fulgur", "flare", "whiteout", "staticarc",
 			"firewall", "detonate", "prison", "icewall", "beacon", "conduction", "thermal", "tempest", "sunfall", "winterhold", "thundercrown"}}},
 		{"cleric", {"Cleric", 34, 40, 7, 12, 4, 8, 6, 4, 2, 1.f, {"renewal", "sunlance", "sanctuary", "daybreak", "judgment", "haven"}}},
@@ -180,12 +180,32 @@ const std::map<std::string, Ability>& Abilities()
 			m["sanctuary"] = Make("sanctuary", "Sanctuary", Kind::Buff, 3, 0, 0, {l1, l2, l3});
 		}
 		{
-			AbilityLevel l3 = Lv(10, 1.25f, "Staggers everything hit (Slow)."); l3.slow = 1;
+			AbilityLevel l3 = Lv(10, 1.25f, "Push foes one tile and Slow all struck."); l3.slow = 1;
 			Ability a = Make("shockwave", "Shockwave", Kind::Phys, 4, 1, 0,
-				{Lv(6, .95f, "Sword blast tears a trench in a straight line. Hits all in its path."), Lv(8, 1.1f, "Stronger blast."), l3});
+				{Lv(6, .95f, "Sword blast tears a trench in a straight line. Hits all in its path."), Lv(8, 1.1f, "Stronger blast. Push foes one tile."), l3});
 			a.line = true;
 			a.hitMin = 95;
 			m["shockwave"] = a;
+		}
+		{
+			AbilityLevel first = Lv(4,1.f,"Protect yourself. Intercept one direct hit for an adjacent ally."); first.protect=2;
+			AbilityLevel second = Lv(6,1.f,"Protect adjacent allies too. Intercept one direct hit."); second.protect=2; second.aoe=1;
+			AbilityLevel third = Lv(8,1.f,"Protect and intercept twice within two tiles."); third.protect=3; third.aoe=2;
+			m["guard"] = Make("guard","Shield Oath",Kind::Buff,0,0,0,{first,second,third});
+			AbilityLevel blade2 = Lv(7,1.35f,"Draw fire or ice from your tile or an adjacent tile."); blade2.range=2;
+			AbilityLevel blade3 = Lv(9,1.55f,"Empowered strike. Draw fire or ice and break Protect."); blade3.range=2;
+			m["runeblade"] = Make("runeblade","Rune Edge",Kind::Phys,1,1,0,
+				{Lv(5,1.15f,"Infuse a sword strike from fire or ice underfoot."),blade2,blade3});
+			m["runeblade"].hitMin=100;
+			AbilityLevel quake = Lv(16,1.8f,"Sunder a line of foes. Push one tile and Slow."); quake.slow=2;
+			auto earth = Make("earthbreaker","Earthbreaker",Kind::Phys,6,1,0,{quake});
+			earth.line=true; earth.hitMin=100;
+			m["earthbreaker"]=earth;
+			AbilityLevel citadel = Lv(15,1.f,"Protect allies within three tiles. Intercept three direct hits."); citadel.protect=4;
+			m["bastion"]=Make("bastion","Eternal Bastion",Kind::Buff,0,0,3,{citadel});
+			m["prismatic"]=Make("prismatic","Prismatic Execution",Kind::Phys,3,1,1,
+				{Lv(18,2.f,"Infuse a cross of foes. Shatter Protect and spare allies.")});
+			m["prismatic"].hitMin=100;
 		}
 		{
 			AbilityLevel l3 = Lv(11, 1.35f, "Longer reach, harder landing."); l3.range = 4;
@@ -769,12 +789,12 @@ std::vector<FieldChange> Battle::AgeFields()
 // ------------------------------------------------------------------ abilities
 bool Ultimate(const std::string& id)
 {
-	return id == "daybreak" || id == "judgment" || id == "haven" || id == "sunfall" || id == "winterhold" || id == "thundercrown";
+	return id == "earthbreaker" || id == "bastion" || id == "prismatic" || id == "daybreak" || id == "judgment" || id == "haven" || id == "sunfall" || id == "winterhold" || id == "thundercrown";
 }
 
 bool Mastery(const std::string& id)
 {
-	return id == "grace" || id == "vigil" || id == "refuge" || id == "steam" || id == "sleet" || id == "plasma";
+	return id == "bulwark" || id == "aegis" || id == "onslaught" || id == "grace" || id == "vigil" || id == "refuge" || id == "steam" || id == "sleet" || id == "plasma";
 }
 
 bool Battlefield(const std::string& id)
@@ -785,6 +805,9 @@ bool Battlefield(const std::string& id)
 
 std::string ElementFX(const std::string& id)
 {
+	if (id == "earthbreaker") return "shockwave";
+	if (id == "bastion") return "guard";
+	if (id == "prismatic") return "runeblade";
 	if (id == "daybreak") return "renewal";
 	if (id == "judgment") return "sunlance";
 	if (id == "haven") return "sanctuary";
@@ -808,8 +831,34 @@ int Battle::SpellLv(const Unit& u, const std::string& id) const
 }
 
 // Both schools must be learned and both casters must still be on the board.
+const Tile* Battle::BladeSource(const Unit& u) const
+{
+	// Prefer the occupied tile, then adjacent cells in fixed board order.
+	const Tile* found = nullptr;
+	for (int z=u.z-1; z<=u.z+1; ++z)
+		for (int x=u.x-1; x<=u.x+1; ++x)
+		{
+			const Tile* t = TileAt(x,z);
+			if (!t || Manh(x,z,u.x,u.z)>1 || t->fieldTeam!=u.team || t->fieldTurns<=0 || t->fieldTurns>=LASTING ||
+				(t->field!=Field::Fire && t->field!=Field::Ice) || t->water) continue;
+			if (x==u.x && z==u.z) return t;
+			if (!found) found = t;
+		}
+	return found;
+}
+
 bool Battle::Concord(const Unit& u, const std::string& school) const
 {
+	if (u.alive && u.cls=="knight")
+	{
+		const char* base = school=="fireball" || school=="frost" ? "runeblade" :
+			school=="chain" ? "shockwave" : school=="sanctuary" ? "guard" : nullptr;
+		if (!base || SpellLv(u,base)<2) return false;
+		for (const auto& ally : units)
+			if (ally.team==u.team && ally.alive && ally.cls==(school=="sanctuary" ? "cleric" : "mage") &&
+				SpellLv(ally,school)>=2) return true;
+		return false;
+	}
 	if (!u.alive || u.cls != "cleric" || SpellLv(u,school) < 2) return false;
 	const char* partner = school == "renewal" ? "frost" : school == "sunlance" ? "fireball" :
 		school == "sanctuary" ? "chain" : nullptr;
@@ -821,7 +870,10 @@ bool Battle::Concord(const Unit& u, const std::string& school) const
 
 bool Battle::Linked(const Unit& u, const std::string& element) const
 {
-	return ((element == "renewal" || element == "sunlance") && SpellLv(u,"grace")) ||
+	return ((element=="shockwave" || element=="guard") && SpellLv(u,"bulwark")) ||
+		((element=="guard" || element=="runeblade") && SpellLv(u,"aegis")) ||
+		((element=="runeblade" || element=="shockwave") && SpellLv(u,"onslaught")) ||
+		((element == "renewal" || element == "sunlance") && SpellLv(u,"grace")) ||
 		((element == "sunlance" || element == "sanctuary") && SpellLv(u,"vigil")) ||
 		((element == "sanctuary" || element == "renewal") && SpellLv(u,"refuge")) ||
 		((element == "fireball" || element == "frost") && SpellLv(u,"steam")) ||
@@ -831,6 +883,9 @@ bool Battle::Linked(const Unit& u, const std::string& element) const
 
 bool Battle::Prerequisite(const Unit& u, const std::string& id) const
 {
+	if (id=="bulwark") return SpellLv(u,"shockwave")>=2 && SpellLv(u,"guard")>=2;
+	if (id=="aegis") return SpellLv(u,"guard")>=2 && SpellLv(u,"runeblade")>=2;
+	if (id=="onslaught") return SpellLv(u,"runeblade")>=2 && SpellLv(u,"shockwave")>=2;
 	if (id == "grace") return SpellLv(u,"renewal") >= 2 && SpellLv(u,"sunlance") >= 2;
 	if (id == "vigil") return SpellLv(u,"sunlance") >= 2 && SpellLv(u,"sanctuary") >= 2;
 	if (id == "refuge") return SpellLv(u,"sanctuary") >= 2 && SpellLv(u,"renewal") >= 2;
@@ -846,8 +901,9 @@ int Battle::LearnCost(const Unit& u, const std::string& id) const
 {
 	if (Mastery(id))
 	{
+		const bool knight = id=="bulwark" || id=="aegis" || id=="onslaught";
 		const bool white = id == "grace" || id == "vigil" || id == "refuge";
-		return u.team == Team::Player && u.cls == (white ? "cleric" : "mage") && !SpellLv(u,id) ? 10 : 0;
+		return u.team == Team::Player && u.cls == (knight ? "knight" : white ? "cleric" : "mage") && !SpellLv(u,id) ? 10 : 0;
 	}
 	if (u.team != Team::Player || std::find(u.spells.begin(), u.spells.end(), id) == u.spells.end()) return 0;
 	const int known = SpellLv(u, id);
@@ -900,6 +956,19 @@ Resolved Battle::AbFor(const Unit& u, const std::string& id, int rank) const
 	r.burn = L.burn; r.slow = L.slow; r.protect = L.protect; r.regen = L.regen;
 	r.pierce = L.pierce; r.chain = L.chain; r.pillars = L.pillars;
 	r.desc = L.desc;
+	if (id=="runeblade" || id=="prismatic")
+	{
+		const Tile* t = BladeSource(u);
+		if (t && (id=="prismatic" || lv>=2 || (t->x==u.x && t->z==u.z)))
+		{
+			const bool fire = t->field==Field::Fire;
+			const bool linked = Concord(u,fire ? "fireball" : "frost");
+			r.power += linked ? .65f : .35f;
+			if (fire) r.burn = linked ? 3 : 2;
+			else r.slow = linked ? 3 : 2;
+			r.desc += fire ? "  Fire infused." : "  Ice infused.";
+		}
+	}
 	return r;
 }
 
@@ -1021,10 +1090,27 @@ std::vector<int> Battle::Affected(const Resolved& ab, const Unit& caster, int tx
 		for (const Step& s : AoeTiles(ab, tx, tz))
 			if (const Unit* o = UnitAt(s.x, s.z)) list.push_back(o->id);
 	}
+	if (ab.id=="guard" || ab.id=="bastion" || ab.id=="runeblade" || ab.id=="prismatic" || ab.id=="earthbreaker")
+	{
+		const bool defend = ab.kind==Kind::Buff;
+		list.erase(std::remove_if(list.begin(),list.end(),[&](int i) {
+			return (units[i].team==caster.team)!=defend;
+		}),list.end());
+	}
 	if (ab.id == "daybreak" || ab.id == "haven" || ab.id == "judgment")
 		list.erase(std::remove_if(list.begin(),list.end(),[&](int i) {
 			return (units[i].team == caster.team) == (ab.id == "judgment");
 		}),list.end());
+	// Redirect only direct attacks. Area effects and chains keep their original footprint.
+	if (list.size()==1 && primary && primary->team!=caster.team && ab.kind!=Kind::Buff && ab.kind!=Kind::Heal &&
+		!ab.aoe && !ab.chain && !ab.line && !ab.pierce && !ab.leap && !Battlefield(ab.id))
+		for (const Unit& guard : units)
+			if (guard.alive && guard.st.cover>0 && guard.team==primary->team && guard.id!=primary->id &&
+				Manh(guard.x,guard.z,primary->x,primary->z)<=guard.st.coverRange)
+			{
+				list[0]=guard.id;
+				break;
+			}
 	if (ab.noSelf) list.erase(std::remove(list.begin(), list.end(), caster.id), list.end());
 	return list;
 }
@@ -1032,6 +1118,7 @@ std::vector<int> Battle::Affected(const Resolved& ab, const Unit& caster, int tx
 bool Battle::ValidTarget(const Resolved& ab, const Unit& caster, int tx, int tz) const
 {
 	if (!ab.lv || !InBounds(tx,tz)) return false;
+	if ((ab.id=="guard" || ab.id=="bastion") && (tx!=caster.x || tz!=caster.z)) return false;
 	if (ab.id == "beacon") return CanHoldField(tx,tz) && !tiles[tz][tx].beacon;
 	if (ab.id == "icewall" || ab.id == "firewall")
 	{
@@ -1120,7 +1207,7 @@ ActionResult Battle::Perform(Unit& caster, const Resolved& ab, int tx, int tz)
 {
 	ActionResult res;
 	if (!ab.lv || ab.lv > SpellLv(caster, ab.id) || ab.mp > caster.mp) return res;
-	if ((Battlefield(ab.id) || Ultimate(ab.id) || ab.leap) && !ValidTarget(ab,caster,tx,tz)) return res;
+	if ((Battlefield(ab.id) || Ultimate(ab.id) || ab.id=="guard" || ab.leap) && !ValidTarget(ab,caster,tx,tz)) return res;
 	FaceToward(caster, tx, tz);
 	res.hits = Resolve(ab, caster, tx, tz);
 	const bool paints = PaintsField(ab) && (CanHoldField(tx, tz) || Ultimate(ab.id));
@@ -1141,6 +1228,24 @@ ActionResult Battle::Perform(Unit& caster, const Resolved& ab, int tx, int tz)
 	}
 	else if (res.hits.empty() && !ab.leap && !paints) return res;
 	caster.mp -= ab.mp;
+	if (ab.id=="guard" || ab.id=="bastion")
+	{
+		caster.st.cover = ab.id=="bastion" ? 3 : ab.lv==3 ? 2 : 1;
+		caster.st.coverRange = std::max(1,ab.aoe);
+	}
+	const Unit* intended = UnitAt(tx,tz);
+	if (intended && res.hits.size()==1 && res.hits.front().unit!=intended->id &&
+		!ab.aoe && !ab.chain && !ab.line && !ab.pierce && !ab.leap && !Battlefield(ab.id))
+	{
+		Unit& guard = units[res.hits.front().unit];
+		if (guard.st.cover>0 && !res.hits.front().miss) { --guard.st.cover; res.intercepted=intended->id; }
+	}
+	if ((ab.id=="runeblade" || ab.id=="prismatic") && (ab.burn || ab.slow))
+		if (const Tile* t = BladeSource(caster))
+		{
+			FieldChange change;
+			if (Paint(t->x,t->z,Field::None,0,0,caster.team,&change)) res.fields.push_back(change);
+		}
 	if (ab.leap) { caster.x = tx; caster.z = tz; }
 	for (const Hit& h : res.hits)
 	{
@@ -1148,7 +1253,13 @@ ActionResult Battle::Perform(Unit& caster, const Resolved& ab, int tx, int tz)
 		if (h.miss) continue;
 		if (h.buff)
 		{
-			u.st.protect = ab.protect;
+			u.st.protect = std::max(u.st.protect,ab.protect);
+			if ((ab.id=="guard" || ab.id=="bastion") && Concord(caster,"sanctuary"))
+			{
+				u.st.protect = std::max(u.st.protect,ab.protect+1);
+				u.st.regen = std::max(u.st.regen,2);
+				u.st.regenAmt = std::max(u.st.regenAmt,4);
+			}
 			if (u.team == caster.team && (ab.id == "sanctuary" || ab.id == "haven") && Concord(caster,"sanctuary"))
 				u.mp = std::min(u.mpMax,u.mp + 3);
 			continue;
@@ -1162,7 +1273,7 @@ ActionResult Battle::Perform(Unit& caster, const Resolved& ab, int tx, int tz)
 			if (ab.regen > 0) { u.st.regen = ab.regen; u.st.regenAmt = RoundI(caster.ma * .5f); }
 			continue;
 		}
-		if (ab.id == "judgment") u.st.protect = 0;
+		if (ab.id == "judgment" || ab.id=="prismatic" || (ab.id=="runeblade" && ab.lv==3)) u.st.protect = 0;
 		if (ab.id == "prison" || ab.id == "winterhold") u.st.prison = 1;
 		if (ab.id == "detonate") u.st.burn = u.st.burnDmg = 0;
 		if (ab.id == "thermal")
@@ -1185,10 +1296,25 @@ ActionResult Battle::Perform(Unit& caster, const Resolved& ab, int tx, int tz)
 			u.st.burnDmg = std::max(2, RoundI(std::max(caster.ma, caster.pa) * .3f));
 			res.burned.push_back(u.id);
 		}
-		if (ab.slow > 0 && u.st.slow <= 0)
+		if (ab.slow > 0 && (u.st.slow <= 0 || ((ab.id=="runeblade" || ab.id=="prismatic") && ab.slow>u.st.slow)))
 		{
 			u.st.slow = ab.slow;
 			res.slowed.push_back(u.id);
+		}
+	}
+	if (ab.id=="earthbreaker" || (ab.id=="shockwave" && ab.lv>=2))
+	{
+		// Push the farthest first so a row can shift without overlapping.
+		for (auto it=res.hits.rbegin(); it!=res.hits.rend(); ++it)
+		{
+			Unit& foe = units[it->unit];
+			if (it->miss || !foe.alive || foe.team==caster.team) continue;
+			if (Concord(caster,"chain")) foe.st.slow=std::max(foe.st.slow,2);
+			const int x=foe.x+Sign(tx-caster.x), z=foe.z+Sign(tz-caster.z);
+			const Tile* dest=TileAt(x,z);
+			if (!dest || dest->blocked || UnitAt(x,z) || foe.st.prison || std::abs(dest->h-tiles[foe.z][foe.x].h)>1) continue;
+			foe.x=x; foe.z=z;
+			res.pushed.push_back(foe.id);
 		}
 	}
 	if (paints)
@@ -1225,7 +1351,7 @@ ActionResult Battle::Perform(Unit& caster, const Resolved& ab, int tx, int tz)
 	{
 		res.jpEarned = 10;
 		caster.job.jp += res.jpEarned;
-		if ((caster.cls == "mage" || caster.cls == "cleric") && Linked(caster,ElementFX(ab.id)))
+		if ((caster.cls == "mage" || caster.cls == "cleric" || caster.cls=="knight") && Linked(caster,ElementFX(ab.id)))
 		{
 			res.mpReturned = std::max(0,std::min({2, ab.mp, caster.mpMax - caster.mp}));
 			caster.mp += res.mpReturned;
@@ -1271,7 +1397,7 @@ std::vector<int> Battle::PredictOrder(int activeIdx, int n) const
 	return out;
 }
 
-void Battle::BeginTurn(Unit& u) { u.mp = std::min(u.mpMax, u.mp + 3); }
+void Battle::BeginTurn(Unit& u) { u.st.cover=0; u.mp = std::min(u.mpMax, u.mp + 3); }
 
 TickResult Battle::TickStatus(Unit& u)
 {
@@ -1410,8 +1536,21 @@ AIPlan Battle::PlanAI(int unitIdx)
 		if (u.cls == "hexer")
 			for (const Unit& o : units)
 				if (o.alive && o.team != u.team && Manh(o.x, o.z, s.x, s.z) <= 1) posPen -= 5.f;
-		for (const Resolved& ab : options)
+		for (Resolved& ab : options)
 		{
+			// A blade draws from the destination. Avoid buying defense while out of reach.
+			if (ab.id=="runeblade" || ab.id=="prismatic") ab=AbFor(u,ab.id);
+			if (ab.id=="guard" || ab.id=="bastion")
+			{
+				bool threatened=false;
+				for (const Unit& ally : units)
+					if (ally.alive && ally.team==u.team && ally.id!=u.id &&
+						Manh(u.x,u.z,ally.x,ally.z)<=std::max(1,ab.aoe))
+						for (const Unit& foe : units)
+							if (foe.alive && foe.team!=u.team && Manh(ally.x,ally.z,foe.x,foe.z)<=foe.move+1)
+								threatened=true;
+				if (!threatened) continue;
+			}
 			for (const Step& t : RangeTiles(ab, s.x, s.z))
 			{
 				const std::vector<int> aff = Affected(ab, u, t.x, t.z);
@@ -1429,6 +1568,8 @@ AIPlan Battle::PlanAI(int unitIdx)
 							 (ab.slow > 0 && xu.st.slow <= 0 ? 8.f : 0.f);
 					else v -= r.amount * 1.6f;
 				}
+				// At rank I use the free strike unless there is an infusion to spend.
+				if (ab.id=="runeblade" && ab.lv==1 && !ab.burn && !ab.slow) continue;
 				v += posPen - s.d * .05f;
 				if (!found || v > bestV) { found = true; bestV = v; bestSpot = s; bestAb = ab.id; bestTx = t.x; bestTz = t.z; }
 			}
