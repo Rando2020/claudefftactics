@@ -317,6 +317,11 @@ private:
 
 	UPROPERTY()
 	TObjectPtr<APostProcessVolume> PostVolume;
+	UPROPERTY()
+	TObjectPtr<class UMaterialInstanceDynamic> PixelMID; // the sprite pass, with each unit's palette
+	UPROPERTY()
+	TObjectPtr<class UTexture2D> PaletteTex;          // 16 colours x 16 rows, one row per unit
+	void BuildUnitPalettes();
 
 	FSFSpellFX SpellFX;
 	TSet<int32> Dissolved;

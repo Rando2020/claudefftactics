@@ -15,6 +15,9 @@
 #include "Engine/StaticMeshActor.h"
 #include "Engine/StaticMesh.h"
 #include "EngineUtils.h"
+#include "Engine/Texture2D.h"
+#include "ImageCore.h"
+#include "ImageUtils.h"
 #include "Kismet/GameplayStatics.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInterface.h"
@@ -63,6 +66,68 @@ const FFieldRamps& FieldRamps()
 	}();
 	return R;
 }
+// The colours a character is painted in, read off its portrait: up to 14 k-means centres of the opaque pixels,
+// plus a deep shadow and a highlight, sorted dark to light. Empty if there's no portrait.
+TArray<FColor> PortraitPalette(const FString& Name)
+{
+	TArray<FColor> Out;
+	const FString File = FPaths::ProjectDir() / TEXT("RawAssets/Portraits") / (Name + TEXT(".png"));
+	FImage Img;
+	if (!FPaths::FileExists(File) || !FImageUtils::LoadImage(*File, Img)) return Out;
+	Img.ChangeFormat(ERawImageFormat::BGRA8, EGammaSpace::sRGB);
+	const TArrayView64<FColor> Px = Img.AsBGRA8();
+	TArray<FVector3f> Pts;
+	const int64 Step = FMath::Max<int64>(1, Px.Num() / 6000);
+	for (int64 i = 0; i < Px.Num(); i += Step)
+		if (Px[i].A > 200) Pts.Add(FVector3f(Px[i].R, Px[i].G, Px[i].B) / 255.f);
+	if (Pts.Num() < 32) return Out;
+	// farthest-point start, then a few rounds of k-means
+	const int32 K = 14;
+	TArray<FVector3f> C;
+	C.Add(Pts[Pts.Num() / 2]);
+	while (C.Num() < K)
+	{
+		float Far = -1.f;
+		int32 Pick = 0;
+		for (int32 i = 0; i < Pts.Num(); ++i)
+		{
+			float Near = TNumericLimits<float>::Max();
+			for (const FVector3f& Cc : C) Near = FMath::Min(Near, FVector3f::DistSquared(Pts[i], Cc));
+			if (Near > Far) { Far = Near; Pick = i; }
+		}
+		C.Add(Pts[Pick]);
+	}
+	for (int32 Iter = 0; Iter < 10; ++Iter)
+	{
+		TArray<FVector3f> Sum;
+		TArray<int32> Num;
+		Sum.Init(FVector3f::ZeroVector, K);
+		Num.Init(0, K);
+		for (const FVector3f& P : Pts)
+		{
+			int32 Best = 0;
+			float Bd = TNumericLimits<float>::Max();
+			for (int32 k = 0; k < K; ++k)
+			{
+				const float Dd = FVector3f::DistSquared(P, C[k]);
+				if (Dd < Bd) { Bd = Dd; Best = k; }
+			}
+			Sum[Best] += P;
+			++Num[Best];
+		}
+		for (int32 k = 0; k < K; ++k)
+			if (Num[k] > 0) C[k] = Sum[k] / static_cast<float>(Num[k]);
+	}
+	auto Luma = [](const FVector3f& V) { return V.X * .299f + V.Y * .587f + V.Z * .114f; };
+	C.Sort([&Luma](const FVector3f& A, const FVector3f& B) { return Luma(A) < Luma(B); });
+	C.Insert(C[0] * .55f, 0);                                                    // deep shadow
+	C.Add(FMath::Lerp(C.Last(), FVector3f(1.f, .97f, .9f), .35f));               // warm highlight
+	for (const FVector3f& V : C)
+		Out.Add(FColor(FMath::Clamp(FMath::RoundToInt(V.X * 255.f), 0, 255), FMath::Clamp(FMath::RoundToInt(V.Y * 255.f), 0, 255),
+			FMath::Clamp(FMath::RoundToInt(V.Z * 255.f), 0, 255), 255));
+	return Out;
+}
+
 int32 FieldLayer(sf::Field F) { return F == sf::Field::Fire ? 0 : F == sf::Field::Ice ? 1 : F == sf::Field::Holy ? 2 : -1; }
 } // namespace
 
@@ -96,6 +161,7 @@ void ASFBattleManager::BeginPlay()
 	if (bSpawnLightingRig) SpawnLightingRig();
 	BuildBoard();
 	SpawnUnits();
+	BuildUnitPalettes();
 	SyncFields(false);
 	FieldStr = FieldTarget;
 	bFieldsDirty = true;
@@ -841,6 +907,36 @@ void ASFBattleManager::SpawnUnits()
 	}
 }
 
+void ASFBattleManager::BuildUnitPalettes()
+{
+	if (!PixelMID) return;
+	constexpr int32 N = 16;
+	TArray<FColor> Texels;
+	Texels.Init(FColor(0, 0, 0, 0), N * N); // alpha 0 = this row has no palette
+	bool bAny = false;
+	for (int32 i = 0; i < UnitActors.Num() && i < N; ++i)
+	{
+		const TArray<FColor> Pal = PortraitPalette(ToF(Battle.units[i].name));
+		if (Pal.Num() == 0) continue;
+		for (int32 c = 0; c < Pal.Num() && c < N; ++c) Texels[i * N + c] = Pal[c];
+		UnitActors[i]->SetSpriteStencil(2 + i);
+		bAny = true;
+	}
+	if (!bAny) return;
+	PaletteTex = UTexture2D::CreateTransient(N, N, PF_B8G8R8A8);
+	if (!PaletteTex) return;
+	PaletteTex->SRGB = true;
+	PaletteTex->Filter = TF_Nearest;
+	PaletteTex->CompressionSettings = TC_VectorDisplacementmap;
+	FTexture2DMipMap& Mip = PaletteTex->GetPlatformData()->Mips[0];
+	void* Data = Mip.BulkData.Lock(LOCK_READ_WRITE);
+	FMemory::Memcpy(Data, Texels.GetData(), Texels.Num() * sizeof(FColor));
+	Mip.BulkData.Unlock();
+	PaletteTex->UpdateResource();
+	PixelMID->SetTextureParameterValue(TEXT("PaletteTex"), PaletteTex);
+	PixelMID->SetScalarParameterValue(TEXT("PaletteOn"), 1.f);
+}
+
 void ASFBattleManager::SpawnLightingRig()
 {
 	UWorld* World = GetWorld();
@@ -939,7 +1035,10 @@ void ASFBattleManager::SpawnLightingRig()
 			PS.WeightedBlendables.Array.Add(FWeightedBlendable(1.f, Toon));
 		// HD-2D: the units become outlined pixel-art sprites
 		if (UMaterialInterface* Pixel = SFMaterials::PixelUnits())
-			PS.WeightedBlendables.Array.Add(FWeightedBlendable(1.f, Pixel));
+		{
+			PixelMID = UMaterialInstanceDynamic::Create(Pixel, this);
+			PS.WeightedBlendables.Array.Add(FWeightedBlendable(1.f, PixelMID.Get()));
+		}
 	}
 }
 

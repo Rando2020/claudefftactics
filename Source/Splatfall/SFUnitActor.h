@@ -28,6 +28,8 @@ public:
 	void Lunge(const FVector& Toward);
 	void Leap(const FVector& To, float Seconds = .6f, float Height = 240.f);
 	void Flash() { FlashT = 1.f; }
+	// which sprite-pass palette this unit uses: stencil 2 + palette row (1 = no palette of its own)
+	void SetSpriteStencil(int32 Value);
 	void Die();
 	void Cast(float Seconds, bool bEmpowered = false) { CastT = CastDuration = Seconds; bGrandCast = bEmpowered; }
 	bool IsBusy() const { return Path.Num() > 0 || LungeT >= 0.f || LeapT >= 0.f; }
