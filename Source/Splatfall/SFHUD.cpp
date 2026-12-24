@@ -671,7 +671,7 @@ void ASFHUD::DrawCommandMenu(ASFBattleManager* M)
 	UFont* Sf = Serif();
 	const int32 Depth = M->GetMenuDepth();
 	const bool bAbilities = Depth == 2;
-	const float W = (bAbilities ? 500.f : 320.f) * s, RowH = 54.f * s;
+	const float W = (bAbilities ? 600.f : 320.f) * s, RowH = 54.f * s;
 	const float X = (190.f + Depth * 36.f) * s, Y = 300.f * s + Depth * 26.f * s;
 
 	// title, on a gold hairline
@@ -697,7 +697,7 @@ void ASFHUD::DrawCommandMenu(ASFBattleManager* M)
 		const FLinearColor C = E.bEnabled ? Parch : Grey;
 		// the ability's icon, when its art exists
 		float LabelX = X + 30.f * s;
-		const FString IconId = E.Action.StartsWith(TEXT("ab:")) ? E.Action.Mid(3) : E.Action == TEXT("attack") ? FString(TEXT("attack")) : FString();
+		const FString IconId = E.Action.StartsWith(TEXT("ab:")) ? HudStr(sf::ElementFX(TCHAR_TO_UTF8(*E.Action.Mid(3)))) : E.Action == TEXT("attack") ? FString(TEXT("attack")) : FString();
 		if (!IconId.IsEmpty())
 		{
 			if (UTexture2D* Ic = PaintedIcon(IconId))
@@ -713,7 +713,7 @@ void ASFHUD::DrawCommandMenu(ASFBattleManager* M)
 			for (int32 p = 0; p < 3; ++p)
 				Diamond(X + W - 175.f * s + p * 20.f * s, Ry + RowH * .5f, 7.f * s,
 					p < E.Lv ? Gold : p < E.MaxLv ? FLinearColor(.5f, .48f, .42f, 1.f) : FLinearColor(.25f, .24f, .22f, .6f));
-			TxtRight(E.Mp > 0 ? FString::Printf(TEXT("%d MP"), E.Mp) : TEXT("-"), X + W - 20.f * s, Ry + 13.f * s, Sans(), 22.f * s, E.bEnabled ? MpB : Grey);
+			TxtRight(E.Mp > 0 ? FString::Printf(TEXT("%d %s"), E.Mp, E.Action.StartsWith(TEXT("buy:")) ? TEXT("JP") : TEXT("MP")) : TEXT("-"), X + W - 20.f * s, Ry + 13.f * s, Sans(), 22.f * s, E.bEnabled ? MpB : Grey);
 		}
 		else if (E.Action == TEXT("act") || E.Action == TEXT("skills"))
 			TxtRight(TEXT("\u203A"), X + W - 24.f * s, Ry + 6.f * s, Sf, 34.f * s, C);
@@ -740,7 +740,7 @@ void ASFHUD::DrawStatus(ASFBattleManager* M)
 	const sf::Unit& U = B.units[Idx];
 	const float s = UIScale, SW = Canvas->ClipX, SH = Canvas->ClipY;
 	UFont* Sf = Serif();
-	const float W = 760.f * s, H = 470.f * s, X = SW * .5f - W * .5f, Y = SH * .5f - H * .5f - 80.f * s;
+	const float W = 760.f * s, H = (U.spells.size() > 3 ? 595.f : 470.f) * s, X = SW * .5f - W * .5f, Y = SH * .5f - H * .5f - 80.f * s;
 	DrawRect(FLinearColor(0.f, 0.f, 0.f, .35f), 0.f, 0.f, SW, SH);
 	FadeV(X, Y, W, H, WithA(Ink, .95f), WithA(Ink, .88f));
 	Hair(X, Y, W, .1f, .7f, Gold);
@@ -758,15 +758,16 @@ void ASFHUD::DrawStatus(ASFBattleManager* M)
 		TxtRight(Vals[i], Cx + 160.f * s, Ry - 2.f * s, Sf, 28.f * s, Parch);
 	}
 	Hair(X + 30.f * s, Y + 280.f * s, W - 60.f * s, .5f, 0.f, Parch);
-	Txt(TEXT("Abilities"), X + 30.f * s, Y + 292.f * s, Sf, 26.f * s, Gold);
+	Txt(FString::Printf(TEXT("Abilities    %d JP"), U.job.jp), X + 30.f * s, Y + 292.f * s, Sf, 26.f * s, Gold);
 	float Ry = Y + 330.f * s;
 	for (const std::string& Id : U.spells)
 	{
 		const sf::Resolved R = B.AbFor(U, Id);
-		if (UTexture2D* Ic = PaintedIcon(HudStr(Id))) DrawTexture(Ic, X + 40.f * s, Ry, 28.f * s, 28.f * s, 0.f, 0.f, 1.f, 1.f, FLinearColor::White, BLEND_Translucent);
+		if (!R.lv) continue;
+		if (UTexture2D* Ic = PaintedIcon(HudStr(sf::ElementFX(Id)))) DrawTexture(Ic, X + 40.f * s, Ry, 28.f * s, 28.f * s, 0.f, 0.f, 1.f, 1.f, FLinearColor::White, BLEND_Translucent);
 		Txt(HudStr(R.name), X + 76.f * s, Ry, Sf, 24.f * s, Parch);
 		for (int32 p = 0; p < 3; ++p) Diamond(X + 300.f * s + p * 18.f * s, Ry + 13.f * s, 6.f * s, p < R.lv ? Gold : p < R.maxLv ? FLinearColor(.5f, .48f, .42f, 1.f) : FLinearColor(.25f, .24f, .22f, .6f));
-		Ry += 32.f * s;
+		Ry += (U.spells.size() > 3 ? 27.f : 32.f) * s;
 	}
 	Txt(TEXT("Status"), X + 420.f * s, Y + 292.f * s, Sf, 26.f * s, Gold);
 	FString St;
