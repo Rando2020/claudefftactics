@@ -2101,9 +2101,6 @@ void ASFBattleManager::ExecuteAttack(int32 CasterIdx, const sf::Resolved& Ab, in
 	else if (Ab.kind == sf::Kind::Phys || Ab.kind == sf::Kind::Thrown) CA->Lunge(Target);
 	else CA->Cast(.8f, Fx.Lv >= 3);
 
-	// Each family keeps its attack as higher ranks gain glass and weight.
-	if (Audio) Audio->CastCue(Fx.Lv, Ab.leap || Ab.kind == sf::Kind::Phys || Ab.kind == sf::Kind::Thrown,
-		Ab.kind == sf::Kind::Heal || Ab.kind == sf::Kind::Buff);
 
 	// the element's impact sound, played once when the first hit connects
 	FName Impact = NAME_None;
@@ -2151,6 +2148,9 @@ void ASFBattleManager::ExecuteAttack(int32 CasterIdx, const sf::Resolved& Ab, in
 		if (Deaths.Contains(H.unit)) After(.12f, [this, U = H.unit]() { DissolveUnit(U); });
 	};
 	const float Duration = SpellFX.Play(Fx, Land);
+	// Each family keeps its attack as higher ranks gain glass and weight.
+	if (Audio) Audio->CastCue(Fx.Lv, Ab.leap || Ab.kind == sf::Kind::Phys || Ab.kind == sf::Kind::Thrown,
+		Ab.kind == sf::Kind::Heal || Ab.kind == sf::Kind::Buff, SpellFX.LastChargeSeconds());
 	if (Fx.Lv >= 3)
 		if (ASFCameraPawn* Cam = CameraPawn())
 			Cam->FrameSkill(FVector(Fx.CasterChest()) * 100., FVector(Fx.Target) * 100. + FVector(0,0,55), Duration);

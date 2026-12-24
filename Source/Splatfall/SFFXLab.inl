@@ -227,8 +227,6 @@ void ASFBattleManager::CastLab()
 	else if (Ability.leap) CasterActor->Leap(Aim);
 	else if (Close || Ability.line || Id == TEXT("bomb")) CasterActor->Lunge(Aim);
 	else CasterActor->Cast(.8f, Fx.Lv == 3);
-	if (Audio && !Lab.Auto) Audio->CastCue(Fx.Lv, Ability.leap || Ability.kind == sf::Kind::Phys || Ability.kind == sf::Kind::Thrown,
-		Ability.kind == sf::Kind::Heal || Ability.kind == sf::Kind::Buff);
 	if (!Wanted && Lab.Capture && !Lab.Record)
 	{
 		const FString File = FString::Printf(TEXT("Lab_%s_R%d_"), *Id, Lab.Rank);
@@ -245,6 +243,8 @@ void ASFBattleManager::CastLab()
 			After(.16f, [File] { FScreenshotRequest::RequestScreenshot(File + TEXT(".png"), false, true); });
 		}
 	});
+	if (Audio && !Lab.Auto) Audio->CastCue(Fx.Lv, Ability.leap || Ability.kind == sf::Kind::Phys || Ability.kind == sf::Kind::Thrown,
+		Ability.kind == sf::Kind::Heal || Ability.kind == sf::Kind::Buff, SpellFX.LastChargeSeconds());
 	Lab.Peak = Lab.Frames = Lab.StageFrame = 0;
 	Lab.MaxMs = Lab.SumMs = 0.;
 	Lab.LastFrame = FPlatformTime::Seconds();

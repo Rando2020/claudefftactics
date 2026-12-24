@@ -681,7 +681,7 @@ void USFAudioComponent::FeedMusic()
 	MusicWave->QueueAudio(reinterpret_cast<uint8*>(Block.GetData()), Missing * 4);
 }
 
-void USFAudioComponent::Play(FName Id, float Volume, float PitchJitter)
+void USFAudioComponent::Play(FName Id, float Volume, float PitchJitter, float FitSeconds)
 {
 #if !UE_BUILD_SHIPPING
 	if (bSoundLab && PitchJitter != 0.f) return;
@@ -699,7 +699,10 @@ void USFAudioComponent::Play(FName Id, float Volume, float PitchJitter)
 
 	USoundWaveProcedural* W = MakeWave();
 	W->QueueAudio(Data->GetData(), Data->Num());
-	const float Pitch = Recordings.Contains(Id) || Id == TEXT("victory") || Id == TEXT("defeat")
+	// Fit the complete charge (including rank layers) to the visual wind-up.
+	const float Pitch = FitSeconds > 0.f
+		? FMath::Clamp(Data->Num() / (2.f * SFCueSampleRate * FitSeconds), .25f, 4.f)
+		: Recordings.Contains(Id) || Id == TEXT("victory") || Id == TEXT("defeat")
 		? 1.f : 1.f + FMath::FRandRange(-PitchJitter, PitchJitter);
 	UAudioComponent* C = UGameplayStatics::CreateSound2D(this, W, Volume * SfxVolume, Pitch, 0.f, nullptr, false, true);
 	if (!C) return;
@@ -712,11 +715,12 @@ void USFAudioComponent::Play(FName Id, float Volume, float PitchJitter)
 	Live.Add({C, Now + Data->Num() / 2.0 / SFCueSampleRate / Pitch + .15});
 }
 
-void USFAudioComponent::CastCue(int32 Rank, bool bPhysical, bool bHoly)
+void USFAudioComponent::CastCue(int32 Rank, bool bPhysical, bool bHoly, float ChargeSeconds)
 {
 	FString Key = bPhysical ? TEXT("whoosh") : bHoly ? TEXT("charge_holy") : TEXT("charge");
 	if (Rank >= 2) Key += Rank >= 3 ? TEXT("_3") : TEXT("_2");
-	Play(FName(*Key), .8f);
+	const float Speed = FMath::Max(.01f, UGameplayStatics::GetGlobalTimeDilation(this));
+	Play(FName(*Key), .8f, .04f, bPhysical ? 0.f : ChargeSeconds / Speed);
 }
 
 #if !UE_BUILD_SHIPPING

@@ -279,24 +279,91 @@ void FSFSpellFX::Glyph(const FVector3f& C, float Radius, const FLinearColor& Col
 	}
 }
 
+// The seal identifies the caster. The smaller broken circles mark the spell's actual tiles.
+void FSFSpellFX::CastingSeal(const FSFFxCast& C, const FLinearColor& Tint, float Dur)
+{
+	const int32 Rank = FMath::Clamp(C.Lv, 1, 3);
+	const bool Cleric = C.CasterClass == TEXT("cleric");
+	const bool Hexer = C.CasterClass == TEXT("hexer");
+	const bool Knight = C.CasterClass == TEXT("knight");
+	const float Spin = (Hexer ? -1.f : 1.f) * (.65f + .18f * Rank);
+	const FVector3f Center = Up(C.CasterFeet, .055f);
+	const FLinearColor Pearl = FMath::Lerp(Tint, L(TEXT("#fff6de"), 3.f), .55f);
+	const float Inner = .65f + .06f * FMath::Clamp(C.Aoe, 0, 3);
+	auto Ray = [](float A) { return FVector3f(FMath::Cos(A), FMath::Sin(A), 0.f); };
+
+	// Six pens trace each ring. Counter-rotating beads catch the light as the rings lock.
+	for (int32 Band = 0; Band < Rank; ++Band)
+	{
+		const float Radius = Inner + Band * .19f;
+		const int32 Steps = FMath::CeilToInt(Radius * 9.f);
+		const float Start = Band * .11f;
+		const float Direction = Band % 2 ? -1.f : 1.f;
+		for (int32 I = 0; I < Steps * 6; ++I)
+		{
+			const float A = Direction * UE_TWO_PI * I / (Steps * 6);
+			const float Delay = Dur * (Start + .23f * (I % Steps) / Steps);
+			Emit(FSplat(Center + Ray(A) * Radius).Delay(Delay).Lifetime(Dur - Delay)
+				.Rad(.027f, .019f).Stretch(3.3f, 2, Ray(A + UE_HALF_PI))
+				.Color(Tint).Alpha(.93f).Fade(.055f, .92f));
+		}
+		for (int32 I = 0; I < 6; ++I)
+			Emit(FSplat(Center).Delay(Start * Dur).Lifetime(Dur * (1.f - Start))
+				.Rad(.056f, .04f).Color(Pearl).Fade(.07f, .9f).Motion(ESplatFn::Orbit, Center)
+				.Param(0, I * UE_TWO_PI / 6.f).Param(1, Radius).Param(2, Direction * Spin * 2.f));
+	}
+
+	// Polar outlines: cleric petals, hexer hooks, knight square and arcanist star.
+	const int32 Points = Cleric ? 8 : Hexer ? 3 : Knight ? 4 : 6;
+	const int32 Samples = Points * (Hexer ? 28 : 14);
+	for (int32 I = 0; I < Samples; ++I)
+	{
+		const float A = UE_TWO_PI * I / Samples;
+		const float Phase = FMath::Frac(static_cast<float>(I * Points) / Samples);
+		const float Ridge = FMath::Abs(2.f * Phase - 1.f);
+		const float Shape = Cleric ? .44f + .49f * FMath::Sin(PI * Phase)
+			: Hexer ? .41f + .54f * Phase
+			: Knight ? .64f / FMath::Max(FMath::Abs(FMath::Cos(A)), FMath::Abs(FMath::Sin(A)))
+			: .49f + .46f * Ridge;
+		Emit(FSplat(Center).Lifetime(Dur).Rad(.037f, .028f).Color(Pearl).Alpha(.76f)
+			.Fade(.16f, .88f).Motion(ESplatFn::Orbit, Center)
+			.Param(0, A).Param(1, Inner * Shape).Param(2, -Spin));
+	}
+
+	for (const FVector3f& Tile : C.AoeTiles)
+	{
+		if (FVector3f::DistSquared(Tile, C.CasterFeet) < .01f) continue;
+		for (int32 I = 0; I < 20; ++I)
+		{
+			if (I % 5 == 0) continue;
+			const float A = I * UE_TWO_PI / 20.f;
+			Emit(FSplat(Up(Tile, .05f) + Ray(A) * .415f).Lifetime(Dur)
+				.Rad(.021f).Stretch(3.4f, 2, Ray(A + UE_HALF_PI)).Color(Tint)
+				.Alpha(.78f).Fade(.32f, .91f));
+		}
+	}
+}
+
 float FSFSpellFX::Charge(float T, const FSFFxCast& C, const FSplatRamp& Rmp, const FLinearColor& GlyphCol, float Dur)
 {
+	ChargeSeconds = Dur;
 	At(T, [this, C, &Rmp, GlyphCol, Dur] {
 		const FVector3f Base = C.CasterFeet;
 		const float HandZ = C.CasterFeet.Z + C.CasterH * .68f;
-		Glyph(Base, .75f, GlyphCol, Dur + .35f);
+		CastingSeal(C, GlyphCol, Dur);
 		FLightDesc D;
 		D.Pos = Up(Base, .5f);
 		D.Color = GlyphCol;
-		D.I = 11.f;
-		D.Life = Dur + .4f;
-		D.Attack = .35f;
+		D.I = 7.f + 2.f * C.Lv;
+		D.Life = Dur + .12f;
+		D.Attack = Dur * .85f;
 		D.Curve = 1.5f;
 		Light(D);
-		for (int32 i = 0; i < 80; ++i)
+		for (int32 i = 0; i < 24 + 16 * C.Lv; ++i)
 		{
 			const float Ang = FMath::FRand() * UE_TWO_PI;
-			Emit(FSplat(FVector3f(Base.X, Base.Y, Base.Z + Rand(0.f, 1.4f))).Lifetime(Dur * Rand(.7f, 1.f)).Delay(Rand(0.f, Dur * .3f)).Rad(Rand(.025f, .05f), .02f)
+			const float Delay = Rand(0.f, Dur * .3f);
+			Emit(FSplat(FVector3f(Base.X, Base.Y, Base.Z + Rand(0.f, 1.4f))).Lifetime(Dur - Delay).Delay(Delay).Rad(Rand(.025f, .05f), .02f)
 				  .WithRamp(Rmp).Alpha(.9f).Fade(.2f, .7f).Motion(ESplatFn::ChargeSpiral, Base)
 				  .Param(0, Ang).Param(1, Rand(.9f, 1.5f)).Param(2, Rand(3.f, 6.f) * (FMath::FRand() < .5f ? -1.f : 1.f)).Param(3, HandZ));
 		}
@@ -764,6 +831,7 @@ void PaintImpact(USFSplatComponent& Pool, const FString& Skill, int32 Rank,
 
 float FSFSpellFX::Play(const FSFFxCast& C, TFunction<void(int32)> Land)
 {
+	ChargeSeconds = 0.f;
 	if (C.Lv >= 3)
 	{
 		const FVector3f Palm = C.Hand(C.Target);

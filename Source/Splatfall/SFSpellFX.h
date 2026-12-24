@@ -56,6 +56,7 @@ public:
 	void Materialize(const TArray<FVector3f>& Pts, const TArray<FLinearColor>& Cols, float Size, const FVector3f& Feet, bool bPlayer);
 	void Dissolve(const TArray<FVector3f>& Pts, const TArray<FLinearColor>& Cols, float Size, const FVector3f& Feet);
 	void LevelUp(const FVector3f& Feet);
+	float LastChargeSeconds() const { return ChargeSeconds; }
 	bool IsIdle() const { return Events.Num() == 0 && Tweens.Num() == 0; }
 
 private:
@@ -94,6 +95,7 @@ private:
 	// splat building blocks (same names as the web build)
 	void Emit(const FSplat& S);
 	void Glyph(const FVector3f& C, float Radius, const FLinearColor& Col, float Life, float Spin = 1.2f);
+	void CastingSeal(const FSFFxCast& C, const FLinearColor& Tint, float Dur);
 	float Charge(float T, const FSFFxCast& C, const FSplatRamp& Rmp, const FLinearColor& GlyphCol, float Dur);
 	void Flash(const FVector3f& P, float R, const FLinearColor& Col, float Life = .14f);
 	void Explode(const FVector3f& C, float S);
@@ -136,6 +138,7 @@ private:
 	float EnvDim = 1.f, EnvDimT = 1.f, EnvDimUntil = -1.f;
 	float FringeV = 0.f;
 	double HitStopEnd = 0.0;
+	float ChargeSeconds = 0.f;
 	float Now = 0.f;
 	TArray<FEvent> Events;
 	TArray<FTween> Tweens;
