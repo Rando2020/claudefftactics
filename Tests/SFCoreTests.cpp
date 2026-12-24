@@ -396,9 +396,9 @@ static void TestAIAndFields()
 	EXPECT(!crossed, "AI doesn't walk through fire when it doesn't have to");
 }
 
-static int SimulateBattle(uint32_t seed, Team* winner, std::set<std::string>* used, int* painted = nullptr, int* slides = nullptr)
+static int SimulateBattle(uint32_t seed, Team* winner, std::set<std::string>* used, int* painted = nullptr, int* slides = nullptr, const Stage* stage = nullptr)
 {
-	Battle b = Battle::Demo(seed);
+	Battle b = stage ? Battle::FromStage(*stage, seed) : Battle::Demo(seed);
 	int turns = 0;
 	while (!b.Over(winner) && turns < 400)
 	{
@@ -447,6 +447,79 @@ static void TestSimulations()
 	EXPECT(painted > 0, "battles leave splat terrain");
 }
 
+static void TestStages()
+{
+	const std::vector<Stage>& st = Stages();
+	EXPECT(st.size() == 3, "three battles in the slice");
+	for (const Stage& s : st)
+	{
+		Battle b = Battle::FromStage(s, 7);
+		std::set<int> spots;
+		int players = 0, enemies = 0;
+		for (const Unit& u : b.units)
+		{
+			const Tile* t = b.TileAt(u.x, u.z);
+			EXPECT(t && !t->blocked, "units start on open ground");
+			EXPECT(spots.insert(Battle::Key(u.x, u.z)).second, "one unit per tile");
+			EXPECT(!b.Reachable(u).empty(), "every unit can move at the start");
+			(u.team == Team::Player ? players : enemies)++;
+		}
+		EXPECT(players == 3 && enemies >= 3, "a full party against a band");
+		for (int z = 0; z < D; ++z)
+			for (int x = 0; x < W; ++x)
+			{
+				const char c = s.map[z][x];
+				EXPECT(c == 'w' || (c >= '0' && c <= '9'), "map rows use heights and water only");
+			}
+		int painted = 0;
+		for (int z = 0; z < D; ++z)
+			for (int x = 0; x < W; ++x) painted += b.tiles[z][x].field != Field::None;
+		EXPECT(painted == static_cast<int>(s.paint.size()), "stage terrain is painted on the board");
+		EXPECT(!s.intro.empty() && !s.outro.empty(), "every battle has a story beat");
+	}
+	// each chapter shows off its own terrain trick
+	auto Count = [](const Battle& b, Field f) { int n = 0; for (int z = 0; z < D; ++z) for (int x = 0; x < W; ++x) n += b.tiles[z][x].field == f; return n; };
+	EXPECT(Count(Battle::FromStage(st[0], 1), Field::Fire) > 0, "Ember Ridge starts with burning ground");
+	EXPECT(Count(Battle::FromStage(st[1], 1), Field::Ice) > 20, "the Frozen Mere is a sheet of ice");
+	EXPECT(Count(Battle::FromStage(st[2], 1), Field::Holy) > 0, "the chapel altar is consecrated");
+	// the enemy's altar belongs to them, and Sanctuary can take it back
+	Battle ch = Battle::FromStage(st[2], 3);
+	EXPECT(ch.tiles[8][5].fieldTeam == Team::Enemy, "altar blesses the enemy");
+	EXPECT(ch.Paint(5, 8, Field::Holy, HOLY_TURNS, 4, Team::Player), "Sanctuary can reconsecrate the altar");
+	EXPECT(ch.tiles[8][5].fieldTeam == Team::Player, "and it then blesses the party");
+	EXPECT(!ch.Paint(6, 8, Field::Fire, FIRE_TURNS, 4, Team::Player), "fire can't burn the altar");
+	// lasting terrain doesn't wear off during a battle
+	Battle mere = Battle::FromStage(st[1], 2);
+	for (int i = 0; i < 300; ++i) mere.AgeFields();
+	EXPECT(Count(mere, Field::Ice) > 20, "the lake stays frozen");
+
+	// spell levels carry from one battle to the next
+	Battle a = Battle::FromStage(st[0], 4);
+	U(a, "Seren").xp["fireball"] = 3;
+	const PartyXP xp = a.CollectXP();
+	EXPECT(xp.count("Seren") && xp.at("Seren").at("fireball") == 3, "party experience is collected");
+	EXPECT(!xp.count("Snik"), "enemy experience is not");
+	Battle next = Battle::FromStage(st[1], 4, &xp);
+	EXPECT(next.SpellLv(U(next, "Seren"), "fireball") == 3, "Seren keeps Fireball Lv 3");
+	EXPECT(next.SpellLv(U(next, "Vael"), "fireball") == 1, "enemies don't get the party's levels");
+
+	// every chapter plays to an end; print how often the AI-driven party wins as a rough difficulty curve
+	for (const Stage& s : st)
+	{
+		int p = 0, maxTurns = 0;
+		std::set<std::string> used;
+		for (uint32_t seed = 1; seed <= 100; ++seed)
+		{
+			Team w = Team::Player;
+			const int t = SimulateBattle(seed, &w, &used, nullptr, nullptr, &s);
+			maxTurns = std::max(maxTurns, t);
+			EXPECT(t < 400, "chapter battle finishes");
+			p += w == Team::Player;
+		}
+		std::printf("%-14s AI party wins %3d/100, longest %d turns\n", s.title, p, maxTurns);
+	}
+}
+
 int main()
 {
 	TestMap();
@@ -462,6 +535,7 @@ int main()
 	TestHolyGround();
 	TestAIAndFields();
 	TestSimulations();
+	TestStages();
 	std::printf("%d passed, %d failed\n", g_pass, g_fail);
 	return g_fail ? 1 : 0;
 }

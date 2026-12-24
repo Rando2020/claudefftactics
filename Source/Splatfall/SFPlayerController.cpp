@@ -41,6 +41,15 @@ void ASFPlayerController::PlayerTick(float DeltaTime)
 	if (GetHitResultUnderCursor(ECC_Visibility, false, Hit) && M->WorldToTile(Hit.Location, X, Z)) M->HoverTile(X, Z);
 	else M->HoverTile(-1, -1);
 
+	// title, story and results screens: click / Enter / Space moves on, Esc skips the rest of a story beat
+	if (M->InScene())
+	{
+		if (WasInputKeyJustPressed(EKeys::LeftMouseButton) || WasInputKeyJustPressed(EKeys::Enter) || WasInputKeyJustPressed(EKeys::SpaceBar)) M->Advance();
+		if (WasInputKeyJustPressed(EKeys::Escape) || WasInputKeyJustPressed(EKeys::RightMouseButton)) M->SkipScene();
+		if (WasInputKeyJustPressed(EKeys::M)) M->ToggleMusic();
+		return;
+	}
+
 	// the command menu takes the mouse first: hover moves the hand, click picks the row
 	int32 Row = -1;
 	float Mx = 0.f, My = 0.f;
