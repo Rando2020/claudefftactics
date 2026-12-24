@@ -158,6 +158,41 @@ void ASFBattleManager::BeginPlay()
 		OpenLab();
 		if (Lab.Active) return;
 	}
+	// Exercise the real preparation controls without entering combat or saving to disk.
+	if (FParse::Param(FCommandLine::Get(), TEXT("JobPreview")))
+	{
+		OpenPrepare();
+		auto& Hero = Battle.units[Status.Unit];
+		Hero.job.jp = 100;
+		auto Choose = [this,&Hero](int32 Tab, const char* Key)
+		{
+			StatusClick(400+Tab);
+			const auto Rows = sf::Training(Battle,Hero,Tab);
+			for (int32 I=0; I<int32(Rows.size()); ++I)
+			{
+				if (Rows[I].id!=Key) continue;
+				StatusClick(500+I);
+				if (Tab<=2) StatusConfirm();
+				return;
+			}
+		};
+		Choose(2,"anchorfall");
+		Choose(2,"steadfast");
+		Choose(4,"steadfast");
+		Choose(1,"mage");
+		Choose(2,"stormdebt");
+		Choose(1,"cleric");
+		Choose(2,"sunthread");
+		Choose(3,"anchorfall");
+		const bool Passed = Hero.job.jp==20 && Hero.cls=="cleric" && Hero.sureFooted &&
+			Hero.job.secondary=="anchorfall" && Battle.SpellLv(Hero,"sunthread")==1 &&
+			Battle.SpellLv(Hero,"stormdebt")==1 && Hero.spells.back()=="anchorfall";
+		UE_LOG(LogTemp,Display,TEXT("JobPreview loadout=%d balance=%d"),int32(Passed),Hero.job.jp);
+		TrainingPage(2);
+		After(1.5f, [] { FScreenshotRequest::RequestScreenshot(TEXT("JobTraining.png"),false,true); });
+		After(3.f, [Passed] { FPlatformMisc::RequestExitWithStatus(false,Passed?0:1); });
+		return;
+	}
 	// Isolated menu smoke test. No writes to the campaign or live combat.
 	const bool KnightPreview = FParse::Param(FCommandLine::Get(), TEXT("KnightMasteryPreview"));
 	const bool WhitePreview = FParse::Param(FCommandLine::Get(), TEXT("WhiteMasteryPreview"));
