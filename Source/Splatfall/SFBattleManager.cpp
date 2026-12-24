@@ -1,4 +1,6 @@
 #include "SFBattleManager.h"
+#include "SFHighlands.h"
+#include "Engine/Texture2D.h"
 
 #include "Components/DirectionalLightComponent.h"
 #include "Components/ExponentialHeightFogComponent.h"
@@ -282,6 +284,22 @@ const TCHAR* ASFBattleManager::TerrainName(ESFTerrain T)
 	}
 }
 
+static UTexture2D* MakeHighlandsTexture(int32 Kind, bool bWall)
+{
+	static_assert(static_cast<int32>(ESFTerrain::Count) == SFHighlands::Water + 1);
+	const SFHighlands::Sheet Sheet(Kind, bWall);
+	UTexture2D* Tex = UTexture2D::CreateTransient(Sheet.Width, Sheet.Height, PF_B8G8R8A8);
+	if (!Tex) return nullptr;
+	Tex->SRGB = true;
+	Tex->Filter = TF_Bilinear;
+	auto& Data = Tex->GetPlatformData()->Mips[0].BulkData;
+	void* Dest = Data.Lock(LOCK_READ_WRITE);
+	FMemory::Memcpy(Dest, Sheet.Pixels.data(), Sheet.Pixels.size() * sizeof(uint32));
+	Data.Unlock();
+	Tex->UpdateResource();
+	return Tex;
+}
+
 void ASFBattleManager::BuildBoard()
 {
 	// terrain kinds: height decides the band, shores turn to sand
@@ -346,10 +364,17 @@ void ASFBattleManager::BuildBoard()
 			// drop T_<Kind>_Top / T_<Kind>_Side textures into /Game/Splatfall/Tiles to paint tiles with your own art
 			UTexture* TopTex = LoadObject<UTexture>(nullptr, *FString::Printf(TEXT("/Game/Splatfall/Tiles/T_%s_Top.T_%s_Top"), KindKey[k], KindKey[k]), nullptr, LOAD_NoWarn | LOAD_Quiet);
 			UTexture* SideTex = LoadObject<UTexture>(nullptr, *FString::Printf(TEXT("/Game/Splatfall/Tiles/T_%s_Side.T_%s_Side"), KindKey[k], KindKey[k]), nullptr, LOAD_NoWarn | LOAD_Quiet);
+			// Imported art uses one cell. Fallback sheets span four cells without seams.
+			M->SetScalarParameterValue(TEXT("TopScale"), TopTex ? 1.f : .25f);
+			M->SetScalarParameterValue(TEXT("SideScale"), SideTex ? 1.f : .25f);
+			const bool bImportedTop = TopTex != nullptr;
+			const bool bImportedSide = SideTex != nullptr;
+			if (!TopTex) TopTex = MakeHighlandsTexture(k, false);
+			if (!SideTex) SideTex = MakeHighlandsTexture(k, true);
 			if (TopTex) M->SetTextureParameterValue(TEXT("TopTex"), TopTex);
 			if (SideTex) M->SetTextureParameterValue(TEXT("SideTex"), SideTex);
-			M->SetScalarParameterValue(TEXT("TopTexMix"), TopTex ? 1.f : 0.f);
-			M->SetScalarParameterValue(TEXT("SideTexMix"), SideTex ? 1.f : 0.f);
+			M->SetScalarParameterValue(TEXT("TopTexMix"), TopTex ? (bImportedTop ? 1.f : .76f) : 0.f);
+			M->SetScalarParameterValue(TEXT("SideTexMix"), SideTex ? (bImportedSide ? 1.f : .72f) : 0.f);
 			I->SetMaterial(0, M);
 		}
 		I->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
@@ -417,6 +442,42 @@ void ASFBattleManager::BuildBoard()
 			UInstancedStaticMeshComponent* I = TileISMs[static_cast<int32>(K)];
 			const int32 Idx = I->AddInstance(Xf, false);
 			I->SetCustomDataValue(Idx, 0, Top.Z / 100.f, false);
+
+			// Only decorate exposed faces. Reuse the non-colliding rock batch
+			// so ledges cannot intercept a click or alter the walkable surface.
+			if (!T.water)
+			{
+				FRandomStream Faces(93 + X * 1619 + Z * 3571);
+				const int32 DX[] = {1, 0, -1, 0}, DZ[] = {0, 1, 0, -1};
+				for (int32 Edge = 0; Edge < 4; ++Edge)
+				{
+					const int32 Ex = X + DX[Edge], Ez = Z + DZ[Edge];
+					const bool bOutside = !sf::Battle::InBounds(Ex, Ez);
+					const bool bBank = !bOutside && Battle.tiles[Ez][Ex].water;
+					const float Drop = bOutside ? 165.f : float(Top.Z - TileTop(Ex, Ez).Z);
+					if (Drop < 15.f) continue;
+					const FVector Out(DX[Edge], DZ[Edge], 0);
+					const FVector Across(-Out.Y, Out.X, 0);
+					const int32 Courses = FMath::Clamp(int32(Drop / 42.f), 1, 4);
+					for (int32 Row = 0; Row < Courses; ++Row)
+					{
+						const int32 Count = bBank ? 3 : 2;
+						const float Span = TileSize / Count;
+						for (int32 Piece = 0; Piece < Count; ++Piece)
+						{
+							if (Faces.FRand() < .24f) continue;
+							const float Thick = FMath::Min(Drop / Courses * .55f, Faces.FRandRange(12.f, 26.f));
+							const float Offset = (Piece + .5f) * Span - .5f * TileSize;
+							const FVector Pos = Top + Out * (TileSize * .5f - 2.f) + Across * Offset
+								- FVector(0, 0, (Row + .55f) * Drop / Courses);
+							const FVector Dim(Faces.FRandRange(.12f, .25f), Span * .0095f, Thick * .01f);
+							const FRotator Tilt(0, Edge * 90.f + Faces.FRandRange(-6.f, 6.f), bBank ? 0.f : Faces.FRandRange(-5.f, 5.f));
+							const int32 FaceId = RockISM->AddInstance(FTransform(Tilt, Pos, Dim), false);
+							RockISM->SetCustomDataValue(FaceId, 0, float(Pos.Z + Thick * .5f) / 100.f, false);
+						}
+					}
+				}
+			}
 
 			FRandomStream R(X * 7919 + Z * 104729 + 17);
 			const FVector Center = TileTop(X, Z);
