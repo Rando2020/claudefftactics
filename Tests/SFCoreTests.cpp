@@ -909,6 +909,60 @@ static void TestMastery()
 	}
 }
 
+static void TestWhiteMastery()
+{
+	Battle b=Battle::Demo();
+	auto& lys=U(b,"Lys");
+	auto& mage=U(b,"Seren");
+	auto& knight=U(b,"Aldric");
+	auto& enemy=U(b,"Snik");
+	lys.job.jp=300; mage.job.jp=100;
+	EXPECT(!b.Learn(lys,"steam") && !b.Learn(mage,"grace"),"links are class specific");
+	EXPECT(!b.Learn(lys,"grace") && !b.Learn(lys,"daybreak") && lys.job.jp==300,"no bypass");
+	EXPECT(b.Learn(lys,"renewal") && b.Learn(lys,"sunlance") && b.Learn(lys,"grace"),"white hybrid path");
+	EXPECT(b.Learn(lys,"daybreak") && b.Learn(lys,"judgment") && !b.Learn(lys,"haven"),"only linked ultimates");
+	EXPECT(b.Learn(lys,"sanctuary") && b.Learn(lys,"refuge") && b.Learn(lys,"vigil") && b.Learn(lys,"haven"),"complete tree");
+	EXPECT(lys.job.jp==90 && !b.Learn(lys,"haven"),"correct JP spent once");
+	EXPECT(!b.Concord(lys,"renewal"),"no free combo");
+	for (const char* id : {"fireball","frost","chain"}) EXPECT(b.Learn(mage,id),"partner trained");
+	for (const char* id : {"renewal","sunlance","sanctuary"}) EXPECT(b.Concord(lys,id),"combo active");
+	mage.alive=false;
+	EXPECT(!b.Concord(lys,"renewal"),"fallen partner disables combo");
+	mage.alive=true;
+	Put(lys,3,3); Put(mage,4,4); Put(knight,4,3); Put(enemy,5,3);
+	for (auto& row : b.tiles) for (auto& t : row) { t.blocked=t.water=false; t.field=Field::None; }
+	lys.mpMax=lys.mp=200; enemy.hp=enemy.hpMax=500;
+	knight.hp=1; knight.st.slow=2; knight.st.prison=1; knight.st.burn=3;
+	auto cast=[&](const char* id){ return b.Perform(lys,b.AbFor(lys,id),4,3); };
+	const auto heal=cast("renewal");
+	EXPECT(!knight.st.slow && !knight.st.prison && knight.st.burn && heal.mpReturned==2,"thaw and nonstacking refund");
+	knight.hp=1; knight.st.slow=2; knight.st.prison=1;
+	enemy.st.burn=1;
+	const auto dawn=cast("daybreak");
+	EXPECT(knight.hp>1 && !knight.st.burn && !knight.st.slow && !knight.st.prison && knight.st.regen==3,"daybreak restores and cleanses");
+	EXPECT(enemy.st.burn && dawn.jpEarned==10,"daybreak spares enemy and pays once");
+	const auto sun=b.AbFor(lys,"sunlance");
+	const int boosted=b.CalcHit(sun,lys,enemy,3,3,0).amount;
+	enemy.st.burn=0;
+	EXPECT(boosted>b.CalcHit(sun,lys,enemy,3,3,0).amount,"sunfire rewards burn");
+	enemy.st.protect=3;
+	const int hp=knight.hp;
+	cast("judgment");
+	EXPECT(!enemy.st.protect && enemy.hp<500 && knight.hp==hp,"judgment breaks ward without friendly fire");
+	mage.mp=1; enemy.st.protect=0;
+	cast("haven");
+	EXPECT(mage.mp==4 && mage.st.protect==4 && !enemy.st.protect && b.tiles[3][4].field==Field::Holy,"haven and stormguard");
+	const auto xp=b.CollectXP();
+	Battle next=Battle::FromStage(Stages()[1],1,&xp);
+	auto& hero=U(next,"Lys");
+	EXPECT(next.Concord(hero,"sunlance") && next.SpellLv(hero,"haven")==1,"both trees persist");
+	for (const char* id : {"daybreak","judgment","haven"})
+	{
+		hero.job={}; hero.job.jp=110;
+		EXPECT(next.Learn(hero,ElementFX(id)) && next.Learn(hero,ElementFX(id)) && next.Learn(hero,id) && !hero.job.jp,"white solo path");
+	}
+}
+
 int main()
 {
 	TestElementVariants();
@@ -919,6 +973,7 @@ int main()
 	TestAbilities();
 	TestBattlefield();
 	TestMastery();
+	TestWhiteMastery();
 	TestStatusesAndTurns();
 	TestFieldsPainting();
 	TestCrossings();
