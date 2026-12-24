@@ -146,6 +146,7 @@ void ASFBattleManager::BeginPlay()
 		StartStory(false);
 		RunTour();
 	}
+	if (State == ESFState::Title && Audio && FParse::Param(FCommandLine::Get(), TEXT("SoundLab"))) Audio->ToggleLab();
 #endif
 }
 
@@ -282,7 +283,7 @@ void ASFBattleManager::Advance()
 	{
 		if (SceneAge < .6f) return;
 		if (GI) GI->bShowTitle = false;
-		Sfx(TEXT("menu_confirm"));
+		Sfx(TEXT("menu_open"));
 		StartStory(false);
 	}
 	else if (State == ESFState::Story)
@@ -415,13 +416,13 @@ void ASFBattleManager::StatusCancel()
 void ASFBattleManager::OpenPicker()
 {
 	const sf::Unit& U = Battle.units[Status.Unit];
-	if (U.team != sf::Team::Player) { Sfx(TEXT("menu_cancel")); return; }
+	if (U.team != sf::Team::Player) { Sfx(TEXT("menu_denied")); return; }
 	Status.Picks.Reset();
 	for (const std::string& Id : Gear.bag)
 		if (const sf::Item* It = sf::FindItem(Id))
 			if (static_cast<int32>(It->slot) == Status.Sel && sf::Battle::CanEquip(U, *It)) Status.Picks.Add(ToF(Id));
 	if (!U.gear[Status.Sel].empty()) Status.Picks.Add(FString());
-	if (Status.Picks.Num() == 0) { Sfx(TEXT("menu_cancel")); return; }
+	if (Status.Picks.Num() == 0) { Sfx(TEXT("menu_denied")); return; }
 	Status.bPicker = true;
 	Status.PickSel = 0;
 	Sfx(TEXT("menu_confirm"));
@@ -795,7 +796,7 @@ void ASFBattleManager::BuildBoard()
 				Stone(Center + FVector(26, -22, -4), FVector(.24f, .22f, .18f), R.FRandRange(0, 90));
 				if (R.FRand() < .5f) Stone(Center + FVector(-28, 20, -4), FVector(.18f, .2f, .13f), R.FRandRange(0, 90));
 			}
-			else if (!T.water && R.FRand() < .45f)
+			else if (!T.water && T.field == sf::Field::None && R.FRand() < (bAbbey ? .11f : bFrost ? .18f : .45f))
 			{
 				// little set dressing, kept low so it never hides a unit
 				const int32 Kind = static_cast<int32>(K);
@@ -1460,6 +1461,7 @@ void ASFBattleManager::FaceToward(const FVector2D& WorldDir)
 		const float Dot = FVector2D(D.X, D.Y) | WorldDir.GetSafeNormal();
 		if (Dot > BestDot) { BestDot = Dot; Best = i; }
 	}
+	if (Best != FacingIdx) Sfx(TEXT("menu_move"), .75f);
 	FacingIdx = Best;
 	const FIntPoint D = FacingDir(FacingIdx);
 	UnitActors[Active]->SetFacing(D.X, D.Y);
@@ -1468,6 +1470,7 @@ void ASFBattleManager::FaceToward(const FVector2D& WorldDir)
 void ASFBattleManager::FacingRotate(int32 Delta)
 {
 	if (State != ESFState::SelectFacing) return;
+	Sfx(TEXT("menu_move"), .75f);
 	FacingIdx = ((FacingIdx + Delta) % 4 + 4) % 4;
 	const FIntPoint D = FacingDir(FacingIdx);
 	UnitActors[Active]->SetFacing(D.X, D.Y);
@@ -1476,6 +1479,7 @@ void ASFBattleManager::FacingRotate(int32 Delta)
 void ASFBattleManager::ConfirmFacing()
 {
 	if (State != ESFState::SelectFacing) return;
+	Sfx(TEXT("menu_confirm"));
 	bFacingChosen = true;
 	FinishTurn();
 }
@@ -1672,9 +1676,9 @@ void ASFBattleManager::Execute(int32 CasterIdx, const sf::Resolved& Ab, int32 Tx
 	else if (Ab.kind == sf::Kind::Phys || Ab.kind == sf::Kind::Thrown) CA->Lunge(Target);
 	else CA->Cast(.8f, Ab.lv >= 3);
 
-	// cast sound: a whoosh for weapons and throws, a rising charge for magic
-	if (Ab.leap || Ab.kind == sf::Kind::Phys || Ab.kind == sf::Kind::Thrown) Sfx(TEXT("whoosh"), .8f);
-	else Sfx(Ab.kind == sf::Kind::Heal || Ab.kind == sf::Kind::Buff ? FName(TEXT("charge_holy")) : FName(TEXT("charge")), .8f);
+	// Each family keeps its attack as higher ranks gain glass and weight.
+	if (Audio) Audio->CastCue(Ab.lv, Ab.leap || Ab.kind == sf::Kind::Phys || Ab.kind == sf::Kind::Thrown,
+		Ab.kind == sf::Kind::Heal || Ab.kind == sf::Kind::Buff);
 
 	// the element's impact sound, played once when the first hit connects
 	FName Impact = NAME_None;
@@ -1709,7 +1713,10 @@ void ASFBattleManager::Execute(int32 CasterIdx, const sf::Resolved& Ab, int32 Tx
 		{
 			AddFloater(H.unit, FString::FromInt(H.amount), DmgColor, H.dir == "front" || H.dir.empty() ? FString() : ToF(H.dir).ToUpper());
 			UnitActors[H.unit]->Flash();
-			Sfx(H.amount >= 14 || Deaths.Contains(H.unit) ? FName(TEXT("hit_heavy")) : FName(TEXT("hit")));
+			const sf::Unit& Struck = Battle.units[H.unit];
+			const FName MaterialCue = Struck.st.protect > 0 ? TEXT("shield") : Struck.cls == "knight" ? TEXT("armor") : TEXT("flesh");
+			Sfx(MaterialCue, Impact.IsNone() ? 1.f : .68f);
+			if (H.amount >= 14 || Deaths.Contains(H.unit)) Sfx(TEXT("hit_heavy"), .46f);
 		}
 		if (Deaths.Contains(H.unit)) After(.12f, [this, U = H.unit]() { DissolveUnit(U); });
 	};
@@ -1718,7 +1725,11 @@ void ASFBattleManager::Execute(int32 CasterIdx, const sf::Resolved& Ab, int32 Tx
 		if (ASFCameraPawn* Cam = CameraPawn())
 			Cam->FrameSkill(FVector(Fx.CasterChest()) * 100., FVector(Fx.Target) * 100. + FVector(0,0,55), Duration);
 	// the ground takes the paint as the spell lands
-	if (!R.fields.empty()) After(Duration * .5f, [this]() { SyncFields(true); });
+	if (!R.fields.empty()) After(Duration * .5f, [this, Impact, bGroundOnly = Hits.IsEmpty()]() {
+		SyncFields(true);
+		Sfx(TEXT("terrain"), bGroundOnly ? .85f : .44f);
+		if (bGroundOnly && !Impact.IsNone()) Sfx(Impact, .78f);
+	});
 	// safety net: anything a timeline didn't land, lands at the end
 	After(Duration, [Land, N = Hits.Num()]() { for (int32 i = 0; i < N; ++i) Land(i); });
 	for (int Id : R.deaths) if (!Hits.ContainsByPredicate([Id](const sf::Hit& H) { return H.unit == Id; })) After(Duration * .6f, [this, Id]() { DissolveUnit(Id); });
@@ -1824,6 +1835,7 @@ void ASFBattleManager::ClickTile(int32 X, int32 Z)
 	{
 		const std::vector<sf::Step> Path = Battle.PathTo(U, X, Z);
 		if (Path.empty()) return;
+		Sfx(TEXT("menu_confirm"), .8f);
 		MoveWithTerrain(Active, Path);
 		MoveSet.Reset();
 		MovePreview = FSFMovePreview();
@@ -1845,11 +1857,13 @@ void ASFBattleManager::ClickTile(int32 X, int32 Z)
 		AfterAnim = [this]() { AfterPlayerAction(); };
 		if (ASFCameraPawn* Cam = CameraPawn()) Cam->FocusOn(TileTop(X, Z));
 	}
+	else if (State == ESFState::SelectMove || State == ESFState::SelectTarget) Sfx(TEXT("menu_denied"));
 }
 
 void ASFBattleManager::MenuSelect(int32 Index)
 {
-	if (State != ESFState::Menu || !Menu.IsValidIndex(Index) || !Menu[Index].bEnabled) return;
+	if (State != ESFState::Menu || !Menu.IsValidIndex(Index)) return;
+	if (!Menu[Index].bEnabled) { Sfx(TEXT("menu_denied")); return; }
 	MenuSel = Index;
 	MenuConfirm();
 }
@@ -1878,10 +1892,12 @@ void ASFBattleManager::MenuHover(int32 Index)
 
 void ASFBattleManager::MenuConfirm()
 {
-	if (State == ESFState::SelectFacing) { Sfx(TEXT("menu_confirm")); ConfirmFacing(); return; }
-	if (State != ESFState::Menu || !Menu.IsValidIndex(MenuSel) || !Menu[MenuSel].bEnabled) return;
-	Sfx(TEXT("menu_confirm"));
+	if (State == ESFState::SelectFacing) { ConfirmFacing(); return; }
+	if (State != ESFState::Menu || !Menu.IsValidIndex(MenuSel)) return;
+	if (!Menu[MenuSel].bEnabled) { Sfx(TEXT("menu_denied")); return; }
 	const FString A = Menu[MenuSel].Action;
+	const bool bOpensPanel = A == TEXT("act") || A == TEXT("skills") || A == TEXT("status");
+	Sfx(bOpensPanel ? FName(TEXT("menu_open")) : FName(TEXT("menu_confirm")));
 	if (A == TEXT("move")) BeginMove();
 	else if (A == TEXT("act")) OpenAct();
 	else if (A == TEXT("wait")) BeginFacing();
@@ -1898,7 +1914,7 @@ void ASFBattleManager::MenuConfirm()
 
 void ASFBattleManager::MenuWait()
 {
-	if (State == ESFState::Menu) BeginFacing();
+	if (State == ESFState::Menu) { Sfx(TEXT("menu_confirm")); BeginFacing(); }
 	else if (State == ESFState::SelectFacing) ConfirmFacing();
 }
 

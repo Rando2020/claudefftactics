@@ -928,37 +928,68 @@ float FSFSpellFX::Fireball(const FSFFxCast& C, TFunction<void(int32)> Land)
 	});
 	T += Dur;
 	At(T, [this, C, To, LS, Land, &R] {
-		Explode(To, LS);
-		Shake(.35f * LS);
-		FireColumn(To);
-		for (int32 i = 0; i < C.AoeTiles.Num(); ++i) Scorch(Up(C.AoeTiles[i], .03f), i == 0 ? 1.f : .6f);
-		for (int32 i = 0; i < C.Hits.Num(); ++i) Land(i);
-		for (int32 t = 1; t < C.AoeTiles.Num(); ++t)
+		// One contact flash. The expanding ring and its ember tails leave the torso clear.
+		HitStop(.055f);
+		Flash(To, .33f * LS, L(TEXT("#ffcf74"), 2.1f), .09f);
+		Shake(.22f * LS);
+		FLightDesc Glow;
+		Glow.Pos = Up(To, .14f);
+		Glow.Color = L(TEXT("#ff6b24"));
+		Glow.I = 23.f * LS;
+		Glow.Life = .78f;
+		Glow.Attack = .025f;
+		Glow.Curve = 2.f;
+		Light(Glow);
+		for (int32 I = 0; I < C.Hits.Num(); ++I) Land(I);
+		const int32 Rays = 32 + 12 * C.Lv;
+		for (int32 I = 0; I < Rays; ++I)
 		{
-			const FVector3f P = Up(C.AoeTiles[t], .15f);
-			for (int32 i = 0; i < 70; ++i)
-			{
-				FVector3f V = Sph();
-				V.Z = FMath::Abs(V.Z) * 1.3f;
-				const float S = Rand(.5f, 2.2f);
-				Emit(FSplat(FVector3f(P.X + Rn(.2f), P.Y + Rn(.2f), P.Z)).Vel(V * S).Damp(3.f).Grav(1.2f).Delay(Rand(.04f, .14f)).Lifetime(Rand(.4f, .85f))
-					  .Rad(.045f, Rand(.1f, .18f)).Stretch(1.5f, 1).WithRamp(R.Fire).Alpha(.75f).Fade(.05f, .4f));
-			}
+			const float A = UE_TWO_PI * I / Rays;
+			const FVector3f Out(FMath::Cos(A), FMath::Sin(A), 0.f);
+			const FVector3f Side(-Out.Y, Out.X, 0.f);
+			const FVector3f Base = Up(C.Target, .09f) + Out * .26f;
+			Emit(FSplat(Base).Vel(Out * (3.4f * LS)).Damp(4.f).Lifetime(.42f)
+				.Rad(.042f, .012f).Stretch(2.6f, 2, Side).Color(L(TEXT("#ff8b24"), 2.5f)).Alpha(.86f).Fade(.02f,.55f));
+			const FVector3f V = Out * Rand(1.7f,3.1f) + Side * (.38f * C.Lv);
+			Emit(FSplat(Base).Vel(Up(V,Rand(1.4f,4.6f))).Grav(-8.f).Damp(1.1f)
+				.Lifetime(Rand(.36f,.74f)).Rad(.025f,.007f).Stretch(5.f,1).WithRamp(R.Fire).Alpha(.92f).Fade(.02f,.5f));
 		}
 		for (const FVector3f& Tile : C.AoeTiles)
 		{
-			const FVector3f P = Up(Tile, .04f);
-			for (int32 i = 0; i < 22; ++i)
-				Emit(FSplat(FVector3f(P.X + Rn(.45f), P.Y + Rn(.45f), P.Z)).Vel(FVector3f(0.f, 0.f, Rand(.15f, .5f))).Damp(.5f).Delay(Rand(.2f, .9f)).Lifetime(Rand(.8f, 1.8f))
-					  .Rad(.018f, .01f).Color(L(TEXT("#ff8a3a"), 3.f)).Alpha(.9f).Flicker(.3f).Fade(.1f, .4f));
+			const FVector3f Delta = Tile - C.Target;
+			const float Dist = FMath::Abs(Delta.X) + FMath::Abs(Delta.Y);
+			const float Delay = .11f * Dist;
+			Scorch(Up(Tile,.025f), Dist < .1f ? .95f : .55f);
+			// A raised lip of flame runs along each tile's outer edge at its own elevation.
+			const int32 Count = 12 + C.Lv * 4;
+			for (int32 I = 0; I < Count; ++I)
+			{
+				const float A = UE_TWO_PI * I / Count;
+				const FVector3f D(FMath::Cos(A),FMath::Sin(A),0.f);
+				const FVector3f Rim = Up(Tile,.06f) + D * Rand(.27f,.44f);
+				const bool Tall = C.Lv >= 2 && I % 4 == 0;
+				const float Rise = Tall ? Rand(1.9f,3.1f) : Rand(.45f,1.25f);
+				Emit(FSplat(Rim).Delay(Delay + Rand(0.f,.08f)).Vel(Up(D * .24f,Rise)).Damp(3.f)
+					.Lifetime(Tall ? .68f : .39f).Rad(.044f,.018f).Stretch(Tall ? 4.5f : 2.f,1)
+					.WithRamp(R.Fire).Alpha(.78f).Fade(.07f,.54f));
+				if (C.Lv >= 2 && I % 2 == 0)
+					Emit(FSplat(Rim).Delay(Delay + Rand(.14f,.5f)).Vel(Up(D * .18f,Rand(.4f,1.2f)))
+						.Lifetime(1.f).Rad(.018f,.005f).Color(L(TEXT("#ff571b"),2.f)).Flicker(.45f).Fade(.1f,.6f));
+			}
+			if (C.Lv >= 3 && Dist > 1.45f)
+			{
+				// Outer tiles flare in sequence instead of stacking full explosions on a random tile.
+				const FVector3f Axis = FVector3f(Delta.X,Delta.Y,0.f).GetSafeNormal();
+				for (int32 J = 0; J < 16; ++J)
+				{
+					const float U = J / 15.f;
+					const FVector3f P = Up(Tile, .1f + .78f * FMath::Sin(UE_PI * U)) + Axis * (U - .5f);
+					Emit(FSplat(P).Delay(Delay + .15f * U).Vel(Up(Axis * .35f,.5f)).Lifetime(.38f)
+						.Rad(.066f,.012f).WithRamp(R.Fire).Alpha(.82f).Fade(.09f,.57f));
+				}
+			}
 		}
 	});
-	if (C.Lv >= 3 && C.AoeTiles.Num() > 1)
-		for (int32 i = 0; i < 4; ++i)
-		{
-			const FVector3f P = Up(C.AoeTiles[1 + FMath::RandHelper(C.AoeTiles.Num() - 1)], .3f);
-			At(T + .18f + i * .14f, [this, P] { Explode(P, .6f); });
-		}
 	return T + 1.f;
 }
 
@@ -1008,7 +1039,7 @@ float FSFSpellFX::Frost(const FSFFxCast& C, TFunction<void(int32)> Land)
 		FLightDesc D1;
 		D1.Pos = To;
 		D1.Color = L(TEXT("#bfeeff"));
-		D1.I = 80.f;
+		D1.I = 35.f;
 		D1.Life = .5f;
 		D1.bShadow = true;
 		D1.Attack = .01f;
@@ -1025,14 +1056,16 @@ float FSFSpellFX::Frost(const FSFFxCast& C, TFunction<void(int32)> Land)
 		Shake(.15f);
 		// crystals erupt, then shatter
 		const FVector3f Base = Tgt.Feet;
-		const int32 NC = FMath::RoundToInt(12.f * LS);
+		const int32 NC = FMath::RoundToInt(7.f * LS);
 		TArray<FVector3f> Cc, Ax;
 		TArray<float> Ln;
 		for (int32 i = 0; i < NC; ++i)
 		{
-			const FVector3f A = FVector3f(Rn(.8f), Rn(.8f), Rand(.6f, 1.4f)).GetSafeNormal();
-			const float Len = Rand(.35f, .85f), Rr = Rand(.05f, .08f);
-			const FVector3f Ctr = FVector3f(Base.X + Rn(.32f), Base.Y + Rn(.32f), Base.Z) + A * (Len * .5f);
+			const float Angle = UE_TWO_PI * i / NC;
+			const FVector3f Rim(FMath::Cos(Angle), FMath::Sin(Angle), 0.f);
+			const FVector3f A = Up(Rim * .55f, 1.f).GetSafeNormal();
+			const float Len = (i % 2 == 0 ? .89f : .49f) * LS, Rr = .062f;
+			const FVector3f Ctr = Base + Rim * .34f + A * (Len * .5f);
 			Cc.Add(Ctr);
 			Ax.Add(A);
 			Ln.Add(Len);
@@ -1097,11 +1130,14 @@ float FSFSpellFX::Chain(const FSFFxCast& C, TFunction<void(int32)> Land)
 	{
 		const FSFFxHit Hh = C.Hits[i];
 		const FVector3f B = Hh.Chest();
+		// Reuse the ionized path for the leader, return stroke and fading afterimage.
+		const TArray<FVector3f> Path = BoltPts(Prev, B, 12, FMath::Min(.37f, (B-Prev).Size() * .17f));
 		for (int32 r = 0; r < 3; ++r)
 		{
-			At(T, [this, Prev, B, i, r, BW] {
-				const TArray<FVector3f> Pts = BoltPts(Prev, B, 12, .45f);
-				DrawBolt(Pts, (i == 0 ? .032f : .025f) * BW);
+			At(T, [this, Prev, B, i, r, BW, Path, Rank = C.Lv] {
+				const auto& Pts = Path;
+				const float Gain = r == 0 ? .42f : r == 1 ? 1.15f : .63f;
+				DrawBolt(Pts, (i == 0 ? .032f : .025f) * BW * Gain, r == 1 ? .14f : .085f, r == 1);
 				if (r == 0)
 				{
 					FLightDesc D;
@@ -1113,7 +1149,7 @@ float FSFSpellFX::Chain(const FSFFxCast& C, TFunction<void(int32)> Land)
 					D.Attack = .01f;
 					Light(D);
 				}
-				for (int32 q = 0; q < 2 && Pts.Num() > 3; ++q)
+				for (int32 q = 0; r == 1 && q < Rank && Pts.Num() > 3; ++q)
 				{
 					const int32 J = 1 + FMath::RandHelper(Pts.Num() - 3);
 					const FVector3f Tip = Pts[J] + FVector3f(Rn(.6f), Rn(.6f), Rn(.5f));
@@ -1133,7 +1169,7 @@ float FSFSpellFX::Chain(const FSFFxCast& C, TFunction<void(int32)> Land)
 			FLightDesc D;
 			D.Pos = B;
 			D.Color = L(TEXT("#c2b0ff"));
-			D.I = 110.f;
+			D.I = 48.f;
 			D.Life = .38f;
 			D.bShadow = true;
 			D.Flicker = .6f;
