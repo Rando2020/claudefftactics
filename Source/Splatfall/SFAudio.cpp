@@ -216,31 +216,6 @@ TMap<FName, TArray<uint8>> RenderEffects()
 		Out.Add(FName(Name), ToPcm(B, Peak));
 	};
 
-	// menu
-	Make(TEXT("menu_move"), [](FBuf& B) {
-		Tone(B, 0.f, .045f, 1320.f, 1320.f, EW::Square, .2f, .002f, 2.f);
-		Tone(B, 0.f, .045f, 2640.f, 2640.f, EW::Sine, .06f, .002f, 2.f);
-	}, .35f);
-	Make(TEXT("menu_confirm"), [](FBuf& B) {
-		Tone(B, 0.f, .06f, 880.f, 880.f, EW::Square, .18f, .002f, 1.5f);
-		Tone(B, .055f, .12f, 1320.f, 1320.f, EW::Square, .18f, .002f, 1.8f);
-	}, .4f);
-	Make(TEXT("menu_cancel"), [](FBuf& B) {
-		Tone(B, 0.f, .07f, 660.f, 660.f, EW::Square, .16f, .002f, 1.5f);
-		Tone(B, .06f, .1f, 440.f, 440.f, EW::Square, .16f, .002f, 2.f);
-	}, .35f);
-
-	// turns
-	Make(TEXT("turn_ally"), [](FBuf& B) {
-		const float N[3] = {76.f, 80.f, 83.f};
-		for (int32 i = 0; i < 3; ++i) Tone(B, i * .07f, .4f, MidiHz(N[i]), MidiHz(N[i]), EW::Tri, .2f, .003f, 1.6f);
-	}, .45f);
-	Make(TEXT("turn_enemy"), [](FBuf& B) {
-		Tone(B, 0.f, .6f, MidiHz(45.f), MidiHz(45.f), EW::Tri, .3f, .01f, 1.2f);
-		Tone(B, .12f, .6f, MidiHz(46.f), MidiHz(46.f), EW::Tri, .25f, .01f, 1.2f);
-		Noise(B, 0.f, .3f, .08f, .01f, 1.5f, 500.f, 200.f, 0.f, 7);
-	}, .5f);
-
 	// casts
 	Make(TEXT("whoosh"), [](FBuf& B) {
 		Noise(B, 0.f, .28f, .5f, .12f, 1.5f, 600.f, 3500.f, 200.f, 11);
@@ -320,11 +295,6 @@ TMap<FName, TArray<uint8>> RenderEffects()
 		Tone(B, 0.f, .9f, MidiHz(84.f), MidiHz(60.f), EW::Tri, .14f, .01f, 1.2f);
 		Sparkle(B, 0.f, .7f, 84.f, 96.f, 10, .04f, 79);
 	}, .5f);
-	Make(TEXT("levelup"), [](FBuf& B) {
-		const float N[5] = {72.f, 76.f, 79.f, 84.f, 88.f};
-		for (int32 i = 0; i < 5; ++i) Tone(B, i * .07f, i == 4 ? .9f : .2f, MidiHz(N[i]), MidiHz(N[i]), EW::Square, .1f, .003f, i == 4 ? 1.2f : 2.f);
-		Sparkle(B, .3f, .6f, 90.f, 102.f, 12, .04f, 83);
-	}, .55f);
 	Make(TEXT("victory"), [](FBuf& B) {
 		struct FN { float T, M, D; };
 		const FN Mel[7] = {{0.f, 67.f, .14f}, {.15f, 67.f, .14f}, {.3f, 67.f, .14f}, {.45f, 72.f, .5f}, {1.f, 70.f, .4f}, {1.45f, 74.f, .4f}, {1.9f, 72.f, 1.3f}};
@@ -342,6 +312,61 @@ TMap<FName, TArray<uint8>> RenderEffects()
 		for (const FN& N : Mel) Tone(B, N.T, N.D, MidiHz(N.M), MidiHz(N.M), EW::Tri, .16f, .02f, .8f, .005f);
 		for (float M : {45.f, 48.f, 52.f}) Pad(B, 1.5f, 1.8f, MidiHz(M), EW::Saw, .05f, .2f, 1.f);
 	}, .55f);
+
+	// Cut the UI from the same impacts, air and glass as the battlefield.
+	// All edits run once at startup. Each slice fades out before its cut.
+	auto Slice = [&Out](FBuf& Dest, const TCHAR* SourceId, float Delay, float Length, float Rate, float Gain)
+	{
+		const TArray<uint8>& Bytes = Out.FindChecked(FName(SourceId));
+		const int16* Samples = reinterpret_cast<const int16*>(Bytes.GetData());
+		const int32 Offset = FMath::RoundToInt(SR * Delay);
+		const int32 Count = FMath::Min(FMath::RoundToInt(SR * Length), FMath::FloorToInt((Bytes.Num() / 2 - 1) / Rate));
+		Dest.Ensure(Delay + Length);
+		for (int32 i = 0; i < Count; ++i)
+		{
+			const float Pos = i * Rate;
+			const int32 J = FMath::FloorToInt(Pos);
+			const float V = FMath::Lerp(float(Samples[J]), float(Samples[J + 1]), Pos - J);
+			const float Fade = FMath::Min(1.f, (Count - i - 1) / (.35f * Count));
+			Dest.Add(Offset + i, V * Fade * Gain / 32768.f);
+		}
+	};
+
+	Make(TEXT("menu_move"), [&](FBuf& B) {
+		Slice(B, TEXT("hit"), 0.f, .046f, 1.85f, 1.f);
+		Slice(B, TEXT("ice"), 0.f, .032f, .55f, .28f);
+	}, .23f);
+	Make(TEXT("menu_open"), [&](FBuf& B) {
+		Slice(B, TEXT("menu_move"), 0.f, .05f, 1.f, 1.f);
+		Slice(B, TEXT("whoosh"), 0.f, .19f, 1.36f, .38f);
+	}, .29f);
+	Make(TEXT("menu_confirm"), [&](FBuf& B) {
+		Slice(B, TEXT("hit"), 0.f, .09f, 1.28f, .9f);
+		Slice(B, TEXT("buff"), .009f, .26f, 1.f, .62f);
+	}, .41f);
+	Make(TEXT("menu_cancel"), [&](FBuf& B) {
+		Slice(B, TEXT("whoosh"), 0.f, .14f, 1.6f, .65f);
+		Slice(B, TEXT("hit"), .042f, .12f, .92f, 1.f);
+	}, .32f);
+	Make(TEXT("menu_denied"), [&](FBuf& B) {
+		Slice(B, TEXT("hit"), 0.f, .075f, .84f, 1.f);
+		Slice(B, TEXT("hit"), .082f, .09f, .72f, .68f);
+	}, .31f);
+	Make(TEXT("turn_ally"), [&](FBuf& B) {
+		Slice(B, TEXT("menu_open"), 0.f, .23f, .78f, 1.f);
+		Slice(B, TEXT("buff"), .04f, .42f, .75f, .46f);
+	}, .34f);
+	Make(TEXT("turn_enemy"), [&](FBuf& B) {
+		Slice(B, TEXT("whoosh"), 0.f, .37f, .72f, .65f);
+		Slice(B, TEXT("hit"), .09f, .25f, .59f, 1.f);
+	}, .36f);
+	Make(TEXT("levelup"), [&](FBuf& B) {
+		Slice(B, TEXT("menu_confirm"), 0.f, .3f, .85f, 1.f);
+		Slice(B, TEXT("whoosh"), 0.f, .38f, .72f, .48f);
+		Slice(B, TEXT("holy"), .09f, 1.35f, .8f, .51f);
+		Slice(B, TEXT("ice"), .18f, 1.18f, .52f, .48f);
+		Slice(B, TEXT("buff"), .21f, 1.56f, .62f, .66f);
+	}, .59f);
 
 	return Out;
 }
@@ -410,7 +435,9 @@ void USFAudioComponent::Play(FName Id, float Volume, float PitchJitter)
 	if (!Data || Data->Num() == 0 || !GetWorld()) return;
 
 	const double Now = FPlatformTime::Seconds();
-	if (const double* Last = LastPlayed.Find(Id); Last && Now - *Last < .03) return;
+	const double Interval = Id == TEXT("menu_move") ? .065 : (Id == TEXT("menu_denied") ? .18 : .03);
+	if (const double* Last = LastPlayed.Find(Id); Last && Now - *Last < Interval) return;
+	if (Id == TEXT("levelup") && Now >= DuckUntil) DuckMusic(.48f, 1.25f);
 	LastPlayed.Add(Id, Now);
 
 	USoundWaveProcedural* W = MakeWave();
@@ -451,3 +478,33 @@ void USFAudioComponent::TickComponent(float DeltaTime, ELevelTick TickType, FAct
 	Duck = FMath::FInterpTo(Duck, DuckTarget, RealDt, 4.f);
 	if (MusicComp) MusicComp->SetVolumeMultiplier(FMath::Max(.0001f, MusicVolume * Duck * (bMusic ? 1.f : 0.f)));
 }
+
+#if WITH_DEV_AUTOMATION_TESTS
+#include "Misc/AutomationTest.h"
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSFCueTest, "Splatfall.Audio.Interface",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FSFCueTest::RunTest(const FString&)
+{
+	const TMap<FName, TArray<uint8>> Clips = RenderEffects();
+	for (const TCHAR* Key : {TEXT("menu_move"), TEXT("menu_open"), TEXT("menu_confirm"), TEXT("menu_cancel"),
+		TEXT("menu_denied"), TEXT("turn_ally"), TEXT("turn_enemy"), TEXT("levelup")})
+	{
+		const TArray<uint8>* Bytes = Clips.Find(FName(Key));
+		if (!Bytes || Bytes->Num() < 2 || Bytes->Num() % 2 != 0)
+		{
+			AddError(FString::Printf(TEXT("Missing or malformed cue %s"), Key));
+			continue;
+		}
+		const int16* Samples = reinterpret_cast<const int16*>(Bytes->GetData());
+		const int32 Count = Bytes->Num() / 2;
+		int32 Peak = 0;
+		for (int32 i = 0; i < Count; ++i) Peak = FMath::Max(Peak, FMath::Abs(int32(Samples[i])));
+		TestTrue(FString::Printf(TEXT("%s audible with headroom"), Key), Peak > 1000 && Peak < 30000);
+		TestTrue(FString::Printf(TEXT("%s ends cleanly"), Key), Samples[Count - 1] == 0);
+		AddInfo(FString::Printf(TEXT("%s: %d ms, peak %d"), Key, Count * 1000 / SR, Peak));
+	}
+	return !HasAnyErrors();
+}
+#endif

@@ -333,7 +333,7 @@ void ASFBattleManager::Advance()
 	{
 		if (SceneAge < .6f) return;
 		if (GI) GI->bShowTitle = false;
-		Sfx(TEXT("menu_confirm"));
+		Sfx(TEXT("menu_open"));
 		StartStory(false);
 	}
 	else if (State == ESFState::Story)
@@ -1363,6 +1363,7 @@ void ASFBattleManager::FaceToward(const FVector2D& WorldDir)
 		const float Dot = FVector2D(D.X, D.Y) | WorldDir.GetSafeNormal();
 		if (Dot > BestDot) { BestDot = Dot; Best = i; }
 	}
+	if (Best != FacingIdx) Sfx(TEXT("menu_move"), .75f);
 	FacingIdx = Best;
 	const FIntPoint D = FacingDir(FacingIdx);
 	UnitActors[Active]->SetFacing(D.X, D.Y);
@@ -1371,6 +1372,7 @@ void ASFBattleManager::FaceToward(const FVector2D& WorldDir)
 void ASFBattleManager::FacingRotate(int32 Delta)
 {
 	if (State != ESFState::SelectFacing) return;
+	Sfx(TEXT("menu_move"), .75f);
 	FacingIdx = ((FacingIdx + Delta) % 4 + 4) % 4;
 	const FIntPoint D = FacingDir(FacingIdx);
 	UnitActors[Active]->SetFacing(D.X, D.Y);
@@ -1379,6 +1381,7 @@ void ASFBattleManager::FacingRotate(int32 Delta)
 void ASFBattleManager::ConfirmFacing()
 {
 	if (State != ESFState::SelectFacing) return;
+	Sfx(TEXT("menu_confirm"));
 	bFacingChosen = true;
 	FinishTurn();
 }
@@ -1727,6 +1730,7 @@ void ASFBattleManager::ClickTile(int32 X, int32 Z)
 	{
 		const std::vector<sf::Step> Path = Battle.PathTo(U, X, Z);
 		if (Path.empty()) return;
+		Sfx(TEXT("menu_confirm"), .8f);
 		MoveWithTerrain(Active, Path);
 		MoveSet.Reset();
 		MovePreview = FSFMovePreview();
@@ -1748,11 +1752,13 @@ void ASFBattleManager::ClickTile(int32 X, int32 Z)
 		AfterAnim = [this]() { AfterPlayerAction(); };
 		if (ASFCameraPawn* Cam = CameraPawn()) Cam->FocusOn(TileTop(X, Z));
 	}
+	else if (State == ESFState::SelectMove || State == ESFState::SelectTarget) Sfx(TEXT("menu_denied"));
 }
 
 void ASFBattleManager::MenuSelect(int32 Index)
 {
-	if (State != ESFState::Menu || !Menu.IsValidIndex(Index) || !Menu[Index].bEnabled) return;
+	if (State != ESFState::Menu || !Menu.IsValidIndex(Index)) return;
+	if (!Menu[Index].bEnabled) { Sfx(TEXT("menu_denied")); return; }
 	MenuSel = Index;
 	MenuConfirm();
 }
@@ -1781,11 +1787,13 @@ void ASFBattleManager::MenuHover(int32 Index)
 
 void ASFBattleManager::MenuConfirm()
 {
-	if (State == ESFState::SelectFacing) { Sfx(TEXT("menu_confirm")); ConfirmFacing(); return; }
+	if (State == ESFState::SelectFacing) { ConfirmFacing(); return; }
 	if (State == ESFState::Menu && bStatus) { Sfx(TEXT("menu_cancel")); bStatus = false; return; }
-	if (State != ESFState::Menu || !Menu.IsValidIndex(MenuSel) || !Menu[MenuSel].bEnabled) return;
-	Sfx(TEXT("menu_confirm"));
+	if (State != ESFState::Menu || !Menu.IsValidIndex(MenuSel)) return;
+	if (!Menu[MenuSel].bEnabled) { Sfx(TEXT("menu_denied")); return; }
 	const FString A = Menu[MenuSel].Action;
+	const bool bOpensPanel = A == TEXT("act") || A == TEXT("skills") || A == TEXT("status");
+	Sfx(bOpensPanel ? FName(TEXT("menu_open")) : FName(TEXT("menu_confirm")));
 	if (A == TEXT("move")) BeginMove();
 	else if (A == TEXT("act")) OpenAct();
 	else if (A == TEXT("wait")) BeginFacing();
@@ -1797,7 +1805,7 @@ void ASFBattleManager::MenuConfirm()
 
 void ASFBattleManager::MenuWait()
 {
-	if (State == ESFState::Menu) BeginFacing();
+	if (State == ESFState::Menu) { Sfx(TEXT("menu_confirm")); BeginFacing(); }
 	else if (State == ESFState::SelectFacing) ConfirmFacing();
 }
 
