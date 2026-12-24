@@ -3,6 +3,7 @@
 #include "Engine/StaticMesh.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "NiagaraSystem.h"
+#include "NiagaraComponent.h"
 #include "NiagaraFunctionLibrary.h"
 
 #include "Camera/PlayerCameraManager.h"
@@ -760,6 +761,41 @@ void PaintImpact(USFSplatComponent& Pool, const FString& Skill, int32 Rank,
 		}
 	}
 }
+}
+
+float FSFSpellFX::SquareFire(const FSFFxCast& C, float Size, TFunction<void(int32)> Land, TFunction<bool()> Impact)
+{
+	const FVector Start = FVector(C.Hand(C.Target))*100. + FVector(0,0,10);
+	const FVector End = FVector(C.Target)*100.+FVector(0,0,24);
+	auto Spawn = [this,Size](bool Windup,FVector Pos) -> UNiagaraComponent* {
+		const FString Name = Windup ? TEXT("NS_Spell_Fire_FireballWindup") : TEXT("NS_Spell_Fire_Fireball");
+		auto* Sys = LoadObject<UNiagaraSystem>(nullptr,*(TEXT("/Game/Splatfall/VFX/Fireball/")+Name+TEXT(".")+Name));
+		if (!Sys || FParse::Param(FCommandLine::Get(),TEXT("FXNoParticles"))) return nullptr;
+		auto* NC = UNiagaraFunctionLibrary::SpawnSystemAtLocation(Owner,Sys,Pos,FRotator::ZeroRotator,
+			FVector::OneVector,true,false,ENCPoolMethod::AutoRelease,true);
+		if (NC)
+		{
+			NC->SetVariableFloat(TEXT("User.TileSize"),Size);
+			NC->SetVariableFloat(TEXT("User.Density"),Scalability::GetQualityLevels().EffectsQuality<2 ? .5f : 1.f);
+			NC->SetSystemFixedBounds(FBox(FVector(-Size),FVector(Size)));
+			NC->Activate(true);
+		}
+		return NC;
+	};
+	At(.35f,[this,Spawn,Start,End,Size] {
+		TWeakObjectPtr<UNiagaraComponent> Ball = Spawn(true,Start);
+		During(.45f,.3f,[Ball,Start,End,Size](float K,float) {
+			if (Ball.IsValid() && Ball->IsActive())
+				Ball->SetWorldLocation(FMath::Lerp(Start,End,K)+FVector(0,0,1.8f*Size*K*(1.f-K)));
+		});
+	});
+	At(1.1f,[Spawn,End,Impact,Land,Count=C.Hits.Num()] {
+		// Gameplay and terrain still land when Niagara is disabled or culled.
+		if (!Impact()) return;
+		Spawn(false,End);
+		for (int32 I=0; I<Count; ++I) Land(I);
+	});
+	return 1.8f;
 }
 
 float FSFSpellFX::Play(const FSFFxCast& C, TFunction<void(int32)> Land)

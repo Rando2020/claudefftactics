@@ -158,6 +158,11 @@ void ASFBattleManager::BeginPlay()
 		OpenLab();
 		if (Lab.Active) return;
 	}
+	if (FParse::Param(FCommandLine::Get(), TEXT("FireballCombatTest")))
+	{
+		TestCombatFireball();
+		return;
+	}
 	// Exercise the real preparation controls without entering combat or saving to disk.
 	if (FParse::Param(FCommandLine::Get(), TEXT("JobPreview")))
 	{
@@ -1053,8 +1058,77 @@ void ASFBattleManager::BuildFieldLayers()
 	}
 }
 
+void ASFBattleManager::PreviewFire(const sf::Battle& Board, const std::vector<sf::Step>& Area)
+{
+	FireArea.Reset();
+	FireNotches.Reset();
+	for (const auto& Cell : Area)
+	{
+		const int32 Key = sf::Battle::Key(Cell.x, Cell.z);
+		FireArea.Add(Key);
+		if (Board.CanPaint(Cell.x, Cell.z, sf::Field::Fire) && Board.FieldAt(Cell.x, Cell.z) != sf::Field::Ice)
+			FireNotches.Add(Key);
+	}
+	DrawFire();
+}
+
+void ASFBattleManager::LandFire()
+{
+	bFireCasting = false;
+	FirePeak = .3f;
+	DrawFire();
+}
+
+void ASFBattleManager::DrawFire()
+{
+	const sf::Battle* Board = &Battle;
+#if !UE_BUILD_SHIPPING
+	if (LabFireBoard) Board = LabFireBoard.Get();
+#endif
+	TSet<int32> Visible = FireArea;
+	for (int32 Z = 0; Z < sf::D; ++Z)
+		for (int32 X = 0; X < sf::W; ++X)
+			if (Board->tiles[Z][X].fireball && Board->FieldAt(X,Z) == sf::Field::Fire)
+				Visible.Add(sf::Battle::Key(X,Z));
+
+	auto* Mesh = FireTiles.Get();
+	if (!Mesh && Visible.Num())
+	{
+		auto* Mat = LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Splatfall/VFX/Fireball/M_VFX_FireballTile1.M_VFX_FireballTile1"));
+		if (!Mat) return;
+		Mesh = NewObject<UInstancedStaticMeshComponent>(this);
+		Mesh->SetStaticMesh(LoadObject<UStaticMesh>(nullptr,TEXT("/Engine/BasicShapes/Plane.Plane")));
+		Mesh->SetMaterial(0,Mat);
+		Mesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		Mesh->SetCastShadow(false);
+		Mesh->SetNumCustomDataFloats(4);
+		Mesh->RegisterComponent();
+		FireTiles = Mesh;
+	}
+	if (!Mesh) return;
+	const bool Reuse = Mesh->GetInstanceCount() == Visible.Num();
+	if (!Reuse) Mesh->ClearInstances();
+	int32 Index = 0;
+	for (int32 Key : Visible)
+	{
+		const int32 X = Key % sf::W, Z = Key / sf::W;
+		const auto& Tile = Board->tiles[Z][X];
+		const bool Area = FireArea.Contains(Key);
+		const FTransform Pose(FRotator::ZeroRotator,TileTop(X,Z)+FVector(0,0,1),FVector(.98f*TileSize/100.f));
+		const int32 I = Index++;
+		if (Reuse) Mesh->UpdateInstanceTransform(I,Pose,true,false,true);
+		else Mesh->AddInstance(Pose,true);
+		Mesh->SetCustomDataValue(I,0,Area && FirePeak <= 0.f ? 1.f : 0.f);
+		Mesh->SetCustomDataValue(I,1,FireNotches.Contains(Key) ? 1.f : 0.f);
+		Mesh->SetCustomDataValue(I,2,Tile.fireball ? float(Tile.fieldTurns) : 0.f);
+		Mesh->SetCustomDataValue(I,3,Area ? FirePeak/.3f : 0.f);
+	}
+	Mesh->MarkRenderStateDirty();
+}
+
 void ASFBattleManager::SyncFields(bool bFromSpell, int32 HitX, int32 HitZ)
 {
+	DrawFire();
 	RefreshScore(Audio.Get(), Battle);
 	if (FieldTarget.Num() != 3 * sf::W * sf::D) return;
 	const int32 N = sf::W * sf::D;
@@ -1063,7 +1137,7 @@ void ASFBattleManager::SyncFields(bool bFromSpell, int32 HitX, int32 HitZ)
 		{
 			const sf::Tile& T = Battle.tiles[Z][X];
 			const int32 K = sf::Battle::Key(X, Z);
-			const int32 Want = FieldLayer(T.field);
+			const int32 Want = T.fireball ? -1 : FieldLayer(T.field);
 			// fields thin out over their last couple of turns, so you can see one is about to wear off
 			const float Str = T.fieldTurns >= 3 ? 1.f : .5f + .17f * T.fieldTurns;
 			for (int32 L = 0; L < 3; ++L)
@@ -1892,6 +1966,7 @@ void ASFBattleManager::UpdateTargetHint()
 			else if (bIce && Ground.water) ++Crossings;
 			else ++Painted;
 		}
+		if (Painted && Targeting.id == "fireball") Line += TEXT("  3x3 / 2 unit turns");
 		if (Painted) Line += FString::Printf(TEXT("  %s %d"), bFire ? TEXT("ignites") : bIce ? TEXT("freezes") : TEXT("blesses"), Painted);
 		if (Crossings) Line += FString::Printf(TEXT("  freezes %d water"), Crossings);
 		if (Melts) Line += FString::Printf(TEXT("  %s %d"), bFire ? TEXT("melts") : TEXT("extinguishes"), Melts);
@@ -1995,7 +2070,7 @@ void ASFBattleManager::ExecuteAttack(int32 CasterIdx, const sf::Resolved& Ab, in
 				if (M > 0 && M <= AoeR) Fx.AoeTiles.Add(FVector3f(TileTop(X, Z) / 100.f));
 			}
 	}
-	if (!Fx.Art.IsEmpty())
+	if (Ab.id == "fireball" || !Fx.Art.IsEmpty())
 	{
 		Fx.AoeTiles.Reset();
 		for (const sf::Step& Cell : Battle.AoeTiles(Ab,Tx,Tz))
@@ -2025,6 +2100,12 @@ void ASFBattleManager::ExecuteAttack(int32 CasterIdx, const sf::Resolved& Ab, in
 
 	if (Fx.Id==TEXT("runeblade"))
 		Fx.Art = Ab.burn ? TEXT("flameedge") : Ab.slow ? TEXT("frostedge") : TEXT("edge");
+	const bool Fireball = Ab.id == "fireball";
+	if (Fireball)
+	{
+		bFireCasting = true;
+		PreviewFire(Battle, Battle.AoeTiles(Ab,Tx,Tz));
+	}
 	const sf::ActionResult R = Battle.Perform(C, Ab, Tx, Tz);
 	if (!R.combo.empty())
 	{
@@ -2115,12 +2196,19 @@ void ASFBattleManager::ExecuteAttack(int32 CasterIdx, const sf::Resolved& Ab, in
 		}
 		if (Deaths.Contains(H.unit)) After(.12f, [this, U = H.unit]() { DissolveUnit(U); });
 	};
-	const float Duration = SpellFX.Play(Fx, Land);
-	if (Fx.Lv >= 3)
+	const float Duration = Fireball ? SpellFX.SquareFire(Fx, TileSize, Land,
+		[this, Tx, Tz, Impact, GroundOnly = Hits.IsEmpty(), Changed = !R.fields.empty()] {
+			LandFire();
+			if (Changed) SyncFields(true, Tx, Tz);
+			if (Changed) Sfx(TEXT("terrain"), GroundOnly ? .85f : .44f);
+			if (GroundOnly) Sfx(Impact, .78f);
+			return true;
+		}) : SpellFX.Play(Fx, Land);
+	if (!Fireball && Fx.Lv >= 3)
 		if (ASFCameraPawn* Cam = CameraPawn())
 			Cam->FrameSkill(FVector(Fx.CasterChest()) * 100., FVector(Fx.Target) * 100. + FVector(0,0,55), Duration);
 	// the ground takes the paint as the spell lands
-	if (!R.fields.empty()) After(Duration * .5f, [this, Impact, Tx, Tz, bGroundOnly = Hits.IsEmpty()]() {
+	if (!Fireball && !R.fields.empty()) After(Duration * .5f, [this, Impact, Tx, Tz, bGroundOnly = Hits.IsEmpty()]() {
 		SyncFields(true, Tx, Tz);
 		Sfx(TEXT("terrain"), bGroundOnly ? .85f : .44f);
 		if (bGroundOnly && !Impact.IsNone()) Sfx(Impact, .78f);
@@ -2378,7 +2466,14 @@ void ASFBattleManager::RefreshHighlights()
 	};
 	for (int32 K : MoveSet) Slab(0, K, 2.f);
 	for (int32 K : RangeSet) if (!AoeSet.Contains(K)) Slab(1, K, 2.f);
-	for (int32 K : AoeSet) Slab(2, K, 2.5f);
+	const bool AimFire = State == ESFState::SelectTarget && Targeting.id == "fireball" && !AoeSet.IsEmpty();
+	if (!bFireCasting && FirePeak <= 0.f)
+	{
+		if (AimFire) PreviewFire(Battle, Battle.AoeTiles(Targeting,HoverX,HoverZ));
+		else if (!FireArea.IsEmpty()) PreviewFire(Battle, {});
+	}
+	if (!AimFire || !FireTiles.IsValid())
+		for (int32 K : AoeSet) Slab(2, K, 2.5f);
 	if (sf::Battle::InBounds(HoverX, HoverZ) && State != ESFState::Animating) Slab(3, sf::Battle::Key(HoverX, HoverZ), 3.f);
 	auto Dot = [this](int32 Layer, int32 K) {
 		const FVector Top = TileTop(K % sf::W, K / sf::W);
@@ -2395,6 +2490,12 @@ void ASFBattleManager::Tick(float DeltaSeconds)
 	ReactionAge += DeltaSeconds;
 	CutInAge += DeltaSeconds;
 	BannerAge += DeltaSeconds;
+	if (FirePeak > 0.f)
+	{
+		FirePeak = FMath::Max(0.f, FirePeak - DeltaSeconds);
+		if (FirePeak == 0.f) { FireArea.Reset(); FireNotches.Reset(); }
+		DrawFire();
+	}
 	SpellFX.Tick(DeltaSeconds);
 	TickFields(DeltaSeconds);
 	SceneAge += DeltaSeconds;

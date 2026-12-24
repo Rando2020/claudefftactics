@@ -43,6 +43,16 @@ void ASFBattleManager::OpenLab()
 
 void ASFBattleManager::TickLab(float Dt)
 {
+	if (LabFireBoard && !bFireCasting && LabFireAge < sf::FIREBALL_TURNS)
+	{
+		auto* PC = GetWorld()->GetFirstPlayerController();
+		if ((PC && PC->WasInputKeyJustPressed(EKeys::N)) || (Lab.Record && Lab.Clock >= 2.f + LabFireAge * .55f))
+		{
+			LabFireBoard->AgeFields();
+			++LabFireAge;
+			DrawFire();
+		}
+	}
 	if (Lab.Playing)
 	{
 		Lab.Clock += Dt;
@@ -94,6 +104,7 @@ void ASFBattleManager::TickLab(float Dt)
 			UnitActors[I]->SetShown(false);
 		}
 		if (auto* Cam = CameraPawn()) Cam->FocusOn(FVector::ZeroVector);
+		LabFireBoard.Reset();
 		SyncFields(false);
 		FieldStr = FieldTarget;
 		bFieldsDirty = true;
@@ -165,6 +176,7 @@ void ASFBattleManager::CastLab()
 			Fx.LineCoords.Add(FIntPoint(X, Fx.Tz));
 			Fx.LineTiles.Add(FVector3f(TileTop(X,Fx.Tz) / 100.));
 		}
+	LabFireBoard.Reset();
 	SyncFields(false);
 	const int32 Cells = sf::W * sf::D;
 	if (Lab.Surface && FieldTarget.Num() == 3 * Cells)
@@ -173,6 +185,23 @@ void ASFBattleManager::CastLab()
 			for (int32 X = Fx.Tx - 2; X <= Fx.Tx + 2; ++X)
 				for (int32 Layer = 0; Layer < 3; ++Layer)
 					FieldTarget[Layer * Cells + sf::Battle::Key(X,Z)] = Layer + 1 == Lab.Surface ? 1.f : 0.f;
+	}
+	const bool Fireball = Id == TEXT("fireball");
+	if (Fireball)
+	{
+		LabFireBoard = MakeShared<sf::Battle>(Battle);
+		LabFireBoard->units.clear();
+		LabFireAge = 0;
+		const auto Spell = Battle.AbFor(Battle.units[Source], "fireball");
+		const auto Area = Battle.AoeTiles(Spell,Fx.Tx,Fx.Tz);
+		for (const auto& Cell : Area)
+		{
+			auto& Tile = LabFireBoard->tiles[Cell.z][Cell.x];
+			if (Lab.Surface) Tile.field = Lab.Surface == 1 ? sf::Field::Fire : Lab.Surface == 2 ? sf::Field::Ice : sf::Field::Holy;
+		}
+		for (float& Strength : FieldTarget) Strength = 0.f;
+		bFireCasting = true;
+		PreviewFire(*LabFireBoard,Area);
 	}
 	FieldStr = FieldTarget;
 	bFieldsDirty = true;
@@ -234,7 +263,7 @@ void ASFBattleManager::CastLab()
 		const FString File = FString::Printf(TEXT("Lab_%s_R%d_"), *Id, Lab.Rank);
 		After(.6f,[File]{ FScreenshotRequest::RequestScreenshot(File + TEXT(".png"),false,true); });
 	}
-	const float Length = SpellFX.Play(Fx, [this](int32 Index)
+	auto OnHit = [this](int32 Index)
 	{
 		if (Index < 0 || Index >= Lab.Expected || Lab.Landed.Contains(Index)) ++Lab.Failures;
 		Lab.Landed.Add(Index);
@@ -244,16 +273,84 @@ void ASFBattleManager::CastLab()
 			const FString File = FString::Printf(TEXT("Lab_%s_R%d_"), *Lab.Ids[Lab.Pick], Lab.Rank);
 			After(.16f, [File] { FScreenshotRequest::RequestScreenshot(File + TEXT(".png"), false, true); });
 		}
-	});
+	};
+	const float Length = Fireball ? SpellFX.SquareFire(Fx,TileSize,OnHit,[this] {
+		for (int32 Key : FireArea)
+		{
+			const int32 X = Key % sf::W, Z = Key / sf::W;
+			LabFireBoard->Paint(X,Z,sf::Field::Fire,sf::FIREBALL_TURNS,2,sf::Team::Player);
+			LabFireBoard->tiles[Z][X].fireball = LabFireBoard->FieldAt(X,Z) == sf::Field::Fire;
+		}
+		LandFire();
+		return true;
+	}) : SpellFX.Play(Fx,OnHit);
 	Lab.Peak = Lab.Frames = Lab.StageFrame = 0;
 	Lab.MaxMs = Lab.SumMs = 0.;
 	Lab.LastFrame = FPlatformTime::Seconds();
 	Lab.Clock = 0.f;
-	Lab.Duration = Length;
+	Lab.Duration = Fireball ? 2.55f : Length;
 	Lab.Hold = Length + 1.6f;
 	if (auto* Cam = CameraPawn())
 	{
 		Cam->FocusOn((Origin + Aim) * .5);
-		if (Lab.Cinema && Fx.Lv == 3) Cam->FrameSkill(Origin + FVector(0,0,65), Aim + FVector(0,0,55), Length);
+		if (!Fireball && Lab.Cinema && Fx.Lv == 3) Cam->FrameSkill(Origin + FVector(0,0,65), Aim + FVector(0,0,55), Length);
 	}
+}
+
+// Development-only fixture. Use normal targeting and combat resolution without saving a campaign.
+void ASFBattleManager::TestCombatFireball()
+{
+	Battle.rng.seed(42);
+	Active = 1;
+	auto Place = [this](int32 Index, int32 X, int32 Z) {
+		auto& Unit = Battle.units[Index];
+		Unit.x = X;
+		Unit.z = Z;
+		UnitActors[Index]->SetActorLocation(TileTop(X,Z));
+		UnitActors[Index]->SetFacing(Index == Active ? 1 : -1,0);
+	};
+	Place(Active,2,9);
+	Place(3,4,10);
+	Place(4,6,8);
+	Place(5,5,9);
+	for (auto& ActorRef : UnitActors) ActorRef->SetShown(true);
+	if (auto* Cam = CameraPawn()) Cam->FocusOn(TileTop(4,9));
+	const int32 Before = Battle.units[Active].mp;
+	BeginTarget("fireball",1);
+	HoverTile(5,9);
+	const bool Aim = FireArea.Num() == 9 && FireNotches.Num() == 9 && Preview.Others == 2;
+	auto Shot = [](const TCHAR* File) {
+		if (FParse::Param(FCommandLine::Get(),TEXT("FXCapture")))
+			FScreenshotRequest::RequestScreenshot(FString(File),false,false);
+	};
+	After(.85f,[this,Shot] { HoverTile(5,9); Shot(TEXT("Combat_Aim.png")); });
+	After(1.2f,[this,Before,Aim,Shot] {
+		HoverTile(5,9);
+		ClickTile(5,9);
+		const bool CastOK = Aim && bFireCasting && Battle.units[Active].mp == Before - 10;
+		After(.95f,[Shot] { Shot(TEXT("Combat_Flight.png")); });
+		After(1.20f,[Shot] { Shot(TEXT("Combat_Impact.png")); });
+		const auto Two = MakeShared<bool>(false);
+		After(1.65f,[this,Shot,Two] {
+			Battle.EndTurn(Battle.units[Active],false,true);
+			SyncFields(false);
+			*Two = Battle.tiles[9][5].fieldTurns == 2 && FireTiles.IsValid() && FireTiles->GetInstanceCount() == 9;
+			Shot(TEXT("Combat_Two.png"));
+		});
+		After(2.1f,[this,Shot] {
+			Battle.EndTurn(Battle.units[3],false,false);
+			SyncFields(false);
+			Shot(TEXT("Combat_One.png"));
+		});
+		After(2.6f,[this,Shot,CastOK,Two] {
+			const bool One = Battle.tiles[9][5].fieldTurns == 1 && FireTiles.IsValid() && FireTiles->GetInstanceCount() == 9;
+			Battle.EndTurn(Battle.units[4],false,false);
+			SyncFields(false);
+			Shot(TEXT("Combat_Expired.png"));
+			const bool Pass = CastOK && *Two && One && !bFireCasting && Battle.FieldAt(5,9) == sf::Field::None &&
+				FireTiles->GetInstanceCount() == 0 && Results.Dealt > 0;
+			UE_LOG(LogTemp,Display,TEXT("FireballCombat cast=%d twoTurns=%d oneTurn=%d damage=%d passed=%d"),int32(CastOK),int32(*Two),int32(One),Results.Dealt,int32(Pass));
+			After(.3f,[Pass] { FPlatformMisc::RequestExitWithStatus(false,Pass ? 0 : 1); });
+		});
+	});
 }

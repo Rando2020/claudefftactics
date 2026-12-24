@@ -106,7 +106,7 @@ static void TestAbilities()
 	}
 	EXPECT(m.job.jp == 40 && b.AbFor(m,"cinder").burn == 3 && b.AbFor(m,"rime").slow == 2 && b.AbFor(m,"fulgur").range == 7, "variant costs and effects");
 	Resolved f3 = b.AbFor(m, "fireball");
-	EXPECT(f3.lv == 3 && f3.aoe == 2, "Lv3 widens the blast");
+	EXPECT(f3.lv == 3 && f3.aoe == 1 && f3.burn == 3, "Lv3 strengthens unit burn without widening the square");
 	m.mp = 12;
 	Resolved low = b.AbFor(m, "fireball");
 	EXPECT(low.lv == 1 && low.maxLv == 3, "falls back to an affordable level");
@@ -218,8 +218,51 @@ static bool Has(const std::vector<Step>& v, int x, int z)
 	return false;
 }
 
+static void TestFireballSquare()
+{
+	for (int rank = 1; rank <= 3; ++rank)
+	{
+		Battle b = FlatBoard();
+		Unit& mage = U(b, "Seren");
+		Unit& foe = U(b, "Snik");
+		Put(mage, 2, 5);
+		Put(foe, 6, 6);
+		mage.job.learned["fireball"] = rank;
+		const auto spell = b.AbFor(mage, "fireball", rank);
+		EXPECT(spell.lv == rank && b.AoeTiles(spell, 5, 5).size() == 9, "all ranks cover nine tiles");
+		EXPECT(b.AoeTiles(spell, 0, 5).size() == 6 && b.AoeTiles(spell, W-1, D-1).size() == 4, "square clips at edges");
+		EXPECT(b.AoeTiles(spell, -1, 0).empty(), "invalid center has no area");
+		const auto targets = b.Affected(spell, mage, 5, 5);
+		EXPECT(targets.size() == 1 && targets.front() == foe.id, "diagonal unit is targeted once");
+		auto result = b.Perform(mage, spell, 5, 5);
+		EXPECT(result.hits.size() == 1 && result.fields.size() == 9, "square resolves all nine cells");
+		const Tile& tile = b.tiles[6][6];
+		EXPECT(tile.fireball && tile.fieldTurns == 2 && b.FieldAt(7,5) == Field::None, "exact fire boundary");
+		b.EndTurn(mage, false, true);
+		EXPECT(tile.fieldTurns == 2, "casting does not consume the first burn turn");
+		b.EndTurn(foe, false, false);
+		EXPECT(tile.fieldTurns == 1, "one unit turn remains");
+		b.EndTurn(mage, false, false);
+		EXPECT(tile.field == Field::None && !tile.fireball, "second full turn clears marker and fire");
+	}
+}
+
 static void TestFieldsPainting()
 {
+	{
+		Battle board = FlatBoard();
+		Unit& caster = U(board, "Seren");
+		Put(caster, 2, 5);
+		const auto spell = board.AbFor(caster, "fireball");
+		board.Perform(caster, spell, 5, 5);
+		board.AgeFields();
+		board.Perform(caster, spell, 6, 5);
+		EXPECT(board.tiles[5][4].fieldTurns == 1 && board.tiles[5][5].fieldTurns == 2, "only overlapping tiles refresh");
+		board.EndTurn(caster, false, true);
+		EXPECT(board.FieldAt(4,5) == Field::None && board.tiles[5][5].fieldTurns == 2, "old and new footprints age independently");
+		board.Paint(5,5,Field::Ice,ICE_TURNS,0,Team::Enemy);
+		EXPECT(!board.tiles[5][5].fireball && board.FieldAt(5,5) == Field::None, "ice clears Fireball residue immediately");
+	}
 	Battle b = FlatBoard();
 	Unit& m = U(b, "Seren");
 	Put(m, 2, 2);
@@ -230,10 +273,10 @@ static void TestFieldsPainting()
 	const int mp0 = m.mp;
 	const ActionResult r = b.Perform(m, f, 5, 2);
 	EXPECT(r.hits.empty() && m.mp == mp0 - f.mp, "casting at the ground spends MP without hits");
-	EXPECT(r.fields.size() == 3, "Fireball skips the water and its sandy shore");
+	EXPECT(r.fields.size() == 5, "Fireball skips the water and its sandy shore");
 	EXPECT(b.FieldAt(5, 2) == Field::None && b.FieldAt(4, 2) == Field::Fire && b.FieldAt(5, 1) == Field::Fire, "fire on the blast");
 	EXPECT(b.FieldAt(5, 3) == Field::None, "open water rejects fire");
-	EXPECT(b.tiles[2][4].fieldTurns == FIRE_TURNS && b.tiles[2][4].fieldPower >= 2, "fire has a duration and power");
+	EXPECT(b.tiles[2][4].fieldTurns == FIREBALL_TURNS && b.tiles[2][4].fieldPower >= 2, "fire has a duration and power");
 	for (const FieldChange& c : r.fields) EXPECT(c.before == Field::None && c.after == Field::Fire, "change records before/after");
 
 	// Firebomb leaves a single burning tile
@@ -1228,6 +1271,7 @@ int main()
 	TestWhiteMastery();
 	TestKnightPaths();
 	TestStatusesAndTurns();
+	TestFireballSquare();
 	TestFieldsPainting();
 	TestCrossings();
 	TestFireDamage();

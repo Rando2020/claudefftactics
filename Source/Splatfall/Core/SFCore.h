@@ -27,6 +27,7 @@ enum class Field { None, Fire, Ice, Holy };
 
 // How long each field lasts, in unit turns (7 units on the board = about one round).
 constexpr int FIRE_TURNS = 8;
+constexpr int FIREBALL_TURNS = 2;
 constexpr int BOMB_FIRE_TURNS = 5;
 constexpr int ICE_TURNS = 12;
 constexpr int HOLY_TURNS = 12;
@@ -43,6 +44,8 @@ struct Tile
 	bool tree = false;
 	bool crystal = false;
 	Field field = Field::None;
+	bool fireball = false;
+	int freshCaster = -1; // skip only the casting unit's current EndTurn
 	int fieldTurns = 0;            // unit turns left
 	int fieldPower = 0;            // fire damage or holy heal
 	Team fieldTeam = Team::Player; // holy: whose side it blesses
@@ -329,7 +332,7 @@ public:
 	// Paints one tile, applying the interactions (fire melts ice, ice puts out fire, holy resists both).
 	// Returns true and fills Out if the tile changed.
 	bool Paint(int x, int z, Field f, int turns, int power, Team team, FieldChange* out = nullptr);
-	std::vector<FieldChange> AgeFields(); // one unit turn passes; returns fields that wore off
+	std::vector<FieldChange> AgeFields(int endingUnit = -1); // one unit turn passes; returns fields that wore off
 
 	// abilities
 	int SpellLv(const Unit& u, const std::string& id) const;

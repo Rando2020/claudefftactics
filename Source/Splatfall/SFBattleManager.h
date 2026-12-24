@@ -319,6 +319,20 @@ private:
 	void FieldBurst(int32 X, int32 Z, int32 Layer, bool bSteam);
 
 	sf::Battle Battle;
+
+	// One instance per cell for targeting, landing and residual fire.
+	TWeakObjectPtr<UInstancedStaticMeshComponent> FireTiles;
+	TSet<int32> FireArea, FireNotches;
+	bool bFireCasting = false;
+	float FirePeak = 0.f;
+	void PreviewFire(const sf::Battle& Board, const std::vector<sf::Step>& Area);
+	void DrawFire();
+	void LandFire();
+#if !UE_BUILD_SHIPPING
+	TSharedPtr<sf::Battle> LabFireBoard;
+	int32 LabFireAge = 0;
+	void TestCombatFireball();
+#endif
 	ESFState State = ESFState::Intro;
 	int32 Active = -1;
 	bool bMoved = false, bActed = false;
