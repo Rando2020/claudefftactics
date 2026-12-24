@@ -354,8 +354,8 @@ static TWeakObjectPtr<UMaterialInterface> CachedPuppet;
 static const TCHAR* RingPackage = TEXT("/Game/Splatfall/Materials/M_UnitRing1");
 static const TCHAR* RingObject = TEXT("/Game/Splatfall/Materials/M_UnitRing1.M_UnitRing1");
 static TWeakObjectPtr<UMaterialInterface> CachedRing;
-static const TCHAR* PixelPackage = TEXT("/Game/Splatfall/Materials/PP_InkScenery1");
-static const TCHAR* PixelObject = TEXT("/Game/Splatfall/Materials/PP_InkScenery1.PP_InkScenery1");
+static const TCHAR* PixelPackage = TEXT("/Game/Splatfall/Materials/PP_InkScenery2");
+static const TCHAR* PixelObject = TEXT("/Game/Splatfall/Materials/PP_InkScenery2.PP_InkScenery2");
 static TWeakObjectPtr<UMaterialInterface> CachedPixel;
 static const TCHAR* FacePackage = TEXT("/Game/Splatfall/UI/FF_Marcellus");
 static const TCHAR* FontPackage = TEXT("/Game/Splatfall/UI/F_Marcellus");
@@ -1058,55 +1058,45 @@ static UMaterial* BuildUnitMaterial(UObject* Outer, FName Name, EObjectFlags Fla
 	return M;
 }
 
-// HD-2D scenery: anything in custom stencil 1 (the units) is redrawn as chunky sprite pixels with a one-pixel ink outline,
-// the way Final Fantasy Resonance turns its 3D models into pixel art. Runs after tonemapping so the pixels stay crisp.
+// Painted scenery: anything in custom stencil 1 (trees, rocks, crystals) gets ink where the light turns sharply and a soft
+// outline around its silhouette. Line width follows the screen height, so 1080p and 4K look the same, only finer.
 static const TCHAR* PixelHLSL = TEXT(R"HLSL(
-// Scenery as pixel art, after a pixel-art diorama recipe: grade, a gated ordered dither, a limited palette, interior
-// ink lines where the light changes sharply, and a one-pixel outline around the silhouette.
 float2 vs = View.ViewSizeAndInvSize.xy;
-float B = max(1.0, round(Block * vs.y / 1080.0));
 float2 p = UV * vs;
-float2 cell = (floor(p / B) + 0.5) * B;
+float W = max(1.0, vs.y / 1080.0);
 float3 here = SceneTextureLookup(ViewportUVToSceneTextureUV(UV, 14), 14, false).rgb;
 
 #define SF_STENCIL(c) SceneTextureLookup(ViewportUVToSceneTextureUV((c) / vs, 25), 25, false).r
 #define SF_UNIT(c) (SF_STENCIL(c) > 0.5 && SceneTextureLookup(ViewportUVToSceneTextureUV((c) / vs, 13), 13, false).r <= SceneTextureLookup(ViewportUVToSceneTextureUV((c) / vs, 1), 1, false).r + 4.0)
 #define SF_COL(c) SceneTextureLookup(ViewportUVToSceneTextureUV((c) / vs, 14), 14, false).rgb
 #define SF_LUMA(c) dot(c, float3(0.299, 0.587, 0.114))
-if (SF_UNIT(cell))
+if (SF_UNIT(p))
 {
-	float3 col = SF_COL(cell);
+	float3 col = here;
 	float l = SF_LUMA(col);
-	// grade before quantising, or the snap flattens everything to mid tones
 	col = saturate((lerp(l.xxx, col, 1.07) - 0.5) * 1.03 + 0.5);
 	l = SF_LUMA(col);
-
-	// how sharply the light changes to the neighbouring sprite pixels (only those on the same sprite)
+	// how sharply the light changes nearby, on the same piece of scenery
 	float e = 0.0;
-	float2 o[4] = {float2(B, 0), float2(-B, 0), float2(0, B), float2(0, -B)};
-	for (int k = 0; k < 4; ++k)
-		if (SF_UNIT(cell + o[k])) e = max(e, abs(SF_LUMA(SF_COL(cell + o[k])) - l));
-
-	// ordered dither, strongest where the tone is changing so flat areas stay clean
-	const float bay[16] = {0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5};
-	int2 q = int2(fmod(floor(p / B), 4.0));
-	float d = bay[q.y * 4 + q.x] / 16.0 - 0.47;
-	col += d * Dither * (0.012 + 0.05 * smoothstep(0.004, 0.055, e));
-
-	col = floor(col * Levels + 0.5) / Levels;
+	for (int k = 0; k < 8; ++k)
+	{
+		float t = k * 0.7853982;
+		float2 c = p + float2(cos(t), sin(t)) * W;
+		if (SF_UNIT(c)) e = max(e, abs(SF_LUMA(SF_COL(c)) - l));
+	}
 	float ink = smoothstep(0.2, 0.42, pow(e, 0.4545)) * InkAmt;
 	return lerp(col, float3(0.085, 0.082, 0.076), 0.62 * ink);
 }
-// a soft ink line around the silhouette, about as thick as the characters' outline
 if (Outline > 0.5)
 {
+	// two rings of samples: how many land on scenery fades the line out instead of cutting it into steps
 	float R = max(1.0, vs.y / 720.0), hit = 0.0;
-	for (int a = 0; a < 8; ++a)
+	for (int a = 0; a < 16; ++a)
 	{
-		float t = a * 0.7853982;
-		if (SF_UNIT(cell + float2(cos(t), sin(t)) * R)) hit += 1.0;
+		float t = a * 0.3926991;
+		if (SF_UNIT(p + float2(cos(t), sin(t)) * R * (a % 2 ? 1.2 : 0.65))) hit += 1.0;
 	}
-	if (hit > 0.0) return lerp(here, here * 0.12 + float3(0.02, 0.015, 0.02), saturate(hit / 3.0));
+	if (hit > 0.0) return lerp(here, here * 0.12 + float3(0.02, 0.015, 0.02), smoothstep(0.0, 5.0, hit));
 }
 return here;
 )HLSL");
@@ -1137,10 +1127,7 @@ static UMaterial* BuildPixelUnits(UObject* Outer, FName Name, EObjectFlags Flags
 	};
 	auto* Screen = AddExpr<UMaterialExpressionScreenPosition>(M);
 	AddIn(TEXT("UV"), Screen, 0);
-	AddIn(TEXT("Block"), Scalar(TEXT("Block"), 1.f));
-	AddIn(TEXT("Levels"), Scalar(TEXT("Levels"), 64.f));
 	AddIn(TEXT("Outline"), Scalar(TEXT("Outline"), 1.f));
-	AddIn(TEXT("Dither"), Scalar(TEXT("Dither"), 1.f));
 	AddIn(TEXT("InkAmt"), Scalar(TEXT("InkAmt"), 1.f));
 	// reference each scene texture once so the material binds them for the lookups above
 	const ESceneTextureId Ids[4] = {PPI_PostProcessInput0, PPI_CustomStencil, PPI_CustomDepth, PPI_SceneDepth};
@@ -1250,7 +1237,7 @@ UMaterialInterface* PixelUnits()
 	if (CachedPixel.IsValid()) return CachedPixel.Get();
 	UMaterialInterface* M = LoadObject<UMaterialInterface>(nullptr, PixelObject, nullptr, LOAD_NoWarn | LOAD_Quiet);
 #if WITH_EDITOR
-	if (!M) M = BuildPixelUnits(GetTransientPackage(), TEXT("PP_InkScenery1_Transient"), RF_Transient);
+	if (!M) M = BuildPixelUnits(GetTransientPackage(), TEXT("PP_InkScenery2_Transient"), RF_Transient);
 #endif
 	CachedPixel = M;
 	return M;
@@ -1315,7 +1302,7 @@ void EnsureAssets()
 	{
 		UPackage* Pkg = CreatePackage(PixelPackage);
 		Pkg->FullyLoad();
-		UMaterial* M = BuildPixelUnits(Pkg, TEXT("PP_InkScenery1"), RF_Public | RF_Standalone);
+		UMaterial* M = BuildPixelUnits(Pkg, TEXT("PP_InkScenery2"), RF_Public | RF_Standalone);
 		SaveAsset(Pkg, M);
 	}
 	// the UI serif: built from RawAssets/Fonts/Marcellus-Regular.ttf (SIL Open Font License) when it's there
