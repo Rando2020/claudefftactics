@@ -2,6 +2,8 @@
 #include "SFAudio.h"
 
 #include "CanvasItem.h"
+#include "GameFramework/PlayerController.h"
+#include "InputCoreTypes.h"
 #include "Components/SceneCaptureComponent2D.h"
 #include "Engine/Canvas.h"
 #include "Engine/Engine.h"
@@ -59,12 +61,12 @@ UTexture2D* PaintedPortrait(const FString& Name)
 	return T;
 }
 // Ability icons: RawAssets/Icons/<ability id>.png (painted, so smooth filtering).
-UTexture2D* PaintedIcon(const FString& Id)
+UTexture2D* PanelArt(const FString& Id)
 {
 	static TMap<FString, TStrongObjectPtr<UTexture2D>> Cache;
 	if (const TStrongObjectPtr<UTexture2D>* Found = Cache.Find(Id)) return Found->Get();
 	UTexture2D* T = nullptr;
-	const FString File = FPaths::ProjectDir() / TEXT("RawAssets/Icons") / (Id + TEXT(".png"));
+	const FString File = FPaths::ProjectDir() / TEXT("RawAssets") / (Id + TEXT(".png"));
 	if (FPaths::FileExists(File)) T = FImageUtils::ImportFileAsTexture2D(File);
 	if (T)
 	{
@@ -73,6 +75,17 @@ UTexture2D* PaintedIcon(const FString& Id)
 	}
 	Cache.Add(Id, TStrongObjectPtr<UTexture2D>(T));
 	return T;
+}
+UTexture2D* PaintedIcon(const FString& Id, int32 Rank)
+{
+	const FString Base = TEXT("Icons/") + Id;
+	if (Rank >= 2 && (Id == TEXT("fireball") || Id == TEXT("frost") || Id == TEXT("chain")))
+	{
+		if (UTexture2D* Ranked = PanelArt(Base + (Rank == 2 ? TEXT("_2") : TEXT("_3")))) return Ranked;
+	}
+	if (UTexture2D* Icon = PanelArt(Base)) return Icon;
+	const FString Family = HudStr(sf::ElementFX(TCHAR_TO_UTF8(*Id)));
+	return Family == Id ? nullptr : PanelArt(TEXT("Icons/") + Family);
 }
 bool GFlipPortrait = false; // enemies in the right-hand panel face inward
 
@@ -284,7 +297,13 @@ void ASFHUD::Portrait(int32 UnitIdx, float X, float Y, float W, float H)
 	const sf::Unit& U = M->GetBattle().units[UnitIdx];
 	const FLinearColor Cc = ClassColor(U.cls);
 	FadeV(X, Y, W, H, WithA(Cc * .55f, 1.f), WithA(Cc * .16f, 1.f));
-	if (UTexture2D* Art = PaintedPortrait(HudStr(U.name)))
+	const FString UnitName = HudStr(U.name);
+	UTexture2D* Art = nullptr;
+	const TCHAR* Mood = M->GetState() == ESFState::Story ? TEXT("_talk") :
+		U.hp * 3 <= U.hpMax ? TEXT("_hurt") : nullptr;
+	if (Mood) Art = PanelArt(TEXT("Portraits/Expressions/") + UnitName + Mood);
+	if (!Art) Art = PaintedPortrait(UnitName);
+	if (Art)
 	{
 		// crop to the plate: small plates zoom in on the face, big ones show the whole bust
 		const float TexAsp = static_cast<float>(Art->GetSizeX()) / FMath::Max(1, Art->GetSizeY());
@@ -504,6 +523,22 @@ void ASFHUD::DrawHUD()
 
 	DrawKeys(M);
 	DrawBanner(M);
+	if (M->CutInAge < .76f && !M->IsStatusOpen())
+	{
+		if (UTexture2D* Strip = PanelArt(TEXT("CutIns/") + M->CutInUnit))
+		{
+			const float T = M->CutInAge;
+			const float Opacity = FMath::Clamp(FMath::Min(T / .09f, (.76f - T) / .16f), 0.f, 1.f);
+			const float W = FMath::Min(SW, SH * 1.42f);
+			const float H = W * Strip->GetSizeY() / Strip->GetSizeX();
+			const float X = (SW - W) * .5f + W * .09f * (T < .3f ? -1.f : 1.f) * (1.f - Opacity);
+			const float Y = SH * .13f;
+			DrawRect(WithA(Ink, .48f * Opacity), X, Y - 4*s, W, H + 10*s);
+			DrawTexture(Strip, X, Y, W, H, 0, 0, 1, 1, WithA(FLinearColor::White, Opacity));
+			DrawRect(WithA(Gold, Opacity), X, Y, W, 2*s);
+			DrawRect(WithA(Gold, Opacity), X, Y + H, W, 2*s);
+		}
+	}
 }
 
 // ------------------------------------------------------------------ overhead numbers and bars, damage numbers
@@ -680,6 +715,18 @@ void ASFHUD::DrawUnitPanel(ASFBattleManager* M, int32 UnitIdx, float X, float Y,
 	GFlipPortrait = bMirror;
 	Portrait(UnitIdx, PortX, Y - 22.f * s, PortW, H + 22.f * s);
 	GFlipPortrait = false;
+	if (bMirror && U.name == "Grub" && !M->GetPreview().bValid)
+	{
+		TxtRight(TEXT("Shift   View outfit"), X + W, Y - 52*s, Sans(), 18*s, Parch);
+		if (GetOwningPlayerController() && GetOwningPlayerController()->IsInputKeyDown(EKeys::LeftShift))
+		{
+			if (UTexture2D* Sheet = PanelArt(TEXT("Concepts/grub_turnaround")))
+			{
+				DrawRect(GoldDeep, X + W - 486*s, Y - 390*s, 486*s, 326*s);
+				DrawTexture(Sheet, X + W - 483*s, Y - 387*s, 480*s, 320*s, 0, 0, 1, 1);
+			}
+		}
+	}
 	Outlined(U.team == sf::Team::Player ? TEXT("Ally") : TEXT("Enemy"), PortX + 10.f * s, Y + H - 36.f * s, Sans(), 26.f * s, Team);
 
 	const float CX = bMirror ? X + 18.f * s : X + PortW + 22.f * s; // content left edge
@@ -796,10 +843,10 @@ void ASFHUD::DrawCommandMenu(ASFBattleManager* M)
 		const FLinearColor C = E.bEnabled ? Parch : Grey;
 		// the ability's icon, when its art exists
 		float LabelX = X + 30.f * s;
-		const FString IconId = E.Action.StartsWith(TEXT("ab:")) ? HudStr(sf::ElementFX(TCHAR_TO_UTF8(*E.Action.Mid(3)))) : E.Action == TEXT("attack") ? FString(TEXT("attack")) : FString();
+		const FString IconId = E.Action.StartsWith(TEXT("ab:")) ? E.Action.Mid(3) : E.Action.StartsWith(TEXT("buy:")) ? E.Action.Mid(4) : E.Action == TEXT("attack") ? FString(TEXT("attack")) : FString();
 		if (!IconId.IsEmpty())
 		{
-			if (UTexture2D* Ic = PaintedIcon(IconId))
+			if (UTexture2D* Ic = PaintedIcon(IconId, E.Lv))
 			{
 				const float Is = RowH - 12.f * s;
 				DrawTexture(Ic, X + 24.f * s, Ry + 6.f * s, Is, Is, 0.f, 0.f, 1.f, 1.f, E.bEnabled ? FLinearColor::White : FLinearColor(.38f, .38f, .38f, 1.f), BLEND_Translucent);
@@ -865,7 +912,7 @@ void ASFHUD::DrawStatus(ASFBattleManager* M)
 		if (sf::Battlefield(Id)) { if (B.SpellLv(U,Id)) ++ArtCount; continue; }
 		const sf::Resolved R = B.AbFor(U, Id);
 		if (!R.lv) continue;
-		if (UTexture2D* Ic = PaintedIcon(HudStr(sf::ElementFX(Id)))) DrawTexture(Ic, X + 40.f * s, Ry, 28.f * s, 28.f * s, 0.f, 0.f, 1.f, 1.f, FLinearColor::White, BLEND_Translucent);
+		if (UTexture2D* Ic = PaintedIcon(HudStr(Id), R.lv)) DrawTexture(Ic, X + 40.f * s, Ry, 28.f * s, 28.f * s, 0.f, 0.f, 1.f, 1.f, FLinearColor::White, BLEND_Translucent);
 		Txt(HudStr(R.name), X + 76.f * s, Ry, Sf, 24.f * s, Parch);
 		for (int32 p = 0; p < 3; ++p) Diamond(X + 300.f * s + p * 18.f * s, Ry + 13.f * s, 6.f * s, p < R.lv ? Gold : p < R.maxLv ? FLinearColor(.5f, .48f, .42f, 1.f) : FLinearColor(.25f, .24f, .22f, .6f));
 		Ry += (U.spells.size() > 3 ? 27.f : 32.f) * s;
@@ -1018,6 +1065,13 @@ void ASFHUD::DrawStory(ASFBattleManager* M)
 	UFont* Sf = Serif();
 	const sf::Stage& St = M->GetStage();
 
+	if (UTexture2D* Vista = PanelArt(TEXT("Backdrops/") + FString(UTF8_TO_TCHAR(St.id))))
+	{
+		const float H = SW * Vista->GetSizeY() / Vista->GetSizeX();
+		DrawTexture(Vista, 0, 0, SW, H, 0, 0, 1, 1);
+		FadeV(0, H * .68f, SW, H * .32f, WithA(Ink, 0.f), WithA(Ink, .78f));
+		FadeV(0, H, SW, SH * .15f, WithA(Ink, .78f), WithA(Ink, 0.f));
+	}
 	// chapter heading, top left
 	FadeH(0.f, 34.f * s, 720.f * s, 92.f * s, Ink, .8f, 0.f);
 	Txt(FString(UTF8_TO_TCHAR(St.chapter)), 60.f * s, 40.f * s, Sans(), 22.f * s, Gold);
@@ -1085,6 +1139,25 @@ void ASFHUD::DrawResults(ASFBattleManager* M)
 	const sf::Stage& St = M->GetStage();
 	const float CX = SW * .5f;
 	float Y = SH * .16f;
+	if (UTexture2D* Vista = PanelArt(TEXT("Backdrops/") + FString(UTF8_TO_TCHAR(St.id))))
+	{
+		const float H = SW * Vista->GetSizeY() / Vista->GetSizeX();
+		DrawTexture(Vista, 0, 0, SW, H, 0, 0, 1, 1, WithA(FLinearColor::White, .32f * A));
+	}
+	const float PW = FMath::Min(192*s, FMath::Max(0.f, CX - 395*s));
+	int32 Slot = 0;
+	for (const sf::Unit& Unit : M->GetBattle().units)
+	{
+		if ((Unit.team == sf::Team::Player) != R.bVictory || Slot >= 4 || PW < 70*s) continue;
+		const FString Key = TEXT("Portraits/Expressions/") + HudStr(Unit.name) + TEXT("_win");
+		if (UTexture2D* Face = PanelArt(Key))
+		{
+			const float X = Slot % 2 ? CX + 360*s : CX - 360*s - PW;
+			const float H = PW * Face->GetSizeY() / Face->GetSizeX();
+			DrawTexture(Face, X, SH*.31f + (Slot/2)*260*s, PW, H, 0, 0, 1, 1, WithA(FLinearColor::White, A));
+			++Slot;
+		}
+	}
 	const FString Head = R.bEnding ? TEXT("THE END") : R.bVictory ? TEXT("VICTORY") : TEXT("DEFEAT");
 	TxtCenter(Head, CX, Y, Sf, 110.f * s, WithA(R.bVictory ? Gold : Foe, A));
 	Y += 140.f * s;

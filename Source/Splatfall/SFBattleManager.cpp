@@ -346,6 +346,7 @@ void ASFBattleManager::ShowResults(bool bVictory)
 	Results.Fallen = 0;
 	for (const sf::Unit& U : Battle.units)
 		if (U.team == sf::Team::Player && !U.alive) ++Results.Fallen;
+	CutInAge = 99.f;
 	BannerAge = 99.f;
 	State = ESFState::Results;
 	SceneAge = 0.f;
@@ -1579,6 +1580,13 @@ void ASFBattleManager::Execute(int32 CasterIdx, const sf::Resolved& Ab, int32 Tx
 	Fx.Lv = Ab.lv;
 	Fx.Aoe = Ab.aoe;
 	Fx.CasterClass = ToF(C.cls);
+	// No extra turn delay. Reserve the overlay for finishers and signature moves.
+	if (Ab.lv >= 3 || Ab.id == "leap" || Ab.id == "chain" || Ab.id == "sanctuary" ||
+		Ab.id == "bomb" || Ab.id == "slam" || Ab.id == "hex")
+	{
+		CutInUnit = ToF(C.name);
+		CutInAge = 0.f;
+	}
 	Fx.CasterFeet = FVector3f(CA->GetActorLocation() / 100.f);
 	Fx.CasterH = CA->GetHeight() / 100.f;
 	Fx.Cx = C.x;
@@ -1955,6 +1963,7 @@ void ASFBattleManager::RefreshHighlights()
 void ASFBattleManager::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
+	CutInAge += DeltaSeconds;
 	BannerAge += DeltaSeconds;
 	SpellFX.Tick(DeltaSeconds);
 	TickFields(DeltaSeconds);
