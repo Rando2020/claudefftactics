@@ -318,6 +318,7 @@ void ASFBattleManager::ShowResults(bool bVictory)
 	Results.Fallen = 0;
 	for (const sf::Unit& U : Battle.units)
 		if (U.team == sf::Team::Player && !U.alive) ++Results.Fallen;
+	CutInAge = 99.f;
 	if (bVictory)
 		for (const std::string& Id : GetStage().loot) Results.Loot.Add(ToF(Id));
 	BannerAge = 99.f;
@@ -544,7 +545,7 @@ void ASFBattleManager::RunTour()
 	};
 	After(18.f, [this, Close] { for (int32 i = 0; i < UnitActors.Num(); ++i) UnitActors[i]->SetFacing(i % 2, 1 - i % 2); Close(0, .42f); });
 	Shot(19.5f, TEXT("08_close"));
-	After(20.f, [this] { UnitActors[0]->Lunge(UnitActors[0]->GetActorLocation() + FVector(0, 100, 0)); UnitActors[1]->Cast(1.f, true); UnitActors[2]->Cast(1.f, false); });
+	After(20.f, [this] { UnitActors[0]->Lunge(UnitActors[0]->GetActorLocation() + FVector(0, 100, 0)); UnitActors[1]->Cast(1.f, true); UnitActors[2]->Cast(1.f, false); CutInUnit = TEXT("Aldric"); CutInAge = 0.f; });
 	Shot(20.2f, TEXT("09_action_a"));
 	Shot(20.42f, TEXT("09_action_b"));
 	Shot(20.75f, TEXT("09_action_c"));
@@ -552,6 +553,8 @@ void ASFBattleManager::RunTour()
 	Shot(23.5f, TEXT("10_enemy"));
 	After(24.f, [this, Close] { UnitActors[0]->SetMood(true, false); Close(0, 1.f); if (ASFCameraPawn* Cam = CameraPawn()) Cam->RotateStep(2); });
 	Shot(26.f, TEXT("10_behind"));
+	After(26.5f, [this] { ShowResults(true); });
+	Shot(29.f, TEXT("11_results"));
 #endif
 }
 
@@ -1777,6 +1780,13 @@ void ASFBattleManager::Execute(int32 CasterIdx, const sf::Resolved& Ab, int32 Tx
 	Fx.Lv = sf::Ultimate(Ab.id) ? 3 : Ab.lv;
 	Fx.Aoe = Ab.aoe;
 	Fx.CasterClass = ToF(C.cls);
+	// No extra turn delay. Reserve the overlay for finishers and signature moves.
+	if (Fx.Lv >= 3 || Ab.id == "leap" || Ab.id == "chain" || Ab.id == "sanctuary" ||
+		Ab.id == "bomb" || Ab.id == "slam" || Ab.id == "hex")
+	{
+		CutInUnit = ToF(C.name);
+		CutInAge = 0.f;
+	}
 	Fx.CasterFeet = FVector3f(CA->GetActorLocation() / 100.f);
 	Fx.CasterH = CA->GetHeight() / 100.f;
 	Fx.Cx = C.x;
@@ -2175,6 +2185,7 @@ void ASFBattleManager::RefreshHighlights()
 void ASFBattleManager::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
+	CutInAge += DeltaSeconds;
 	BannerAge += DeltaSeconds;
 	SpellFX.Tick(DeltaSeconds);
 	TickFields(DeltaSeconds);

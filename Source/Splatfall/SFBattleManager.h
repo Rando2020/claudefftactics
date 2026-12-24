@@ -248,6 +248,8 @@ public:
 	const TArray<FSFFloater>& GetFloaters() const { return Floaters; }
 	const FString& GetBanner() const { return Banner; }
 	const FString& GetBannerSub() const { return BannerSub; }
+	FString CutInUnit;
+	float CutInAge = 99.f;
 	float GetBannerAge() const { return BannerAge; }
 	const TArray<FString>& GetLog() const { return LogLines; }
 	FVector UnitWorld(int32 Idx) const;

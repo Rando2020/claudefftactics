@@ -1,5 +1,7 @@
 #include "SFArt.h"
 
+#include "Core/SFCore.h"
+
 #include "Engine/Texture2D.h"
 #include "ImageCore.h"
 #include "ImageUtils.h"
@@ -23,6 +25,15 @@ UTexture2D* Load(const FString& RelPath, bool bPixelArt)
 	}
 	Cache.Add(RelPath, TStrongObjectPtr<UTexture2D>(T));
 	return T;
+}
+
+UTexture2D* AbilityIcon(const FString& Id, int32 Rank)
+{
+	if (Rank >= 2)
+		if (UTexture2D* Ranked = Icon(Id + (Rank == 2 ? TEXT("_2") : TEXT("_3")))) return Ranked;
+	if (UTexture2D* Own = Icon(Id)) return Own;
+	const FString Family = ToStr(sf::ElementFX(TCHAR_TO_UTF8(*Id)));
+	return Family == Id ? nullptr : Icon(Family);
 }
 
 UTexture2D* WithMips(const FString& Name, const FImage& Img)

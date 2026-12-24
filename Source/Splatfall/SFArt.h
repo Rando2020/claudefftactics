@@ -40,6 +40,8 @@ UTexture2D* Load(const FString& RelPath, bool bPixelArt); // null if the file is
 inline UTexture2D* Portrait(const FString& Name) { return Load(TEXT("Portraits/") + Name, true); }
 inline UTexture2D* FullPortrait(const FString& Name) { return Load(TEXT("Portraits_full/") + Name, false); }
 inline UTexture2D* Icon(const FString& Id) { return Load(TEXT("Icons/") + Id, false); }
+inline UTexture2D* Panel(const FString& RelPath) { return Load(RelPath, false); } // any painting, by its path under RawAssets
+UTexture2D* AbilityIcon(const FString& Id, int32 Rank); // its own icon (_2 and _3 for higher ranks), else its element's
 inline UTexture2D* ItemIcon(const FString& Id) { return Load(TEXT("Icons/Items/") + Id, false); }
 
 // The status page's idle figures: RawAssets/Figures/<class>.png, 4 x 2 frames, from Tools/build_puppets.py.
