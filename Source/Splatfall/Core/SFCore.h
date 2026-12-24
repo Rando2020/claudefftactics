@@ -172,6 +172,47 @@ struct AIPlan
 	float value = 0.f;
 };
 
+// ------------------------------------------------------------------ campaign
+// One battle of the campaign: its map, who stands where, terrain already painted on it, and the story around it.
+constexpr int LASTING = 999; // fieldTurns for terrain that's part of the map (a frozen lake, a consecrated altar)
+
+struct StageUnit
+{
+	const char* name;
+	const char* cls;
+	Team team;
+	int x, z;
+	int bonus = 0; // tougher enemies: +6 HP, +1 PA/MA per point
+};
+struct StagePaint
+{
+	int x, z;
+	Field field;
+	int turns, power;
+	Team team = Team::Enemy;
+};
+struct StoryLine
+{
+	const char* speaker; // a unit name (shows its portrait) or "" for narration
+	const char* text;
+};
+struct Stage
+{
+	const char* id;
+	const char* title;   // "Ember Ridge"
+	const char* chapter; // "Chapter 1"
+	const char* goal;    // one line shown before the fight
+	const char* map[D];  // heights 0-9, 'w' water
+	std::vector<std::pair<int, int>> trees, crystals;
+	std::vector<StageUnit> units;
+	std::vector<StagePaint> paint;
+	std::vector<StoryLine> intro, outro;
+};
+const std::vector<Stage>& Stages();
+
+// Spell experience the party carries from one battle to the next: unit name -> ability id -> uses.
+using PartyXP = std::map<std::string, std::map<std::string, int>>;
+
 const std::map<std::string, Ability>& Abilities();
 extern const int LV_AT[3];
 
@@ -183,6 +224,9 @@ public:
 	std::mt19937 rng;
 
 	static Battle Demo(uint32_t seed = 1234);
+	// A campaign battle. Party spell levels carry over through Xp when given.
+	static Battle FromStage(const Stage& s, uint32_t seed, const PartyXP* xp = nullptr);
+	PartyXP CollectXP() const; // the player side's spell experience, to carry into the next battle
 
 	// queries
 	static bool InBounds(int x, int z) { return x >= 0 && z >= 0 && x < W && z < D; }

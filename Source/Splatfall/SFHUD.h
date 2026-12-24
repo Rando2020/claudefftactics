@@ -54,6 +54,11 @@ private:
 	void DrawBubble(ASFBattleManager* M);
 	void DrawKeys(ASFBattleManager* M);
 	void DrawBanner(ASFBattleManager* M);
+	// campaign scenes
+	void DrawTitle(ASFBattleManager* M);
+	void DrawStory(ASFBattleManager* M);
+	void DrawResults(ASFBattleManager* M);
+	TArray<FString> Wrap(const FString& Str, UFont* Font, float Px, float MaxW);
 
 	// live portraits: one small scene capture, refreshed round-robin
 	void UpdatePortraits(ASFBattleManager* M);

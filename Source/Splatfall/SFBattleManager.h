@@ -19,6 +19,9 @@ class APostProcessVolume;
 UENUM(BlueprintType)
 enum class ESFState : uint8
 {
+	Title,   // title screen over the first board
+	Story,   // a story beat before or after a battle
+	Results, // the score after a battle (or the ending)
 	Intro,
 	TurnStart,
 	Menu,
@@ -71,6 +74,17 @@ enum class ESFTerrain : uint8
 	Sand,
 	Water,
 	Count
+};
+
+// How the last battle went, for the results screen.
+struct FSFResults
+{
+	bool bVictory = false;
+	bool bEnding = false; // the last chapter is done
+	int32 Turns = 0;      // party turns taken
+	int32 Dealt = 0, Taken = 0, Healed = 0;
+	int32 Fallen = 0;     // party members knocked out
+	TArray<FString> LevelUps;
 };
 
 struct FSFFloater
@@ -130,6 +144,20 @@ public:
 
 	void ToggleMusic();
 
+	// ---- campaign flow: title, story beats, results
+	bool InScene() const { return State == ESFState::Title || State == ESFState::Story || State == ESFState::Results; }
+	void Advance();   // click / Enter on a scene
+	void SkipScene(); // Esc: skip the rest of a story beat
+	const sf::Stage& GetStage() const;
+	int32 GetStageIndex() const { return StageIndex; }
+	int32 GetStageCount() const;
+	bool StoryIsOutro() const { return bOutro; }
+	const sf::StoryLine* GetStoryLine() const;
+	int32 GetStoryIndex() const { return StoryIdx; }
+	float GetSceneAge() const { return SceneAge; }
+	int32 SpeakerUnit() const; // unit index of the current line's speaker, -1 for narration
+	const FSFResults& GetResults() const { return Results; }
+
 	// ---- input (from ASFPlayerController)
 	void HoverTile(int32 X, int32 Z);
 	void ClickTile(int32 X, int32 Z);
@@ -178,6 +206,12 @@ public:
 	bool UnitVisible(int32 Idx) const;
 
 private:
+	void StartStory(bool bInOutro);
+	void BeginBattle();
+	void ShowResults(bool bVictory);
+	void ReloadForNextBattle();
+	class USFGameInstance* Campaign() const;
+
 	void BuildBoard();
 	void SpawnUnits();
 	void SpawnLightingRig();
@@ -231,6 +265,12 @@ private:
 	bool bFacingChosen = false;
 	FSFPreview Preview;
 	FSFMovePreview MovePreview;
+	int32 StageIndex = 0;
+	bool bOutro = false;
+	int32 StoryIdx = 0;
+	float SceneAge = 0.f;   // time on the current scene / line (typewriter)
+	bool bReloading = false;
+	FSFResults Results;
 	TArray<int32> PathKeys, PathFireKeys; // move preview dots
 	TArray<float> FieldStr, FieldTarget;   // 3 layers (fire, ice, holy) x W x D, what the board shows
 	bool bFieldsDirty = false;

@@ -159,39 +159,44 @@ const std::map<std::string, Ability>& Abilities()
 }
 
 // ------------------------------------------------------------------ setup
-Battle Battle::Demo(uint32_t seed)
+namespace
+{
+struct RosterEntry
+{
+	const char* name;
+	const char* cls;
+	Team team;
+	int x, z, bonus;
+};
+
+Battle BuildBattle(uint32_t seed, const char* const* rows, const std::vector<std::pair<int, int>>& trees, const std::vector<std::pair<int, int>>& crystals,
+	const std::vector<RosterEntry>& roster)
 {
 	Battle b;
 	b.rng.seed(seed);
 	for (int z = 0; z < D; ++z)
-	{
 		for (int x = 0; x < W; ++x)
 		{
 			Tile& t = b.tiles[z][x];
 			t.x = x;
 			t.z = z;
-			const char c = MAP[z][x];
+			const char c = rows[z][x];
 			t.water = (c == 'w');
 			t.h = t.water ? 0 : (c - '0');
 			t.blocked = t.water;
 		}
-	}
-	for (const auto& tr : TREES)
+	for (const auto& tr : trees)
 	{
-		b.tiles[tr[1]][tr[0]].blocked = true;
-		b.tiles[tr[1]][tr[0]].tree = true;
+		b.tiles[tr.second][tr.first].blocked = true;
+		b.tiles[tr.second][tr.first].tree = true;
 	}
-	b.tiles[CRYSTAL[1]][CRYSTAL[0]].blocked = true;
-	b.tiles[CRYSTAL[1]][CRYSTAL[0]].crystal = true;
-
-	struct R { const char* name; const char* cls; Team team; int x, z; };
-	const R roster[] = {
-		{"Aldric", "knight", Team::Player, 4, 4}, {"Seren", "mage", Team::Player, 3, 2}, {"Lys", "cleric", Team::Player, 2, 3},
-		{"Snik", "goblin", Team::Enemy, 7, 8}, {"Grub", "goblin", Team::Enemy, 9, 7}, {"Morg", "brute", Team::Enemy, 8, 10},
-		{"Vael", "hexer", Team::Enemy, 10, 9},
-	};
+	for (const auto& cr : crystals)
+	{
+		b.tiles[cr.second][cr.first].blocked = true;
+		b.tiles[cr.second][cr.first].crystal = true;
+	}
 	int id = 0;
-	for (const R& r : roster)
+	for (const RosterEntry& r : roster)
 	{
 		const ClassDef& c = Classes().at(r.cls);
 		Unit u;
@@ -202,9 +207,11 @@ Battle Battle::Demo(uint32_t seed)
 		u.team = r.team;
 		u.x = r.x;
 		u.z = r.z;
-		u.hp = u.hpMax = c.hp;
+		u.hp = u.hpMax = c.hp + 6 * r.bonus;
 		u.mp = u.mpMax = c.mp;
-		u.pa = c.pa; u.ma = c.ma; u.def = c.def; u.mdef = c.mdef;
+		u.pa = c.pa + (c.pa > 0 ? r.bonus : 0);
+		u.ma = c.ma + (c.ma > 0 ? r.bonus : 0);
+		u.def = c.def; u.mdef = c.mdef;
 		u.spd = c.spd; u.move = c.move; u.jump = c.jump;
 		u.scale = c.scale;
 		u.spells = c.spells;
@@ -215,6 +222,172 @@ Battle Battle::Demo(uint32_t seed)
 		b.units.push_back(u);
 	}
 	return b;
+}
+} // namespace
+
+Battle Battle::Demo(uint32_t seed)
+{
+	std::vector<std::pair<int, int>> trees;
+	for (const auto& tr : TREES) trees.push_back({tr[0], tr[1]});
+	return BuildBattle(seed, MAP, trees, {{CRYSTAL[0], CRYSTAL[1]}},
+		{
+			{"Aldric", "knight", Team::Player, 4, 4, 0}, {"Seren", "mage", Team::Player, 3, 2, 0}, {"Lys", "cleric", Team::Player, 2, 3, 0},
+			{"Snik", "goblin", Team::Enemy, 7, 8, 0}, {"Grub", "goblin", Team::Enemy, 9, 7, 0}, {"Morg", "brute", Team::Enemy, 8, 10, 0},
+			{"Vael", "hexer", Team::Enemy, 10, 9, 0},
+		});
+}
+
+Battle Battle::FromStage(const Stage& s, uint32_t seed, const PartyXP* xp)
+{
+	std::vector<RosterEntry> roster;
+	for (const StageUnit& u : s.units) roster.push_back({u.name, u.cls, u.team, u.x, u.z, u.bonus});
+	Battle b = BuildBattle(seed, s.map, s.trees, s.crystals, roster);
+	for (const StagePaint& p : s.paint) b.Paint(p.x, p.z, p.field, p.turns, p.power, p.team);
+	if (xp)
+		for (Unit& u : b.units)
+		{
+			if (u.team != Team::Player) continue;
+			auto it = xp->find(u.name);
+			if (it != xp->end())
+				for (const auto& kv : it->second) u.xp[kv.first] = std::max(u.xp[kv.first], kv.second);
+		}
+	return b;
+}
+
+PartyXP Battle::CollectXP() const
+{
+	PartyXP out;
+	for (const Unit& u : units)
+		if (u.team == Team::Player) out[u.name] = u.xp;
+	return out;
+}
+
+// ------------------------------------------------------------------ the three battles of the vertical slice
+const std::vector<Stage>& Stages()
+{
+	static const std::vector<Stage> S = [] {
+	std::vector<Stage> V = {
+		{
+			"ember_ridge", "Ember Ridge", "Chapter 1", "Defeat the raiders. Burning ground hurts anyone who walks through it.",
+			{
+				"000111000000",
+				"001221100000",
+				"001222110000",
+				"000111110000",
+				"000000111000",
+				"00000112211w",
+				"0000112332ww",
+				"000011233210",
+				"000001122100",
+				"010000011100",
+				"121000000110",
+				"232100001221",
+			},
+			{{0, 4}, {10, 2}, {3, 8}, {7, 10}, {11, 8}},
+			{},
+			{
+				{"Aldric", "knight", Team::Player, 3, 2}, {"Seren", "mage", Team::Player, 1, 1}, {"Lys", "cleric", Team::Player, 2, 0},
+				{"Snik", "goblin", Team::Enemy, 8, 7}, {"Grub", "goblin", Team::Enemy, 10, 8}, {"Morg", "brute", Team::Enemy, 9, 10},
+			},
+			{
+				{4, 4, Field::Fire, 14, 4}, {5, 4, Field::Fire, 14, 4}, {6, 4, Field::Fire, 14, 4},
+				{3, 5, Field::Fire, 14, 4}, {4, 5, Field::Fire, 14, 4}, {5, 5, Field::Fire, 14, 4},
+			},
+			{
+				{"", "Where spells land, the ground remembers. Fire keeps burning. Frost stays frozen."},
+				{"Aldric", "Raiders torched the Hollow last night. Their tracks lead up Ember Ridge."},
+				{"Seren", "The brush they lit is still burning. Walk through it and you'll feel it."},
+				{"Lys", "Then we go around it, or we make it burn for us."},
+			},
+			{
+				{"Morg", "Morg... falls back... Vael waits at the Mere..."},
+				{"Aldric", "Vael. So someone is giving them orders."},
+			},
+		},
+		{
+			"frozen_mere", "Frozen Mere", "Chapter 2", "Defeat Vael's band. Ice slides you until something stops you. Fire melts it.",
+			{
+				"221100000112",
+				"321000000123",
+				"210000000012",
+				"210000000012",
+				"100000000001",
+				"100000000001",
+				"100000000001",
+				"210000000012",
+				"210000000012",
+				"321000000123",
+				"221100001122",
+				"222211112222",
+			},
+			{{0, 0}, {11, 11}, {0, 10}},
+			{{4, 3}, {7, 6}, {5, 8}, {8, 2}},
+			{
+				{"Aldric", "knight", Team::Player, 1, 5}, {"Seren", "mage", Team::Player, 0, 3}, {"Lys", "cleric", Team::Player, 1, 7},
+				{"Vael", "hexer", Team::Enemy, 11, 5}, {"Snik", "goblin", Team::Enemy, 10, 3, 1}, {"Grub", "goblin", Team::Enemy, 10, 8, 1},
+			},
+			{}, // the ice sheet is added below
+			{
+				{"Seren", "The Mere froze solid overnight. That isn't winter."},
+				{"Vael", "Come, then. Every step on my ice is a step you don't choose."},
+				{"Lys", "The crystals in the ice will stop a slide. Use them."},
+			},
+			{
+				{"Vael", "The chapel will finish what the ice could not."},
+				{"Aldric", "The Sunken Chapel. Then we end it there."},
+			},
+		},
+		{
+			"sunken_chapel", "Sunken Chapel", "Chapter 3", "Defeat Vael. Lys's Sanctuary can claim the altar's holy ground for your side.",
+			{
+				"110000000011",
+				"100000000001",
+				"000000000000",
+				"001100001100",
+				"001100001100",
+				"000000000000",
+				"000011110000",
+				"000122221000",
+				"001223322100",
+				"001233332100",
+				"001222222100",
+				"111111111111",
+			},
+			{{0, 5}, {11, 5}},
+			{{3, 3}, {8, 3}, {2, 9}, {9, 9}},
+			{
+				{"Aldric", "knight", Team::Player, 5, 1}, {"Seren", "mage", Team::Player, 4, 0}, {"Lys", "cleric", Team::Player, 7, 1},
+				{"Vael", "hexer", Team::Enemy, 5, 9, 1}, {"Morg", "brute", Team::Enemy, 6, 8},
+				{"Snik", "goblin", Team::Enemy, 3, 7}, {"Grub", "goblin", Team::Enemy, 8, 7},
+			},
+			{
+				{5, 8, Field::Holy, LASTING, 4}, {6, 8, Field::Holy, LASTING, 4},
+				{4, 9, Field::Holy, LASTING, 4}, {5, 9, Field::Holy, LASTING, 4}, {6, 9, Field::Holy, LASTING, 4}, {7, 9, Field::Holy, LASTING, 4},
+			},
+			{
+				{"Lys", "The altar is consecrated, but for them. Every turn they stand on it, they heal."},
+				{"Vael", "Holy ground answers to whoever claims it first."},
+				{"Lys", "Then I'll claim it back."},
+			},
+			{
+				{"Vael", "You... painted over it..."},
+				{"Seren", "The ground remembers. Now it remembers us."},
+				{"Aldric", "Back to the Hollow. They'll want to hear it's over."},
+			},
+		},
+	};
+	// the frozen lake: every low tile between the shores is ice that never thaws (fire can still melt it)
+	Stage& Mere = V[1];
+	for (int z = 0; z < D; ++z)
+		for (int x = 2; x <= 9; ++x)
+		{
+			const bool bRock = std::find(Mere.crystals.begin(), Mere.crystals.end(), std::make_pair(x, z)) != Mere.crystals.end()
+				|| std::find(Mere.trees.begin(), Mere.trees.end(), std::make_pair(x, z)) != Mere.trees.end();
+			if (Mere.map[z][x] == '0' && !bRock) Mere.paint.push_back({x, z, Field::Ice, LASTING, 0});
+		}
+	return V;
+	}();
+	return S;
 }
 
 Unit* Battle::UnitAt(int x, int z)

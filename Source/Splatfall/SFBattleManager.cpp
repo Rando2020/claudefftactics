@@ -20,6 +20,7 @@
 #include "Misc/ScopeExit.h"
 #include "SFAudio.h"
 #include "SFCameraPawn.h"
+#include "SFGameInstance.h"
 #include "SFSplatComponent.h"
 #include "SFUnitActor.h"
 #include "Splatfall.h"
@@ -87,7 +88,10 @@ ASFBattleManager::ASFBattleManager()
 void ASFBattleManager::BeginPlay()
 {
 	Super::BeginPlay();
-	Battle = sf::Battle::Demo(static_cast<uint32_t>(FMath::Rand()));
+	USFGameInstance* GI = Campaign();
+	StageIndex = GI ? FMath::Clamp(GI->StageIndex, 0, GetStageCount() - 1) : 0;
+	if (GI) GI->PartyXpAtStart = GI->PartyXp;
+	Battle = sf::Battle::FromStage(GetStage(), static_cast<uint32_t>(FMath::Rand()), GI ? &GI->PartyXp : nullptr);
 	if (bSpawnLightingRig) SpawnLightingRig();
 	BuildBoard();
 	SpawnUnits();
@@ -96,21 +100,151 @@ void ASFBattleManager::BeginPlay()
 	bFieldsDirty = true;
 	SpellFX.Init(this, Splats, PostVolume, [this](float A) { if (ASFCameraPawn* Cam = CameraPawn()) Cam->Shake(A); });
 
-	// every unit materialises out of a cloud of splats, like the web build's opening
-	for (int32 i = 0; i < UnitActors.Num(); ++i)
+	for (int32 i = 0; i < UnitActors.Num(); ++i) UnitActors[i]->SetShown(false);
+	if (GI && GI->bShowTitle)
 	{
-		UnitActors[i]->SetShown(false);
-		After(.35f + i * .14f, [this, i]() {
+		State = ESFState::Title;
+		SceneAge = 0.f;
+	}
+	else StartStory(false);
+}
+
+// ------------------------------------------------------------------ campaign flow
+USFGameInstance* ASFBattleManager::Campaign() const { return Cast<USFGameInstance>(UGameplayStatics::GetGameInstance(this)); }
+const sf::Stage& ASFBattleManager::GetStage() const { return sf::Stages()[FMath::Clamp(StageIndex, 0, GetStageCount() - 1)]; }
+int32 ASFBattleManager::GetStageCount() const { return static_cast<int32>(sf::Stages().size()); }
+
+const sf::StoryLine* ASFBattleManager::GetStoryLine() const
+{
+	const std::vector<sf::StoryLine>& Lines = bOutro ? GetStage().outro : GetStage().intro;
+	return State == ESFState::Story && StoryIdx >= 0 && StoryIdx < static_cast<int32>(Lines.size()) ? &Lines[StoryIdx] : nullptr;
+}
+
+int32 ASFBattleManager::SpeakerUnit() const
+{
+	const sf::StoryLine* L = GetStoryLine();
+	if (!L || !L->speaker[0]) return -1;
+	for (int32 i = 0; i < static_cast<int32>(Battle.units.size()); ++i)
+		if (Battle.units[i].name == L->speaker) return i;
+	return -1;
+}
+
+void ASFBattleManager::StartStory(bool bInOutro)
+{
+	bOutro = bInOutro;
+	StoryIdx = 0;
+	SceneAge = 0.f;
+	State = ESFState::Story;
+	Hint.Reset();
+	if (!bInOutro)
+	{
+		// the cast materialises out of splats while the story plays, so the speakers are on the board
+		for (int32 i = 0; i < UnitActors.Num(); ++i)
+			After(.35f + i * .14f, [this, i]() {
 			TArray<FVector3f> Pts;
 			TArray<FLinearColor> Cols;
 			UnitActors[i]->SplatSamples(Pts, Cols);
 			SpellFX.Materialize(Pts, Cols, .045f, FVector3f(UnitActors[i]->GetActorLocation() / 100.f), UnitActors[i]->IsPlayerSide());
-			After(.86f, [this, i]() { UnitActors[i]->SetShown(true); });
-		});
+				After(.86f, [this, i]() { UnitActors[i]->SetShown(true); });
+			});
 	}
-	SetBanner(TEXT("SPLATFALL"), TEXT("Defeat all foes"));
+	const std::vector<sf::StoryLine>& Lines = bOutro ? GetStage().outro : GetStage().intro;
+	if (Lines.empty())
+	{
+		if (bOutro) ShowResults(true);
+		else BeginBattle();
+		return;
+	}
+	const int32 Sp = SpeakerUnit();
+	if (Sp >= 0)
+		if (ASFCameraPawn* Cam = CameraPawn()) Cam->FocusOn(UnitWorld(Sp));
+}
+
+void ASFBattleManager::BeginBattle()
+{
+	const sf::Stage& St = GetStage();
+	SetBanner(FString(UTF8_TO_TCHAR(St.title)).ToUpper(), FString(UTF8_TO_TCHAR(St.goal)));
+	Results = FSFResults();
 	State = ESFState::Intro;
-	WaitT = 2.4f + UnitActors.Num() * .14f;
+	WaitT = 2.4f;
+}
+
+void ASFBattleManager::ShowResults(bool bVictory)
+{
+	Results.bVictory = bVictory;
+	Results.bEnding = bVictory && StageIndex >= GetStageCount() - 1;
+	Results.Fallen = 0;
+	for (const sf::Unit& U : Battle.units)
+		if (U.team == sf::Team::Player && !U.alive) ++Results.Fallen;
+	BannerAge = 99.f;
+	State = ESFState::Results;
+	SceneAge = 0.f;
+	Hint.Reset();
+}
+
+void ASFBattleManager::Advance()
+{
+	if (bReloading) return;
+	USFGameInstance* GI = Campaign();
+	if (State == ESFState::Title)
+	{
+		if (SceneAge < .6f) return;
+		if (GI) GI->bShowTitle = false;
+		Sfx(TEXT("menu_confirm"));
+		StartStory(false);
+	}
+	else if (State == ESFState::Story)
+	{
+		const sf::StoryLine* L = GetStoryLine();
+		const float Typed = SceneAge * 48.f;
+		if (L && Typed < static_cast<float>(FCString::Strlen(UTF8_TO_TCHAR(L->text)))) { SceneAge = 100.f; return; } // finish the line first
+		Sfx(TEXT("menu_move"), .7f);
+		++StoryIdx;
+		SceneAge = 0.f;
+		const std::vector<sf::StoryLine>& Lines = bOutro ? GetStage().outro : GetStage().intro;
+		if (StoryIdx >= static_cast<int32>(Lines.size()))
+		{
+			if (bOutro) ShowResults(true);
+			else BeginBattle();
+			return;
+		}
+		const int32 Sp = SpeakerUnit();
+		if (Sp >= 0 && UnitVisible(Sp))
+			if (ASFCameraPawn* Cam = CameraPawn()) Cam->FocusOn(UnitWorld(Sp));
+	}
+	else if (State == ESFState::Results)
+	{
+		if (SceneAge < .8f) return;
+		Sfx(TEXT("menu_confirm"));
+		if (GI)
+		{
+			if (Results.bVictory)
+			{
+				GI->PartyXp = Battle.CollectXP();
+				if (Results.bEnding) GI->ResetRun();
+				else ++GI->StageIndex;
+			}
+			else GI->PartyXp = GI->PartyXpAtStart; // a retry starts from what the party knew going in
+		}
+		ReloadForNextBattle();
+	}
+}
+
+void ASFBattleManager::SkipScene()
+{
+	if (State != ESFState::Story) return;
+	const std::vector<sf::StoryLine>& Lines = bOutro ? GetStage().outro : GetStage().intro;
+	StoryIdx = FMath::Max(0, static_cast<int32>(Lines.size()) - 1);
+	SceneAge = 100.f;
+}
+
+void ASFBattleManager::ReloadForNextBattle()
+{
+	bReloading = true;
+	if (APlayerController* PC = UGameplayStatics::GetPlayerController(this, 0))
+		if (PC->PlayerCameraManager) PC->PlayerCameraManager->StartCameraFade(0.f, 1.f, .6f, FLinearColor::Black, false, true);
+	if (Audio) Audio->DuckMusic(.2f, 1.f);
+	After(.7f, [this]() { UGameplayStatics::OpenLevel(this, FName(*UGameplayStatics::GetCurrentLevelName(this, true))); });
 }
 
 FVector ASFBattleManager::TileTop(int32 X, int32 Z) const
@@ -583,6 +717,7 @@ void ASFBattleManager::MoveWithTerrain(int32 Idx, const std::vector<sf::Step>& P
 	const sf::MoveResult R = Battle.MoveUnit(U, Path);
 	bMoved = true;
 	if (R.slid) After(FMath::Max(.1f, Travel * .5f), [this, Idx]() { AddFloater(Idx, TEXT("SLIDE"), IceTint); Sfx(TEXT("ice"), .45f); });
+	if (R.fireDamage > 0) (U.team == sf::Team::Player ? Results.Taken : Results.Dealt) += R.fireDamage;
 	if (R.fireDamage > 0)
 		After(Travel, [this, Idx, Dmg = R.fireDamage, bDied = R.died, Who = ToF(U.name)]() {
 			AddFloater(Idx, FString::FromInt(Dmg), DmgColor, TEXT("FIRE"));
@@ -813,14 +948,16 @@ void ASFBattleManager::StartNextTurn()
 	{
 		State = ESFState::Over;
 		SetBanner(Winner == sf::Team::Player ? TEXT("VICTORY") : TEXT("DEFEAT"), Winner == sf::Team::Player ? TEXT("The field is yours") : TEXT("Your party has fallen"));
-		BannerAge = -1000.f; // keep it up
-		Hint = TEXT("Press Esc and restart Play to fight again.");
+		Hint.Reset();
+		const bool bWin = Winner == sf::Team::Player;
+		After(2.6f, [this, bWin]() { if (bWin) StartStory(true); else ShowResults(false); });
 		Sfx(Winner == sf::Team::Player ? FName(TEXT("victory")) : FName(TEXT("defeat")));
 		if (Audio) Audio->DuckMusic(.2f, 6.f);
 		return;
 	}
 	Active = Battle.NextTurn();
 	sf::Unit& U = Battle.units[Active];
+	if (U.team == sf::Team::Player) ++Results.Turns;
 	Battle.BeginTurn(U);
 	bMoved = bActed = false;
 	bFacingChosen = false;
@@ -838,6 +975,8 @@ void ASFBattleManager::StartNextTurn()
 		AddFloater(Active, TickRes.holyHeal > 0 ? FString::Printf(TEXT("+%d"), TickRes.holyHeal) : TEXT("CLEANSED"), HolyTint, TickRes.cleansed && TickRes.holyHeal > 0 ? TEXT("HOLY  \u00B7  CLEANSED") : TEXT("HOLY"));
 		Sfx(TEXT("heal"), .7f);
 	}
+	if (TickRes.fireDamage > 0) (U.team == sf::Team::Player ? Results.Taken : Results.Dealt) += TickRes.fireDamage;
+	if (TickRes.holyHeal > 0 && U.team == sf::Team::Player) Results.Healed += TickRes.holyHeal;
 	if (TickRes.fireDamage > 0)
 	{
 		After(TickRes.holyHeal > 0 ? .45f : 0.f, [this, Idx = Active, Dmg = TickRes.fireDamage]() {
@@ -1219,6 +1358,12 @@ void ASFBattleManager::Execute(int32 CasterIdx, const sf::Resolved& Ab, int32 Tx
 		LandedHits->Add(I);
 		if (!*bImpactPlayed && !Impact.IsNone()) { *bImpactPlayed = true; Sfx(Impact); }
 		const sf::Hit& H = Hits[I];
+		if (!H.miss && !H.buff)
+		{
+			const bool bAlly = Battle.units[H.unit].team == sf::Team::Player;
+			if (H.heal) { if (bAlly) Results.Healed += H.amount; }
+			else (bAlly ? Results.Taken : Results.Dealt) += H.amount;
+		}
 		if (H.miss) { AddFloater(H.unit, TEXT("MISS"), MissColor); Sfx(TEXT("miss"), .8f); }
 		else if (H.buff) { AddFloater(H.unit, TEXT("PROTECT"), BuffColor); Sfx(TEXT("buff")); }
 		else if (H.heal) { AddFloater(H.unit, FString::Printf(TEXT("+%d"), H.amount), HealColor); Sfx(TEXT("heal")); }
@@ -1244,6 +1389,7 @@ void ASFBattleManager::Execute(int32 CasterIdx, const sf::Resolved& Ab, int32 Tx
 					   : FString::Printf(TEXT(" %s %s%d"), *ToF(Battle.units[H.unit].name), H.heal ? TEXT("+") : TEXT("-"), H.amount);
 	AddLog(Line);
 	for (int Id : R.deaths) AddLog(FString::Printf(TEXT("%s is defeated."), *ToF(Battle.units[Id].name)));
+	if (R.leveledUp && C.team == sf::Team::Player) Results.LevelUps.Add(FString::Printf(TEXT("%s's %s reached Lv %d"), *ToF(C.name), *ToF(Ab.name), R.newLevel));
 	if (R.leveledUp)
 	{
 		After(Duration, [this, CasterIdx, Name = ToF(Ab.name), Lv = R.newLevel, Who = ToF(C.name)]() {
@@ -1329,6 +1475,7 @@ void ASFBattleManager::HoverTile(int32 X, int32 Z)
 
 void ASFBattleManager::ClickTile(int32 X, int32 Z)
 {
+	if (InScene()) { Advance(); return; }
 	if (Active < 0) return;
 	sf::Unit& U = Battle.units[Active];
 	if (State == ESFState::SelectFacing) { ConfirmFacing(); return; }
@@ -1460,6 +1607,7 @@ void ASFBattleManager::Tick(float DeltaSeconds)
 	BannerAge += DeltaSeconds;
 	SpellFX.Tick(DeltaSeconds);
 	TickFields(DeltaSeconds);
+	SceneAge += DeltaSeconds;
 
 	for (int32 i = Timers.Num() - 1; i >= 0; --i)
 	{
