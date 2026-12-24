@@ -7,6 +7,7 @@
 
 namespace SFHighlands
 {
+enum class Region { Ridge, Mere, Chapel };
 enum Surface { Meadow, Grass, Earth, Rock, Stone, Sand, Water };
 
 struct Sheet
@@ -56,21 +57,29 @@ struct Sheet
         if (A > 5) Dab(X - A / 3, Y - B / 2, A / 3, 1, Tone(Ink, 10));
     }
 
-    Sheet(int Kind, bool Wall) : Height(Wall ? 128 : 256), Seed(87133u + unsigned(Kind) * 511u + unsigned(Wall))
+    Sheet(int Kind, bool Wall, Region Area = Region::Ridge) : Height(Wall ? 128 : 256), Seed(87133u + unsigned(Kind) * 511u + unsigned(Wall))
     {
         constexpr uint32_t Tops[] = {0x668440,0x839244,0xa88459,0x777568,0x99937e,0xd0b57e,0x367983};
         constexpr uint32_t Sides[] = {0x67523d,0x755d42,0x816248,0x605958,0x756b60,0xa17b52,0x34525a};
-        const uint32_t Base = Wall ? Sides[Kind] : Tops[Kind];
+        constexpr uint32_t MereGround[] = {0x9daeb0,0x809294,0x707886,0x586477,0x7b8693,0x99a1a0,0x355267};
+        constexpr uint32_t MereCliff[] = {0x596674,0x505763,0x544f58,0x44445b,0x575869,0x65606a,0x243f50};
+        constexpr uint32_t AbbeyGround[] = {0x687967,0x7e8672,0x98937b,0xb4a68a,0xbcb49d,0x928566,0x245e5a};
+        constexpr uint32_t AbbeyCliff[] = {0x444e4a,0x555b52,0x615f53,0x716659,0x756963,0x655945,0x233f40};
+        const bool Abbey = Area == Region::Chapel && Kind <= Stone;
+        const bool Snow = Area == Region::Mere && Kind != Water;
+        const uint32_t Base = Area == Region::Mere ? (Wall ? MereCliff : MereGround)[Kind]
+            : Area == Region::Chapel ? (Wall ? AbbeyCliff : AbbeyGround)[Kind]
+            : (Wall ? Sides : Tops)[Kind];
         Pixels.assign(Width * Height, Tone(Base, 0));
-        const bool Masonry = Kind == Stone;
-        const bool Turf = !Wall && Kind <= Grass;
+        const bool Masonry = Abbey || Kind == Stone;
+        const bool Turf = !Abbey && !Snow && !Wall && Kind <= Grass;
         for (int I = 0; I < 1400; ++I)
         {
             int X = Roll(Width), Y = Roll(Height), A = 3 + Roll(12), B = 1 + Roll(Wall ? 3 : 6);
             Dab(X, Y, A, B, Tone(Base, Roll(31) - 15), Turf ? -4 : 1);
         }
 
-        if (Wall && Kind <= Earth)
+        if (!Abbey && Wall && Kind <= Earth)
         {
             // Broken strata and branching roots under the turf.
             for (int I = 0; I < 85; ++I)
@@ -84,7 +93,7 @@ struct Sheet
                 int X = Roll(Width), Y = Roll(Height), A = 2 + Roll(6);
                 Slab(X, Y, A, A / 2, Tone(Base, Roll(36) - 5), false);
             }
-            if (Kind != Earth)
+            if (Kind != Earth && !Snow)
                 for (int I = 0; I < 20; ++I)
                 {
                     int X = Roll(Width), Y = Roll(Height);
@@ -123,6 +132,41 @@ struct Sheet
             int A = Roll(3), Shade = Roll(31) - 15;
             Dab(X, Y, Turf ? 0 : A, 1, Tone(Local, Shade), Turf ? -1 : 0);
         }
+        if (Abbey)
+        {
+            // Moss follows mortar joints, with worn brass diamonds on the raised altar.
+            for (int I = 0; I < (Kind < Earth ? 155 : 48); ++I)
+            {
+                int X = Roll(Width), Y = Roll(Height / 16) * 16 + 8;
+                int D = Roll(24);
+                Dab(X, Y, 2 + Roll(8), 1, Tone(0x394c39, D));
+                Dab(X + 2, Y - 1, 3, 1, Tone(0x657139, D));
+                if (Wall) Dab(X, Y + 3, 1, 4, Tone(0x364c38, D));
+            }
+            if (!Wall && Kind >= Earth)
+                for (int Y = 32; Y < Height; Y += 64)
+                    for (int X = 32; X < Width; X += 64)
+                        for (int J = -8; J <= 8; ++J)
+                        {
+                            int Radius = 8 - (J < 0 ? -J : J);
+                            for (int Sign : {-1, 1})
+                            {
+                                Dab(X + Sign * Radius, Y + J, 1, 1, 0x66573b);
+                                Dab(X + Sign * Radius, Y + J, 0, 1, 0xc8a76b);
+                            }
+                        }
+        }
+        if (Snow && !Wall)
+        {
+            // Wind-scoured banks stay matte. Bright blue is reserved for slippery ice.
+            for (int I = 0; I < (Kind <= Grass ? 235 : 70); ++I)
+            {
+                int X = Roll(Width), Y = Roll(Height), Len = 5 + Roll(17);
+                Dab(X, Y + 2, Len, 3, Tone(Base, -11), -6);
+                Dab(X, Y, Len, 3, Tone(Base, 16), -6);
+                Dab(X + 4, Y - 2, Len / 2, 1, Tone(Base, 32), -2);
+            }
+        }
         if (Turf)
         {
             for (int I = 0; I < 370; ++I)
@@ -138,7 +182,7 @@ struct Sheet
                 }
             }
         }
-        if (!Wall && (Kind == Earth || Kind == Sand || Kind == Water))
+        if (!Abbey && !Wall && (Kind == Earth || Kind == Sand || Kind == Water))
         {
             for (int I = 0; I < 95; ++I)
             {

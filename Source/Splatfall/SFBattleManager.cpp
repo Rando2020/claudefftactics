@@ -410,10 +410,10 @@ const TCHAR* ASFBattleManager::TerrainName(ESFTerrain T)
 	}
 }
 
-static UTexture2D* MakeHighlandsTexture(int32 Kind, bool bWall)
+static UTexture2D* MakeHighlandsTexture(int32 Kind, bool bWall, SFHighlands::Region Region)
 {
 	static_assert(static_cast<int32>(ESFTerrain::Count) == SFHighlands::Water + 1);
-	const SFHighlands::Sheet Sheet(Kind, bWall);
+	const SFHighlands::Sheet Sheet(Kind, bWall, Region);
 	UTexture2D* Tex = UTexture2D::CreateTransient(Sheet.Width, Sheet.Height, PF_B8G8R8A8);
 	if (!Tex) return nullptr;
 	Tex->SRGB = true;
@@ -428,6 +428,12 @@ static UTexture2D* MakeHighlandsTexture(int32 Kind, bool bWall)
 
 void ASFBattleManager::BuildBoard()
 {
+	using SFHighlands::Region;
+	const char* StageId = GetStage().id;
+	const Region Area = FCStringAnsi::Strcmp(StageId, "frozen_mere") == 0 ? Region::Mere
+		: FCStringAnsi::Strcmp(StageId, "sunken_chapel") == 0 ? Region::Chapel : Region::Ridge;
+	const bool bFrost = Area == Region::Mere;
+	const bool bAbbey = Area == Region::Chapel;
 	// terrain kinds: height decides the band, shores turn to sand
 	Terrain.SetNum(sf::W * sf::D);
 	for (int32 Z = 0; Z < sf::D; ++Z)
@@ -478,8 +484,8 @@ void ASFBattleManager::BuildBoard()
 		if (UMaterialInterface* Mat = TileMaterial ? TileMaterial.Get() : BaseMaterial.Get())
 		{
 			UMaterialInstanceDynamic* M = UMaterialInstanceDynamic::Create(Mat, this);
-			M->SetVectorParameterValue(TEXT("TopLight"), Hex(Pal[k].TopLight));
-			M->SetVectorParameterValue(TEXT("TopDark"), Hex(Pal[k].TopDark));
+			M->SetVectorParameterValue(TEXT("TopLight"), bFrost ? Hex(TEXT("#abb9bd")) : bAbbey ? Hex(TEXT("#829072")) : Hex(Pal[k].TopLight));
+			M->SetVectorParameterValue(TEXT("TopDark"), bFrost ? Hex(TEXT("#536278")) : bAbbey ? Hex(TEXT("#45584e")) : Hex(Pal[k].TopDark));
 			M->SetVectorParameterValue(TEXT("Side"), Hex(Pal[k].Side));
 			M->SetVectorParameterValue(TEXT("SideDark"), Hex(Pal[k].SideDark));
 			M->SetVectorParameterValue(TEXT("Accent"), Hex(Pal[k].Accent));
@@ -495,12 +501,12 @@ void ASFBattleManager::BuildBoard()
 			M->SetScalarParameterValue(TEXT("SideScale"), SideTex ? 1.f : .25f);
 			const bool bImportedTop = TopTex != nullptr;
 			const bool bImportedSide = SideTex != nullptr;
-			if (!TopTex) TopTex = MakeHighlandsTexture(k, false);
-			if (!SideTex) SideTex = MakeHighlandsTexture(k, true);
+			if (!TopTex) TopTex = MakeHighlandsTexture(k, false, Area);
+			if (!SideTex) SideTex = MakeHighlandsTexture(k, true, Area);
 			if (TopTex) M->SetTextureParameterValue(TEXT("TopTex"), TopTex);
 			if (SideTex) M->SetTextureParameterValue(TEXT("SideTex"), SideTex);
-			M->SetScalarParameterValue(TEXT("TopTexMix"), TopTex ? (bImportedTop ? 1.f : .76f) : 0.f);
-			M->SetScalarParameterValue(TEXT("SideTexMix"), SideTex ? (bImportedSide ? 1.f : .72f) : 0.f);
+			M->SetScalarParameterValue(TEXT("TopTexMix"), TopTex ? (bImportedTop ? 1.f : (Area == Region::Ridge ? .76f : .93f)) : 0.f);
+			M->SetScalarParameterValue(TEXT("SideTexMix"), SideTex ? (bImportedSide ? 1.f : (Area == Region::Ridge ? .72f : .9f)) : 0.f);
 			I->SetMaterial(0, M);
 		}
 		I->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
@@ -609,14 +615,14 @@ void ASFBattleManager::BuildBoard()
 			const FVector Center = TileTop(X, Z);
 			if (T.tree)
 			{
-				const bool bPine = T.h >= 3;
+				const bool bPine = bFrost || T.h >= 3;
 				const FLinearColor Trunk(.16f, .08f, .04f);
 				Prop(CylinderMesh, Center + FVector(0, 0, 35), FRotator::ZeroRotator, FVector(.13f, .13f, .7f), Trunk);
 				if (bPine)
 				{
 					for (int32 L = 0; L < 3; ++L)
 						Prop(ConeMesh, Center + FVector(0, 0, 75 + L * 38), FRotator(0, R.FRandRange(0, 90), 0), FVector(.95f - L * .25f, .95f - L * .25f, .75f),
-							FLinearColor(.05f + L * .02f, .22f + L * .05f, .1f));
+							bFrost ? FLinearColor(.1f + L * .12f, .2f + L * .13f, .22f + L * .14f) : FLinearColor(.05f + L * .02f, .22f + L * .05f, .1f));
 				}
 				else
 				{
@@ -650,16 +656,16 @@ void ASFBattleManager::BuildBoard()
 			{
 				// little set dressing, kept low so it never hides a unit
 				const int32 Kind = static_cast<int32>(K);
-				if (Kind <= static_cast<int32>(ESFTerrain::Earth))
+				if (!bAbbey && Kind <= static_cast<int32>(ESFTerrain::Earth))
 				{
 					for (int32 t = 0; t < 3; ++t)
 					{
 						const FVector P = Center + FVector(R.FRandRange(-38, 38), R.FRandRange(-38, 38), 6);
 						for (int32 b = 0; b < 3; ++b)
 							Prop(ConeMesh, P + FVector(b * 4 - 4, (b % 2) * 4, 0), FRotator(R.FRandRange(-18, 18), 0, R.FRandRange(-18, 18)), FVector(.05f, .05f, .16f),
-								FLinearColor(.12f, .4f + b * .06f, .08f), false);
+								bFrost ? FLinearColor(.18f, .23f, .25f) : FLinearColor(.12f, .4f + b * .06f, .08f), false);
 					}
-					if (K == ESFTerrain::Lush)
+					if (!bFrost && K == ESFTerrain::Lush)
 						for (int32 f = 0; f < 3; ++f)
 							Prop(SphereMesh, Center + FVector(R.FRandRange(-40, 40), R.FRandRange(-40, 40), 4), FRotator::ZeroRotator, FVector(.06f),
 								f % 2 ? FLinearColor(1.f, .92f, .45f) : FLinearColor(1.f, .55f, .7f), false);

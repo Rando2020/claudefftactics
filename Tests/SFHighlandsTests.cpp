@@ -9,11 +9,14 @@ int main(int argc, char** argv)
 {
     const char* keys[] = {"Lush","Grass","Earth","Rock","Stone","Sand","Water"};
     std::set<uint32_t> unique;
+    const char* names[] = {"", "Mere_", "Chapel_"};
+    for (int area = 0; area < 3; ++area)
     for (int kind = 0; kind <= SFHighlands::Water; ++kind)
     for (bool side : {false, true})
     {
-        SFHighlands::Sheet sheet(kind, side);
-        assert(sheet.Pixels == SFHighlands::Sheet(kind, side).Pixels);
+        const auto region = static_cast<SFHighlands::Region>(area);
+        SFHighlands::Sheet sheet(kind, side, region);
+        assert(sheet.Pixels == SFHighlands::Sheet(kind, side, region).Pixels);
         assert(sheet.Pixels.size() == size_t(256 * (side ? 128 : 256)));
         uint32_t hash = 2166136261u;
         for (auto pixel : sheet.Pixels)
@@ -25,7 +28,7 @@ int main(int argc, char** argv)
         if (argc == 2)
         {
             char path[1024];
-            std::snprintf(path, sizeof(path), "%sT_%s_%s.tga", argv[1], keys[kind], side ? "Side" : "Top");
+            std::snprintf(path, sizeof(path), "%sT_%s%s_%s.tga", argv[1], names[area], keys[kind], side ? "Side" : "Top");
             auto out = std::fopen(path, "wb");
             if (!out) return 1;
             unsigned char header[18] = {0,0,2,0,0,0,0,0,0,0,0,0,0,1,0,0,32,40};
@@ -36,5 +39,5 @@ int main(int argc, char** argv)
                 std::fclose(out)) return 2;
         }
     }
-    std::puts("14 distinct deterministic opaque terrain sheets passed");
+    std::puts("42 distinct deterministic opaque terrain sheets passed");
 }
