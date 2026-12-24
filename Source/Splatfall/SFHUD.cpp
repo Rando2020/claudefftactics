@@ -751,7 +751,7 @@ void ASFHUD::DrawCommandMenu(ASFBattleManager* M)
 		const FLinearColor C = E.bEnabled ? Parch : Grey;
 		// the ability's icon, when its art exists
 		float LabelX = X + 30.f * s;
-		const FString IconId = E.Action.StartsWith(TEXT("ab:")) ? HudStr(sf::ElementFX(TCHAR_TO_UTF8(*E.Action.Mid(3)))) : E.Action == TEXT("attack") ? FString(TEXT("attack")) : FString();
+		const FString IconId = E.Action.StartsWith(TEXT("ab:")) ? ToStr(sf::ElementFX(TCHAR_TO_UTF8(*E.Action.Mid(3)))) : E.Action == TEXT("attack") ? FString(TEXT("attack")) : FString();
 		if (!IconId.IsEmpty())
 		{
 			if (UTexture2D* Ic = SFArt::Icon(IconId))
