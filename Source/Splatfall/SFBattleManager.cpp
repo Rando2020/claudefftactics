@@ -538,7 +538,9 @@ void ASFBattleManager::RunPerf()
 #if !UE_BUILD_SHIPPING
 	struct FCase { const TCHAR* Name; const TCHAR* Off; const TCHAR* On; };
 	static const FCase Cases[] = {
-		{TEXT("warm up"), TEXT("t.MaxFPS 0"), TEXT("r.VSync 0")},
+		{TEXT("warm up"), TEXT(""), TEXT("")},
+		{TEXT("as players get it"), TEXT(""), TEXT("t.MaxFPS 0")},
+		{TEXT("no limiter"), TEXT("r.VSync 0"), TEXT("")},
 		{TEXT("everything on"), TEXT(""), TEXT("")},
 		{TEXT("no characters"), TEXT("SF.Units 0"), TEXT("SF.Units 1")},
 		{TEXT("no scenery or grass"), TEXT("SF.Props 0"), TEXT("SF.Props 1")},
@@ -582,6 +584,9 @@ void ASFBattleManager::RunPerf()
 		}
 	};
 	struct FSums { double Wall = 0., Game = 0., Render = 0., Rhi = 0., Gpu = 0.; int32 N = 0; };
+	for (const TCHAR* Var : {TEXT("t.MaxFPS"), TEXT("r.VSync"), TEXT("r.VSyncEditor"), TEXT("rhi.SyncInterval"), TEXT("t.IdleWhenNotForeground"), TEXT("sg.GlobalIlluminationQuality"), TEXT("sg.ShadowQuality"), TEXT("sg.PostProcessQuality"), TEXT("r.ScreenPercentage")})
+		if (const IConsoleVariable* C = IConsoleManager::Get().FindConsoleVariable(Var)) { UE_LOG(LogTemp, Display, TEXT("Perf: setting %s = %s"), Var, *C->GetString()); }
+	UE_LOG(LogTemp, Display, TEXT("Perf: setting tick limit = %.1f, smoothing %d"), GEngine->GetMaxTickRate(.01f, false), GEngine->bSmoothFrameRate ? 1 : 0);
 	WaitT = 1e6f; // hold the opening, so nothing moves between readings
 	float At = 8.f;
 	for (const FCase& Case : Cases)
