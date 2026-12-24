@@ -1171,8 +1171,50 @@ static void TestCutIn()
 	EXPECT(cues > 0 && cues < 50,"crit cues are rare");
 }
 
+static void TestTraining()
+{
+	Battle b=Battle::FromStage(Stages()[0],42);
+	PartyGear gear=StartingGear();
+	auto& u=b.units[0];
+	auto pick=[&](int page,std::string id){
+		int i=0;
+		for (const auto& row:Training(b,u,page))
+		{
+			if (row.id==id) return Train(b,u,gear,page,i);
+			++i;
+		}
+		return false;
+	};
+	EXPECT(!pick(2,"steadfast"),"no free passives");
+	u.job.jp=120;
+	EXPECT(pick(2,"steadfast") && pick(4,"steadfast") && u.sureFooted,"equip footing");
+	EXPECT(pick(2,"anchorfall"),"anchor learned");
+	auto& foe=b.units[3];
+	foe.x=u.x; foe.z=u.z+1; foe.st.broken=2; foe.ct=44;
+	b.Perform(u,b.AbFor(u,"anchorfall"),foe.x,foe.z);
+	EXPECT(foe.ct==24 && u.st.barrier==6,"steal CT against broken");
+	EXPECT(pick(1,"mage") && u.sureFooted && !gear.bag.empty(),"swap preserves passive");
+	EXPECT(pick(2,"stormdebt") && pick(3,"anchorfall"),"borrow knight skill");
+	foe.hp=foe.hpMax; foe.alive=true; foe.st.charged=2;
+	const int before=u.mp;
+	b.Perform(u,b.AbFor(u,"stormdebt"),foe.x,foe.z);
+	EXPECT(!foe.st.charged && foe.st.slow==2 && u.mp==before-2,"cash in charge");
+	EXPECT(pick(1,"cleric") && pick(2,"sunthread"),"thread learned");
+	u.hp-=6; u.st.burn=2;
+	b.Perform(u,b.AbFor(u,"sunthread"),u.x,u.z);
+	EXPECT(!u.st.burn && u.st.barrier==8,"burn converted");
+	auto xp=b.CollectXP();
+	b.CollectGear(gear);
+	auto next=Battle::FromStage(Stages()[1],13,&xp,&gear);
+	const auto& saved=next.units[0];
+	EXPECT(saved.cls=="cleric" && saved.job.secondary=="anchorfall" && saved.sureFooted && saved.spells.back()=="anchorfall","loadout survives chapter");
+	EXPECT(pick(1,"knight") && u.job.secondary.empty(),"no duplicate command");
+	EXPECT(!Train(b,foe,gear,1,0),"enemies cannot change jobs");
+}
+
 int main()
 {
+	TestTraining();
 	TestCutIn();
 	TestValorGrace();
 	TestElementVariants();
