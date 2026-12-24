@@ -1,4 +1,4 @@
-// The status screen: a full page for one unit, with its painted portrait, animated sprite, stats, equipment and skills.
+// The status screen: a full page for one unit, with its painted portrait, standing figure, stats, equipment and skills.
 // In battle it's there to read, for allies and enemies alike. Before a battle the same page changes equipment.
 #include "SFHUD.h"
 
@@ -99,14 +99,18 @@ void ASFHUD::Tex(UTexture2D* T, float X, float Y, float W, float H, const FLinea
 	if (T) DrawTexture(T, X, Y, W, H, 0.f, 0.f, 1.f, 1.f, Tint, BLEND_Translucent);
 }
 
-void ASFHUD::DrawSprite(const std::string& Cls, int32 Frame, float X, float Y, float Scale, bool bFlip, const FLinearColor& Tint)
+void ASFHUD::DrawFigure(const std::string& Cls, float X, float Y, float Tall, const FLinearColor& Tint)
 {
-	const FSheet* Sh = Sprites(Cls);
-	if (!Sh) return;
-	const float Uw = 1.f / SheetCols, Vh = 1.f / SheetRows, Px = SheetCell * Scale;
-	const float U0 = (Frame % SheetCols) * Uw, V0 = (Frame / SheetCols) * Vh;
-	// X, Y is where the feet stand
-	DrawTexture(Sh->Tex, X - Px * .5f, Y - Px + SheetFoot * Scale, Px, Px, bFlip ? U0 + Uw : U0, V0, bFlip ? -Uw : Uw, Vh, Tint, BLEND_Translucent);
+	UTexture2D* T = Figure(Cls);
+	if (!T) return;
+	// eight frames of breathing, cross-faded so it's smooth; X, Y is where the feet stand, Tall the height of a knight
+	const float Px = FigureCell * Tall / 415.f, Uw = 1.f / FigureCols, Vh = 1.f / FigureRows, F = FMath::Fmod(HudTime * 3.f, 8.f);
+	const int32 A = FMath::FloorToInt(F) % 8, B = (A + 1) % 8;
+	auto Draw = [&](int32 i, float Alpha) {
+		DrawTexture(T, X - Px * .5f, Y - Px + FigureFoot * Px / FigureCell, Px, Px, (i % FigureCols) * Uw, (i / FigureCols) * Vh, Uw, Vh, WithA(Tint, Tint.A * Alpha), BLEND_Translucent);
+	};
+	Draw(A, 1.f);
+	Draw(B, FMath::Frac(F));
 }
 
 void ASFHUD::Head(const FString& Str, float X, float Y, float W)
@@ -276,7 +280,7 @@ void ASFHUD::StatusStats(ASFBattleManager* M, float X, float Y, float W)
 		Yy += 43.f * s;
 	}
 
-	// conditions, and the sprite standing beside them
+	// conditions, and the character standing beside them
 	Yy = Y + 484.f * s;
 	Head(TEXT("Condition"), X, Yy, W);
 	Yy += 46.f * s;
@@ -297,18 +301,17 @@ void ASFHUD::StatusStats(ASFBattleManager* M, float X, float Y, float W)
 		Yy += 38.f * s;
 	}
 
-	const float Fx = X + W - 84.f * s, Fy = Y + 640.f * s;
+	const float Fx = X + W - 104.f * s, Fy = Y + 636.f * s;
 	const FLinearColor Team = U.team == sf::Team::Player ? Ally : Foe;
 	for (int32 k = 0; k < 2; ++k) // a small plinth
 	{
-		const float Rw = (74.f - k * 10.f) * s, Rh = Rw * .36f;
+		const float Rw = (88.f - k * 9.f) * s, Rh = Rw * .36f;
 		const FLinearColor Pc = k == 0 ? WithA(Team, .55f) : FLinearColor(.03f, .032f, .04f, 1.f);
 		TArray<FVector2D> P;
 		for (int32 a = 0; a < 24; ++a) P.Add(FVector2D(Fx + FMath::Cos(a * UE_TWO_PI / 24.f) * Rw, Fy + FMath::Sin(a * UE_TWO_PI / 24.f) * Rh));
 		for (int32 a = 1; a < 23; ++a) Tri(P[0], P[a], P[a + 1], Pc);
 	}
-	const bool bWeakPose = U.alive && U.hp * 4 <= U.hpMax;
-	DrawSprite(U.cls, bWeakPose ? 20 + FMath::FloorToInt(HudTime * 1.8f) % 2 : FMath::FloorToInt(HudTime * 4.2f) % 4, Fx, Fy + 5.f * s, 1.5f * FMath::Max(1.f, s), false, U.alive ? FLinearColor::White : FLinearColor(.3f, .3f, .35f, .8f));
+	DrawFigure(U.cls, Fx, Fy + 6.f * s, 196.f * s, U.alive ? FLinearColor::White : FLinearColor(.3f, .3f, .35f, .8f));
 }
 
 // ------------------------------------------------------------------ equipment

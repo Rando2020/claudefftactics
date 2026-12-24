@@ -1215,7 +1215,7 @@ void ASFBattleManager::SpawnLightingRig()
 		PS.FilmGrainIntensity = .22f;
 		if (UMaterialInterface* Toon = LoadObject<UMaterialInterface>(nullptr, *ToonPostProcessMaterial, nullptr, LOAD_NoWarn | LOAD_Quiet))
 			PS.WeightedBlendables.Array.Add(FWeightedBlendable(1.f, Toon));
-		// HD-2D: trees, rocks and crystals become outlined pixel art, to sit with the character sprites
+		// trees, rocks and crystals get an ink outline, to sit with the painted characters
 		if (UMaterialInterface* Pixel = SFMaterials::PixelUnits())
 		{
 			PS.WeightedBlendables.Array.Add(FWeightedBlendable(1.f, Pixel));

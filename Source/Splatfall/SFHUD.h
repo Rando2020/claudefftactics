@@ -65,7 +65,7 @@ private:
 	void StatusDetail(ASFBattleManager* M, float X, float Y, float W, float H);
 	void StatusPicker(ASFBattleManager* M, float X, float Y, float W);
 	void StatusTabs(ASFBattleManager* M, float RightX, float Y);
-	void DrawSprite(const std::string& Cls, int32 Frame, float X, float Y, float Scale, bool bFlip, const FLinearColor& Tint = FLinearColor::White);
+	void DrawFigure(const std::string& Cls, float X, float Y, float Tall, const FLinearColor& Tint);
 	void Tex(UTexture2D* T, float X, float Y, float W, float H, const FLinearColor& Tint = FLinearColor::White);
 	void Head(const FString& Str, float X, float Y, float W);
 	void HitBox(int32 Code, float X, float Y, float W, float H);

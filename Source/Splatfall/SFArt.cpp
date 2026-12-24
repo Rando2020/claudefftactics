@@ -25,24 +25,41 @@ UTexture2D* Load(const FString& RelPath, bool bPixelArt)
 	return T;
 }
 
-const FSheet* Sprites(const std::string& Cls)
+UTexture2D* WithMips(const FString& Name, const FImage& Img)
 {
-	static TMap<FString, TSharedPtr<FSheet>> Cache;
-	const FString Key = ToStr(Cls);
-	if (const TSharedPtr<FSheet>* Found = Cache.Find(Key)) return Found->Get();
-	TSharedPtr<FSheet> Sheet;
-	const FString Rel = TEXT("Sprites/") + Key;
-	FImage Img;
-	if (UTexture2D* T = Load(Rel, true))
-		if (FImageUtils::LoadImage(*(FPaths::ProjectDir() / TEXT("RawAssets") / (Rel + TEXT(".png"))), Img) && Img.SizeX == SheetCell * SheetCols && Img.SizeY == SheetCell * SheetRows)
-		{
-			Img.ChangeFormat(ERawImageFormat::BGRA8, EGammaSpace::sRGB);
-			Sheet = MakeShared<FSheet>();
-			Sheet->Tex = T;
-			const TArrayView64<FColor> Px = Img.AsBGRA8();
-			Sheet->Px.Append(Px.GetData(), static_cast<int32>(Px.Num()));
-		}
-	Cache.Add(Key, Sheet);
-	return Sheet.Get();
+	static TMap<FString, TStrongObjectPtr<UTexture2D>> Cache;
+	if (const TStrongObjectPtr<UTexture2D>* Found = Cache.Find(Name)) return Found->Get();
+	UTexture2D* T = UTexture2D::CreateTransient(Img.SizeX, Img.SizeY, PF_B8G8R8A8);
+	if (!T) return nullptr;
+	T->SRGB = true;
+	T->NeverStream = true;
+	T->Filter = TF_Trilinear;
+	const TArrayView64<const FColor> First = Img.AsBGRA8();
+	TArray<FColor> Level(First.GetData(), static_cast<int32>(First.Num()));
+	int32 W = Img.SizeX, H = Img.SizeY;
+	for (int32 m = 0;; ++m)
+	{
+		if (m > 0) T->GetPlatformData()->Mips.Add(new FTexture2DMipMap(W, H, 1));
+		FTexture2DMipMap& Mip = T->GetPlatformData()->Mips[m];
+		Mip.BulkData.Lock(LOCK_READ_WRITE);
+		FMemory::Memcpy(Mip.BulkData.Realloc(static_cast<int64>(W) * H * sizeof(FColor)), Level.GetData(), static_cast<int64>(W) * H * sizeof(FColor));
+		Mip.BulkData.Unlock();
+		if (m >= 5 || W < 8 || H < 8) break;
+		const int32 W2 = W / 2, H2 = H / 2;
+		TArray<FColor> Next;
+		Next.SetNumUninitialized(W2 * H2);
+		for (int32 y = 0; y < H2; ++y)
+			for (int32 x = 0; x < W2; ++x)
+			{
+				const FColor &A = Level[y * 2 * W + x * 2], &B = Level[y * 2 * W + x * 2 + 1], &C = Level[(y * 2 + 1) * W + x * 2], &E = Level[(y * 2 + 1) * W + x * 2 + 1];
+				Next[y * W2 + x] = FColor((A.R + B.R + C.R + E.R + 2) / 4, (A.G + B.G + C.G + E.G + 2) / 4, (A.B + B.B + C.B + E.B + 2) / 4, (A.A + B.A + C.A + E.A + 2) / 4);
+			}
+		Level = MoveTemp(Next);
+		W = W2;
+		H = H2;
+	}
+	T->UpdateResource();
+	Cache.Add(Name, TStrongObjectPtr<UTexture2D>(T));
+	return T;
 }
 } // namespace SFArt

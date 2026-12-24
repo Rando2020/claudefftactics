@@ -3,7 +3,7 @@
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
 #include "Core/SFCore.h"
-#include "SFArt.h"
+#include "SFPuppet.h"
 #include "SFUnitActor.generated.h"
 
 class UStaticMeshComponent;
@@ -11,8 +11,8 @@ class UStaticMesh;
 class UMaterialInterface;
 class UMaterialInstanceDynamic;
 
-// One unit on the board. With a sprite sheet (RawAssets/Sprites/<class>.png) it's an animated pixel-art sprite on an upright
-// card that turns with the camera, HD-2D style. Without one, if /Game/Splatfall/Characters/SM_<class> exists (for example the
+// One unit on the board. If its class has been rigged (RawAssets/Puppets/<class>.pup) it's the painted drawing itself on a posed
+// 2.5D body. Otherwise, if /Game/Splatfall/Characters/SM_<class> exists (for example the
 // painterly models exported from the web demo as glTF), it is used; otherwise a primitive figure is built.
 UCLASS()
 class SPLATFALL_API ASFUnitActor : public AActor
@@ -33,7 +33,6 @@ public:
 	void SetMood(bool bInWeak, bool bInCheer) { bWeak = bInWeak; bCheer = bInCheer; } // kneel when badly hurt, cheer after a win
 	void SetActiveTurn(bool bOn) { bActiveTurn = bOn; }
 	void Dodge() { DodgeT = 1.f; }
-	bool IsSprite() const { return Sheet != nullptr; }
 	void Die();
 	void Cast(float Seconds, bool bEmpowered = false) { CastT = CastDuration = Seconds; bGrandCast = bEmpowered; }
 	bool IsBusy() const { return Path.Num() > 0 || LungeT >= 0.f || LeapT >= 0.f; }
@@ -58,24 +57,26 @@ public:
 	TArray<TObjectPtr<UMaterialInstanceDynamic>> Mids;
 
 private:
-	void SetupSprite(const sf::Unit& U);
-	void TickSprite(float DeltaSeconds);
-	int32 PickFrame() const;
+	void SetupPuppet(const sf::Unit& U);
+	void TickPuppet(float DeltaSeconds);
+	ESFAct PickAct(float& T, float& Rate) const;
 
-	const SFArt::FSheet* Sheet = nullptr;
+	const FSFPuppetData* Rig = nullptr;
+	FSFPose Pose;
+	SFPuppet::FFrame Shape;
 	UPROPERTY()
-	TObjectPtr<UStaticMeshComponent> Card;
+	TObjectPtr<UProceduralMeshComponent> Body;
 	UPROPERTY()
 	TObjectPtr<UStaticMeshComponent> Ring;
 	UPROPERTY()
-	TObjectPtr<UMaterialInstanceDynamic> CardMid;
+	TObjectPtr<UMaterialInstanceDynamic> BodyMid;
 	UPROPERTY()
 	TObjectPtr<UMaterialInstanceDynamic> RingMid;
 	UPROPERTY()
 	TObjectPtr<UStaticMesh> Plane;
-	int32 Frame = 0;
-	bool bFlipX = false, bWeak = false, bCheer = false, bActiveTurn = false, bShown = true;
-	float SpriteTop = 0.f, Phase = 0.f, StepClock = 0.f, SwingT = -1.f, DodgeT = 0.f, HurtT = 0.f, RingGlow = 0.f;
+	static constexpr float SwingLength = .62f;
+	bool bWeak = false, bCheer = false, bActiveTurn = false, bShown = true, bYawSet = false;
+	float SpriteTop = 0.f, CmPerPx = .16f, ViewYaw = 26.f, Phase = 0.f, StepClock = 0.f, SwingT = -1.f, DodgeT = 0.f, HurtT = 0.f, RingGlow = 0.f;
 
 	UStaticMeshComponent* AddPart(UStaticMesh* Mesh, const FVector& Loc, const FVector& Scale, const FLinearColor& Color, const FRotator& Rot = FRotator::ZeroRotator);
 

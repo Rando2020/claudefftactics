@@ -42,13 +42,10 @@ inline UTexture2D* FullPortrait(const FString& Name) { return Load(TEXT("Portrai
 inline UTexture2D* Icon(const FString& Id) { return Load(TEXT("Icons/") + Id, false); }
 inline UTexture2D* ItemIcon(const FString& Id) { return Load(TEXT("Icons/Items/") + Id, false); }
 
-// Character sprite sheets: RawAssets/Sprites/<class>.png, baked by Tools/bake_sprites.py.
-// 8 x 6 cells; frames 0-23 face the camera, 24-47 face away, both turned to the right.
-constexpr int32 SheetCell = 144, SheetCols = 8, SheetRows = 6, SheetFoot = 14, SheetBack = 24;
-struct FSheet
-{
-	UTexture2D* Tex = nullptr;
-	TArray<FColor> Px; // the same pixels on the CPU, for dissolving into splats
-};
-const FSheet* Sprites(const std::string& Cls); // null if that class has no sheet
+// The status page's idle figures: RawAssets/Figures/<class>.png, 4 x 2 frames, from Tools/build_puppets.py.
+constexpr int32 FigureCell = 560, FigureCols = 4, FigureRows = 2, FigureFoot = 40;
+inline UTexture2D* Figure(const std::string& Cls) { return Load(TEXT("Figures/") + ToStr(Cls), false); }
+
+// A texture with mip levels, so a large drawing stays clean when it's small on screen. Img must be BGRA8. Kept for good.
+UTexture2D* WithMips(const FString& Name, const struct FImage& Img);
 } // namespace SFArt

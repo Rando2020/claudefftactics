@@ -64,11 +64,11 @@ void ASFUnitActor::Setup(const sf::Unit& U, float InHeight)
 	bPlayerSide = U.team == sf::Team::Player;
 	const FString Cls(U.cls.c_str());
 
-	// 0) an animated sprite sheet
-	Sheet = SFArt::Sprites(U.cls);
-	if (Sheet && Plane)
+	// 0) the character's own drawing, rigged
+	Rig = FSFPuppetData::Get(U.cls);
+	if (Rig && Plane)
 	{
-		SetupSprite(U);
+		SetupPuppet(U);
 		return;
 	}
 
@@ -153,48 +153,44 @@ void ASFUnitActor::Setup(const sf::Unit& U, float InHeight)
 	P(Cylinder, {0, 0, 1}, {.75f, .75f, .02f}, bPlayer ? FLinearColor(.25f, .9f, .55f) : FLinearColor(.95f, .3f, .25f));
 }
 
-// ------------------------------------------------------------------ sprites
-// Frames in a sheet's front block; the back block is the same, SheetBack later. Must match FRAMES in Tools/bake_sprites.py.
+// ------------------------------------------------------------------ the rigged drawing
 namespace
 {
-constexpr int32 FIdle = 0, FWalk = 4, FAttack = 10, FCast = 15, FHit = 19, FWeak = 20, FGuard = 22, FCheer = 23;
-constexpr float CmPerPx = 1.72f;    // a knight is 88 sprite pixels tall: about a tile and a half
-constexpr float CardStretch = 1.22f; // the camera looks down 36 degrees; upright cards are stretched to read at full height
+constexpr float KnightCm = 154.f;    // a knight stands about a tile and a half
+constexpr float CardStretch = 1.2f;  // the camera looks down 36 degrees; upright figures are stretched to read at full height
+constexpr float InkCm = 1.5f;
 } // namespace
 
-void ASFUnitActor::SetupSprite(const sf::Unit& U)
+void ASFUnitActor::SetupPuppet(const sf::Unit& U)
 {
-	const float CardW = SFArt::SheetCell * CmPerPx, CardH = CardW * CardStretch;
-	Phase = U.id * .37f;
-	// how tall the character stands on its card, for the bars and names over its head
-	int32 TopRow = SFArt::SheetCell;
-	for (int32 y = 0; y < SFArt::SheetCell && TopRow == SFArt::SheetCell; ++y)
-		for (int32 x = 0; x < SFArt::SheetCell; ++x)
-			if (Sheet->Px[y * SFArt::SheetCell * SFArt::SheetCols + x].A > 128) { TopRow = y; break; }
-	SpriteTop = (SFArt::SheetCell - SFArt::SheetFoot - TopRow) * CmPerPx * CardStretch - 8.f;
+	Phase = U.id * 1.37f;
+	CmPerPx = KnightCm * Rig->Size / FMath::Max(1.f, Rig->Tall);
+	SpriteTop = (Rig->Neck.Y + (Rig->Tall - Rig->Neck.Y) * 1.2f) * CmPerPx * CardStretch - 6.f;
+	Pose = SFPuppet::Pose(*Rig, ESFAct::Idle, Phase);
 
-	Card = NewObject<UStaticMeshComponent>(this);
-	Card->SetStaticMesh(Plane);
-	Card->SetupAttachment(Root);
-	Card->SetUsingAbsoluteRotation(true);
-	Card->SetRelativeScale3D(FVector(CardW / 100.f, CardH / 100.f, 1.f));
-	Card->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-	Card->SetCastShadow(true);
-	if (UMaterialInterface* Mat = SFMaterials::UnitSprite())
+	Body = NewObject<UProceduralMeshComponent>(this);
+	Body->SetupAttachment(Root);
+	Body->SetUsingAbsoluteRotation(true);
+	Body->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	Body->SetCastShadow(true);
+	Body->bAffectDynamicIndirectLighting = false; // unlit art shouldn't light the grass
+	Body->RegisterComponent();
+	AddInstanceComponent(Body);
+	SFPuppet::Build(*Rig, Pose, 26.f, CmPerPx, CardStretch, InkCm, Shape);
+	Body->CreateMeshSection(0, Shape.Pos, Shape.Tris, Shape.Nrm, Shape.UV, Shape.Col, Shape.Tan, false);
+	if (UMaterialInterface* Mat = SFMaterials::Puppet())
 	{
-		CardMid = UMaterialInstanceDynamic::Create(Mat, this);
-		CardMid->SetTextureParameterValue(TEXT("Sheet"), Sheet->Tex);
-		Card->SetMaterial(0, CardMid);
+		BodyMid = UMaterialInstanceDynamic::Create(Mat, this);
+		BodyMid->SetTextureParameterValue(TEXT("Sheet"), Rig->Tex);
+		Body->SetMaterial(0, BodyMid);
 	}
-	Card->RegisterComponent();
-	AddInstanceComponent(Card);
 
 	Ring = NewObject<UStaticMeshComponent>(this);
 	Ring->SetStaticMesh(Plane);
 	Ring->SetupAttachment(Root);
 	Ring->SetUsingAbsoluteRotation(true);
 	Ring->SetRelativeLocation(FVector(0.f, 0.f, 3.4f));
-	const float RingW = .84f * FMath::Clamp(Height / 125.f, .9f, 1.12f);
+	const float RingW = .86f * FMath::Clamp(Rig->Size, .9f, 1.14f);
 	Ring->SetRelativeScale3D(FVector(RingW, RingW, 1.f));
 	Ring->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	Ring->SetCastShadow(false);
@@ -209,59 +205,74 @@ void ASFUnitActor::SetupSprite(const sf::Unit& U)
 	AddInstanceComponent(Ring);
 }
 
-int32 ASFUnitActor::PickFrame() const
+// what the body is doing, how far through it is, and how quickly it should get into the pose
+ESFAct ASFUnitActor::PickAct(float& T, float& Rate) const
 {
-	if (LeapT >= 0.f) return LeapT < .15f ? FAttack : LeapT < .6f ? FCheer : LeapT < .85f ? FAttack + 1 : FAttack + 3;
-	if (SwingT >= 0.f) return FAttack + (SwingT < .1f ? 0 : SwingT < .22f ? 1 : SwingT < .28f ? 2 : SwingT < .46f ? 3 : 4);
-	if (Path.Num() > 0) return PathSlide.Num() > 0 && PathSlide[0] ? FGuard : FWalk + FMath::FloorToInt(StepClock * 13.f) % 6;
-	if (HurtT > 0.f) return FHit;
-	if (CastT > 0.f)
+	Rate = 12.f;
+	if (LeapT >= 0.f)
 	{
-		const float U = 1.f - CastT / CastDuration;
-		return U < .25f ? FCast : U < .45f ? FCast + 1 : U < .72f ? FCast + 2 : FCast + 3;
+		Rate = 22.f;
+		if (LeapT < .62f) return ESFAct::Leap;
+		T = FMath::GetMappedRangeValueClamped(FVector2f(.62f, 1.f), FVector2f(.32f, .6f), LeapT);
+		return ESFAct::Attack;
 	}
-	if (DodgeT > 0.f) return FGuard;
-	if (bCheer) return FMath::Fmod(Age + Phase, .9f) < .5f ? FCheer : FIdle;
-	if (bWeak) return FWeak + FMath::FloorToInt((Age + Phase) * 1.8f) % 2;
-	return FIdle + FMath::FloorToInt((Age + Phase) * 4.2f) % 4;
+	if (SwingT >= 0.f) { Rate = 34.f; T = SwingT / SwingLength; return ESFAct::Attack; }
+	if (Path.Num() > 0)
+	{
+		Rate = 20.f;
+		T = StepClock * 2.5f;
+		return PathSlide.Num() > 0 && PathSlide[0] ? ESFAct::Slide : ESFAct::Walk;
+	}
+	if (HurtT > 0.f) { Rate = 30.f; return ESFAct::Hit; }
+	if (CastT > 0.f) { Rate = 16.f; T = 1.f - CastT / CastDuration; return ESFAct::Cast; }
+	if (DodgeT > 0.f) { Rate = 26.f; return ESFAct::Guard; }
+	T = Age + Phase;
+	if (bCheer) return ESFAct::Cheer;
+	Rate = 7.f;
+	return bWeak ? ESFAct::Weak : ESFAct::Idle;
 }
 
-void ASFUnitActor::TickSprite(float DeltaSeconds)
+void ASFUnitActor::TickPuppet(float DeltaSeconds)
 {
 	StepClock = Path.Num() > 0 ? StepClock + DeltaSeconds : 0.f;
-	if (SwingT >= 0.f)
-	{
-		SwingT += DeltaSeconds;
-		if (SwingT > .62f) SwingT = -1.f;
-	}
+	if (SwingT >= 0.f && (SwingT += DeltaSeconds) > SwingLength) SwingT = -1.f;
 	HurtT = FMath::Max(0.f, HurtT - DeltaSeconds);
 	DodgeT = FMath::Max(0.f, DodgeT - DeltaSeconds * 2.5f);
 	RingGlow = FMath::FInterpTo(RingGlow, bActiveTurn ? 1.f : 0.f, DeltaSeconds, 8.f);
+
+	float T = 0.f, Rate = 12.f;
+	const ESFAct Act = PickAct(T, Rate);
+	Pose.Towards(SFPuppet::Pose(*Rig, Act, T), 1.f - FMath::Exp(-Rate * DeltaSeconds));
 
 	const APlayerCameraManager* Cam = UGameplayStatics::GetPlayerCameraManager(this, 0);
 	const float CamYaw = Cam ? static_cast<float>(Cam->GetCameraRotation().Yaw) : -45.f;
 	const float C = FMath::Cos(FMath::DegreesToRadians(CamYaw)), S = FMath::Sin(FMath::DegreesToRadians(CamYaw));
 	const FVector Right(-S, C, 0.f);
 
-	// which drawing: towards or away from the camera, mirrored when facing left on screen
+	// the body really turns; the angle is eased towards the drawing's front or back, where it looks its best
 	const float Rel = FMath::DegreesToRadians(FacingYaw - CamYaw);
-	const bool bAway = FMath::Cos(Rel) > .02f;
-	if (FMath::Abs(FMath::Sin(Rel)) > .05f) bFlipX = FMath::Sin(Rel) < 0.f;
-	Frame = PickFrame() + (bAway ? SFArt::SheetBack : 0);
+	const float True = FMath::RadiansToDegrees(FMath::Atan2(FMath::Sin(Rel), -FMath::Cos(Rel)));
+	const float Mag = FMath::Abs(True);
+	const float Want = FMath::Sign(True) * (Mag < 90.f ? Mag * .62f : 180.f - (180.f - Mag) * .62f);
+	if (!bYawSet) { ViewYaw = Want; bYawSet = true; }
+	ViewYaw = FRotator::NormalizeAxis(ViewYaw + FMath::FindDeltaAngleDegrees(ViewYaw, Want) * (1.f - FMath::Exp(-13.f * DeltaSeconds)));
 
-	FVector At(0.f, 0.f, (SFArt::SheetCell * .5f - SFArt::SheetFoot) * CmPerPx * CardStretch);
+	FVector At = FVector::ZeroVector;
 	if (LungeT >= 0.f) At += LungeDir * 42.f * FMath::Sin(FMath::Min(LungeT, 1.f) * UE_PI);
 	if (HurtT > 0.f) At += Right * FMath::Sin(HurtT * 90.f) * HurtT * 14.f; // a quick shake
-	if (DodgeT > 0.f) At += Right * (bFlipX ? 1.f : -1.f) * 26.f * FMath::Sin(DodgeT * UE_PI);
-	if (bFloat && Path.Num() == 0 && LeapT < 0.f) At.Z += 5.f + 3.f * FMath::Sin(FMath::FloorToFloat(Age * 12.f) / 12.f * 2.1f);
-	Card->SetRelativeLocation(At);
-	Card->SetWorldRotation(FRotationMatrix::MakeFromXY(Right, FVector(0.f, 0.f, -1.f)).Rotator());
-	if (CardMid)
+	if (DodgeT > 0.f) At += Right * (ViewYaw < 0.f ? 1.f : -1.f) * 26.f * FMath::Sin(DodgeT * UE_PI);
+	if (bFloat && Path.Num() == 0 && LeapT < 0.f) At.Z += 5.f + 3.f * FMath::Sin(Age * 2.1f);
+	Body->SetRelativeLocation(At);
+	Body->SetWorldRotation(FRotationMatrix::MakeFromXZ(Right, FVector::UpVector).Rotator());
+	if (bShown)
 	{
-		CardMid->SetVectorParameterValue(TEXT("Cell"), FLinearColor(Frame % SFArt::SheetCols, Frame / SFArt::SheetCols, 0.f, 0.f));
-		CardMid->SetScalarParameterValue(TEXT("Flip"), bFlipX ? 1.f : 0.f);
+		SFPuppet::Build(*Rig, Pose, ViewYaw, CmPerPx, CardStretch, InkCm, Shape);
+		Body->UpdateMeshSection(0, Shape.Pos, Shape.Nrm, Shape.UV, Shape.Col, Shape.Tan);
+	}
+	if (BodyMid)
+	{
 		const float Grand = CastT > 0.f && bGrandCast ? .22f * FMath::Sin(UE_PI * (1.f - CastT / CastDuration)) : 0.f;
-		CardMid->SetVectorParameterValue(TEXT("Flash"), FlashT > 0.f ? FLinearColor(2.2f, 1.9f, 1.5f, FlashT * .85f) : FLinearColor(1.6f, 1.5f, 1.2f, Grand));
+		BodyMid->SetVectorParameterValue(TEXT("Flash"), FlashT > 0.f ? FLinearColor(2.2f, 1.9f, 1.5f, FlashT * .85f) : FLinearColor(1.6f, 1.5f, 1.2f, Grand));
 	}
 	FlashT = FMath::Max(0.f, FlashT - DeltaSeconds * 5.f);
 	if (RingMid)
@@ -314,7 +325,7 @@ void ASFUnitActor::SetShown(bool bShow)
 {
 	bShown = bShow;
 	Visual->SetVisibility(bShow, true);
-	if (Card) Card->SetVisibility(bShow);
+	if (Body) Body->SetVisibility(bShow);
 	if (Ring) Ring->SetVisibility(bShow);
 }
 
@@ -322,23 +333,17 @@ void ASFUnitActor::SplatSamples(TArray<FVector3f>& OutPts, TArray<FLinearColor>&
 {
 	OutPts.Reset();
 	OutCols.Reset();
-	if (Sheet && Card)
+	if (Rig && Body)
 	{
-		// the sprite's own pixels, in place: characters gather out of, and fall apart into, the colours they're drawn in
-		const int32 Row = SFArt::SheetCell * SFArt::SheetCols;
-		TArray<FIntPoint> Solid;
-		const int32 Cx = Frame % SFArt::SheetCols * SFArt::SheetCell, Cy = Frame / SFArt::SheetCols * SFArt::SheetCell;
-		for (int32 y = 0; y < SFArt::SheetCell; ++y)
-			for (int32 x = 0; x < SFArt::SheetCell; ++x)
-				if (Sheet->Px[(Cy + y) * Row + Cx + x].A > 128) Solid.Add(FIntPoint(x, y));
-		if (Solid.Num() == 0) return;
-		const FTransform T = Card->GetComponentTransform();
+		// points on the body in the drawing's own colours: characters gather out of, and fall apart into, their paint
+		const FTransform T = Body->GetComponentTransform();
 		for (int32 k = 0; k < Budget * 3 / 2; ++k)
 		{
-			const FIntPoint Q = Solid[FMath::RandHelper(Solid.Num())];
-			const float U = (Q.X + .5f) / SFArt::SheetCell - .5f, V = (Q.Y + .5f) / SFArt::SheetCell - .5f;
-			OutPts.Add(FVector3f(T.TransformPosition(FVector((bFlipX ? -U : U) * 100.f, V * 100.f, 0.f)) / 100.f));
-			const FLinearColor Col = FLinearColor::FromSRGBColor(Sheet->Px[(Cy + Q.Y) * Row + Cx + Q.X]) * 1.5f;
+			const int32 i = FMath::RandHelper(Rig->Verts.Num());
+			const FVector2f Uv = Rig->Verts[i].UV;
+			const int32 X = FMath::Clamp(static_cast<int32>(Uv.X * Rig->TexSize.X), 0, Rig->TexSize.X - 1), Y = FMath::Clamp(static_cast<int32>(Uv.Y * Rig->TexSize.Y), 0, Rig->TexSize.Y - 1);
+			OutPts.Add(FVector3f(T.TransformPosition(Shape.Pos[i]) / 100.f));
+			const FLinearColor Col = FLinearColor::FromSRGBColor(Rig->Px[Y * Rig->TexSize.X + X]) * 1.5f;
 			OutCols.Add(FLinearColor(Col.R, Col.G, Col.B, 1.f));
 		}
 		return;
@@ -430,9 +435,9 @@ void ASFUnitActor::Tick(float DeltaSeconds)
 		Pitch = (bGrandCast ? 17.f : 6.f) * Lift * (1.f - 2.4f * FMath::SmoothStep(.52f, .76f, U));
 	}
 	if (FlashT > 0.f) { Pitch = -12.f * FlashT; }
-	if (Sheet)
+	if (Rig)
 	{
-		TickSprite(DeltaSeconds);
+		TickPuppet(DeltaSeconds);
 		if (DeathT >= 0.f && (DeathT += DeltaSeconds) > .05f) SetActorHiddenInGame(true);
 		return;
 	}

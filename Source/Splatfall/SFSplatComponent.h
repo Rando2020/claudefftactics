@@ -126,8 +126,8 @@ UMaterialInterface* TileHighlight();
 UMaterialInterface* TileField();
 // The UI serif (Marcellus), or null if it hasn't been built yet.
 UFont* SerifFont();
-// One frame of a character sprite sheet (Sheet, Cell, Flip, Flash, Tint), and the shadow and team ring under it.
-UMaterialInterface* UnitSprite();
+// A rigged character (Sheet, Flash, Tint), and the shadow and team ring under it.
+UMaterialInterface* Puppet();
 UMaterialInterface* UnitRing();
 // Post-process that turns the scenery (custom stencil 1) into outlined pixel-art sprites.
 UMaterialInterface* PixelUnits();

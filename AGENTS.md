@@ -7,8 +7,8 @@ owner's PC, and ChatGPT/Codex), plus the owner, Ziah. This file keeps us out of 
 
 Splatfall is a 2.5D tactics RPG in the style of Final Fantasy Tactics, built in Unreal Engine 5.9 with C++.
 Its hook: **spells are Gaussian splats, and they reshape the battlefield.** Fire burns, ice makes units slide,
-holy ground protects. The look is HD-2D (Triangle Strategy, Final Fantasy Resonance): 3D models rendered as
-outlined pixel sprites on a painted diorama board, with soft glowing spells and a tilt-shift camera.
+holy ground protects. The look: Ziah's painted character drawings, rigged as smooth 2.5D puppets with an ink outline, on a
+painted diorama board with soft glowing spells and a light tilt-shift. Characters are **not** pixelated.
 
 **Current goal: a vertical slice.** Title screen, a short story beat, three battles that each show off a terrain
 trick, a results screen between them. Favour gameplay and game feel over new rendering tech.
@@ -44,8 +44,9 @@ If you need to change a file in someone else's lane, say so in your PR descripti
 | `Source/Splatfall/SFSpellFX.*` | Spell choreography (ChatGPT's lane) |
 | `Source/Splatfall/SFHUDStatus.cpp` | The status screen and party preparation page |
 | `Source/Splatfall/SFArt.*` | Loads portraits, icons and sprite sheets from `RawAssets/`; HUD colours |
-| `Source/Splatfall/SFUnitActor.*` | One unit's visuals and animation: a sprite card if its class has a sheet, else the 3D model |
-| `Tools/bake_sprites.py` | Turns `RawAssets/Concepts/<class>_turnaround.png` into `RawAssets/Sprites/<class>.png` |
+| `Source/Splatfall/SFUnitActor.*` | One unit's visuals and animation: the rigged drawing if its class has one, else the 3D model |
+| `Source/Splatfall/SFPuppet.*` | The puppets: loads the rig, poses the skeleton, builds the mesh each frame |
+| `Tools/build_puppets.py` | Rigs `RawAssets/Concepts/<class>_turnaround.png` into `RawAssets/Puppets/` and `RawAssets/Figures/` |
 | `Source/Splatfall/SFCameraPawn.*`, `SFPlayerController.*` | Camera (with tilt-shift DOF) and input |
 | `Source/Splatfall/SFAudio.*` | Synthesised music and sound effects |
 | `RawAssets/` | Art the game loads from disk: `Portraits/<UnitName>.png`, `Icons/<ability id>.png`, `Concepts/` turnaround sheets, `Fonts/` |
@@ -92,11 +93,11 @@ Claude Code picks up Epic's `unreal-engine-skills-for-claude-code` plugin from `
   versioned (`M_PaintedTile3`): when you change a material's graph, bump the name so the editor rebuilds it.
 - **Facing:** the game's forward is +X; grid x maps to world X and grid z to world Y. The imported glTF characters
   face +Y, so `ASFUnitActor::MeshYawOffset` is -90. Export new models facing the same way as the turnaround front view.
-- **Characters are sprite sheets.** Change a turnaround sheet, then run `python Tools/bake_sprites.py <class>`; don't draw
-  on the baked sheet. The frame order in `bake_sprites.py` and the frame numbers in `SFUnitActor.cpp` must match. A new class
-  needs an entry in `RIGS` (its joints, in pixels of the front view).
-- **Pixel pass:** scenery with custom depth stencil value 1 is drawn as outlined pixel art (`PP_PixelUnits3`). Characters
-  and tiles don't use it.
+- **Characters are rigged drawings.** To change one, change its turnaround sheet (front, side, back on white, arms a little
+  away from the body, empty hands), then run `python Tools/build_puppets.py <class>`. A new class needs an entry in `RIGS`:
+  its joints, in pixels of the front view. Animations are poses in `SFPuppet::Pose` (joint angles), so every class shares them.
+- **Ink pass:** scenery with custom depth stencil value 1 gets an ink outline (`PP_InkScenery1`). Characters carry their own
+  outline in the mesh; tiles have none.
 - **Equipment** lives in the rules (`Items()` in `SFCore.cpp`). Class stats in the table include the starting outfit. Each item
   needs `RawAssets/Icons/Items/<item id>.png` (white on transparent; the HUD tints it).
 - Keep UI textures and fonts in strong references. A weak pointer is lost to garbage collection when a level loads.
