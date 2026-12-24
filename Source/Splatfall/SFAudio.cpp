@@ -8,7 +8,7 @@
 // ------------------------------------------------------------------ tiny synthesiser
 namespace
 {
-constexpr int32 SR = 32000;
+constexpr int32 SFCueSampleRate = 32000;
 constexpr float TwoPi = 6.28318530718f;
 
 float MidiHz(float M) { return 440.f * FMath::Pow(2.f, (M - 69.f) / 12.f); }
@@ -35,7 +35,7 @@ struct FBuf
 	void Ensure(float EndSec)
 	{
 		if (Wrap > 0) return;
-		const int32 N = FMath::CeilToInt(EndSec * SR) + 1;
+		const int32 N = FMath::CeilToInt(EndSec * SFCueSampleRate) + 1;
 		if (S.Num() < N) S.SetNumZeroed(N);
 	}
 	void Add(int32 I, float V)
@@ -49,14 +49,14 @@ struct FBuf
 void Tone(FBuf& B, float T0, float Dur, float F0, float F1, EW W, float Amp, float Attack = .004f, float Pow = 1.5f, float Vib = 0.f, float VibHz = 5.5f)
 {
 	B.Ensure(T0 + Dur);
-	const int32 I0 = FMath::RoundToInt(T0 * SR), N = FMath::Max(1, FMath::RoundToInt(Dur * SR));
+	const int32 I0 = FMath::RoundToInt(T0 * SFCueSampleRate), N = FMath::Max(1, FMath::RoundToInt(Dur * SFCueSampleRate));
 	float Ph = 0.f;
 	for (int32 i = 0; i < N; ++i)
 	{
-		const float T = static_cast<float>(i) / SR, K = static_cast<float>(i) / N;
+		const float T = static_cast<float>(i) / SFCueSampleRate, K = static_cast<float>(i) / N;
 		float F = F0 * FMath::Pow(F1 / F0, K);
 		if (Vib > 0.f) F *= 1.f + Vib * FMath::Sin(TwoPi * VibHz * T);
-		Ph += F / SR;
+		Ph += F / SFCueSampleRate;
 		const float Env = FMath::Min(1.f, T / FMath::Max(Attack, 1e-4f)) * FMath::Pow(1.f - K, Pow);
 		B.Add(I0 + i, Amp * Env * Osc(W, Ph));
 	}
@@ -66,15 +66,15 @@ void Tone(FBuf& B, float T0, float Dur, float F0, float F1, EW W, float Amp, flo
 void Pad(FBuf& B, float T0, float Dur, float F, EW W, float Amp, float Attack, float Release, float DetuneCents = 7.f)
 {
 	B.Ensure(T0 + Dur);
-	const int32 I0 = FMath::RoundToInt(T0 * SR), N = FMath::Max(1, FMath::RoundToInt(Dur * SR));
+	const int32 I0 = FMath::RoundToInt(T0 * SFCueSampleRate), N = FMath::Max(1, FMath::RoundToInt(Dur * SFCueSampleRate));
 	const float Fa = F * FMath::Pow(2.f, DetuneCents / 1200.f), Fb = F / FMath::Pow(2.f, DetuneCents / 1200.f);
 	float Pa = 0.f, Pb = .37f, Lp = 0.f;
-	const float A = 1.f - FMath::Exp(-TwoPi * 2200.f / SR); // soften the edges
+	const float A = 1.f - FMath::Exp(-TwoPi * 2200.f / SFCueSampleRate); // soften the edges
 	for (int32 i = 0; i < N; ++i)
 	{
-		const float T = static_cast<float>(i) / SR;
-		Pa += Fa / SR;
-		Pb += Fb / SR;
+		const float T = static_cast<float>(i) / SFCueSampleRate;
+		Pa += Fa / SFCueSampleRate;
+		Pb += Fb / SFCueSampleRate;
 		const float Env = FMath::Min(1.f, T / Attack) * FMath::Clamp((Dur - T) / Release, 0.f, 1.f);
 		const float X = .5f * (Osc(W, Pa) + Osc(W, Pb));
 		Lp += A * (X - Lp);
@@ -87,14 +87,14 @@ void Noise(FBuf& B, float T0, float Dur, float Amp, float Attack, float Pow, flo
 {
 	B.Ensure(T0 + Dur);
 	FRandomStream R(static_cast<int32>(Seed));
-	const int32 I0 = FMath::RoundToInt(T0 * SR), N = FMath::Max(1, FMath::RoundToInt(Dur * SR));
+	const int32 I0 = FMath::RoundToInt(T0 * SFCueSampleRate), N = FMath::Max(1, FMath::RoundToInt(Dur * SFCueSampleRate));
 	float Lp = 0.f, Low = 0.f;
-	const float Ah = Hp > 0.f ? 1.f - FMath::Exp(-TwoPi * Hp / SR) : 0.f;
+	const float Ah = Hp > 0.f ? 1.f - FMath::Exp(-TwoPi * Hp / SFCueSampleRate) : 0.f;
 	for (int32 i = 0; i < N; ++i)
 	{
-		const float T = static_cast<float>(i) / SR, K = static_cast<float>(i) / N;
+		const float T = static_cast<float>(i) / SFCueSampleRate, K = static_cast<float>(i) / N;
 		const float Fc = Lp0 * FMath::Pow(Lp1 / Lp0, K);
-		const float A = 1.f - FMath::Exp(-TwoPi * Fc / SR);
+		const float A = 1.f - FMath::Exp(-TwoPi * Fc / SFCueSampleRate);
 		Lp += A * (R.FRandRange(-1.f, 1.f) - Lp);
 		float Y = Lp;
 		if (Hp > 0.f) { Low += Ah * (Y - Low); Y -= Low; }
@@ -149,7 +149,7 @@ TArray<uint8> RenderMusic()
 	const float Beat = 60.f / 96.f, Bar = Beat * 4.f;
 	const int32 Bars = 16;
 	FBuf B;
-	B.Wrap = FMath::RoundToInt(Bar * Bars * SR);
+	B.Wrap = FMath::RoundToInt(Bar * Bars * SFCueSampleRate);
 	B.S.SetNumZeroed(B.Wrap);
 
 	struct FChord { int32 T[3]; int32 Bass; };
@@ -319,8 +319,8 @@ TMap<FName, TArray<uint8>> RenderEffects()
 	{
 		const TArray<uint8>& Bytes = Out.FindChecked(FName(SourceId));
 		const int16* Samples = reinterpret_cast<const int16*>(Bytes.GetData());
-		const int32 Offset = FMath::RoundToInt(SR * Delay);
-		const int32 Count = FMath::Min(FMath::RoundToInt(SR * Length), FMath::FloorToInt((Bytes.Num() / 2 - 1) / Rate));
+		const int32 Offset = FMath::RoundToInt(SFCueSampleRate * Delay);
+		const int32 Count = FMath::Min(FMath::RoundToInt(SFCueSampleRate * Length), FMath::FloorToInt((Bytes.Num() / 2 - 1) / Rate));
 		Dest.Ensure(Delay + Length);
 		for (int32 i = 0; i < Count; ++i)
 		{
@@ -408,13 +408,13 @@ void USFAudioComponent::RenderAll()
 	const double T0 = FPlatformTime::Seconds();
 	Pcm = RenderEffects();
 	MusicLoop = RenderMusic();
-	UE_LOG(LogTemp, Log, TEXT("Splatfall audio: %d effects and a %.1f s theme synthesised in %.0f ms"), Pcm.Num(), MusicLoop.Num() / 2.f / SR, (FPlatformTime::Seconds() - T0) * 1000.0);
+	UE_LOG(LogTemp, Log, TEXT("Splatfall audio: %d effects and a %.1f s theme synthesised in %.0f ms"), Pcm.Num(), MusicLoop.Num() / 2.f / SFCueSampleRate, (FPlatformTime::Seconds() - T0) * 1000.0);
 }
 
 USoundWaveProcedural* USFAudioComponent::MakeWave() const
 {
 	USoundWaveProcedural* W = NewObject<USoundWaveProcedural>(const_cast<USFAudioComponent*>(this));
-	W->SetSampleRate(SR);
+	W->SetSampleRate(SFCueSampleRate);
 	W->NumChannels = 1;
 	W->Duration = INDEFINITELY_LOOPING_DURATION;
 	W->SoundGroup = SOUNDGROUP_Default;
@@ -448,7 +448,7 @@ void USFAudioComponent::Play(FName Id, float Volume, float PitchJitter)
 	C->bIsUISound = true;
 	C->Play();
 	// a procedural wave never ends by itself, so stop it once its samples have played
-	Live.Add({C, Now + Data->Num() / 2.0 / SR / Pitch + .15});
+	Live.Add({C, Now + Data->Num() / 2.0 / SFCueSampleRate / Pitch + .15});
 }
 
 void USFAudioComponent::ToggleMusic() { bMusic = !bMusic; }
@@ -503,7 +503,7 @@ bool FSFCueTest::RunTest(const FString&)
 		for (int32 i = 0; i < Count; ++i) Peak = FMath::Max(Peak, FMath::Abs(int32(Samples[i])));
 		TestTrue(FString::Printf(TEXT("%s audible with headroom"), Key), Peak > 1000 && Peak < 30000);
 		TestTrue(FString::Printf(TEXT("%s ends cleanly"), Key), Samples[Count - 1] == 0);
-		AddInfo(FString::Printf(TEXT("%s: %d ms, peak %d"), Key, Count * 1000 / SR, Peak));
+		AddInfo(FString::Printf(TEXT("%s: %d ms, peak %d"), Key, Count * 1000 / SFCueSampleRate, Peak));
 	}
 	return !HasAnyErrors();
 }
