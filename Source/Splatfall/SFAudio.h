@@ -7,8 +7,8 @@
 class UAudioComponent;
 class USoundWaveProcedural;
 
-// All of Splatfall's sound, synthesised in code at BeginPlay so the game needs no audio assets:
-// a looping battle theme and one-shot effects for the menu, casts, impacts, turns and results.
+// The built-in sound bank supports optional recorded WAV overrides.
+// Recordings are optional in both the editor and packaged builds.
 UCLASS(ClassGroup = (Splatfall))
 class SPLATFALL_API USFAudioComponent : public UActorComponent
 {
@@ -23,6 +23,17 @@ public:
 	// Plays a synthesised effect by name (see SFAudio.cpp for the list). PitchJitter varies each play a little.
 	void Play(FName Id, float Volume = 1.f, float PitchJitter = .04f);
 	void ToggleMusic();
+	void CastCue(int32 Rank, bool bPhysical, bool bHoly);
+#if !UE_BUILD_SHIPPING
+	bool bSoundLab = false;
+	int32 CueIndex = 0;
+	TArray<FName> CueList;
+	void ToggleLab();
+	void Preview(int32 Step, float GainDelta, bool bReset);
+	float CueGain(FName Id) const { return Gains.FindRef(Id, 1.f); }
+	bool IsRecording(FName Id) const { return Recordings.Contains(Id); }
+	float CueSeconds(FName Id) const;
+#endif
 	void DuckMusic(float To, float Seconds); // e.g. under the victory fanfare
 
 	UPROPERTY(EditAnywhere, Category = "Splatfall|Audio", meta = (ClampMin = "0", ClampMax = "2"))
@@ -35,6 +46,9 @@ public:
 	bool bMusic = true;
 
 private:
+	TMap<FName, float> Gains;
+	TSet<FName> Recordings;
+	TWeakObjectPtr<UAudioComponent> Audition;
 	void RenderAll();
 	USoundWaveProcedural* MakeWave() const;
 	void FeedMusic();

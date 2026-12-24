@@ -5,6 +5,7 @@
 #include "SFBattleManager.h"
 #include "SFCameraPawn.h"
 #include "SFHUD.h"
+#include "SFAudio.h"
 
 ASFPlayerController::ASFPlayerController()
 {
@@ -37,6 +38,21 @@ void ASFPlayerController::PlayerTick(float DeltaTime)
 	ASFCameraPawn* Cam = Cast<ASFCameraPawn>(GetPawn());
 
 #if !UE_BUILD_SHIPPING
+	if (USFAudioComponent* Bank = M->Audio.Get(); Bank && !M->Lab.Active && M->GetState() == ESFState::Title)
+	{
+		if (WasInputKeyJustPressed(EKeys::F7)) { Bank->ToggleLab(); return; }
+		if (Bank->bSoundLab)
+		{
+			if (WasInputKeyJustPressed(EKeys::Escape)) Bank->ToggleLab();
+			else if (WasInputKeyJustPressed(EKeys::Down)) Bank->Preview(1, 0.f, false);
+			else if (WasInputKeyJustPressed(EKeys::Up)) Bank->Preview(-1, 0.f, false);
+			else if (WasInputKeyJustPressed(EKeys::Left)) Bank->Preview(0, -.05f, false);
+			else if (WasInputKeyJustPressed(EKeys::Right)) Bank->Preview(0, .05f, false);
+			else if (WasInputKeyJustPressed(EKeys::R)) Bank->Preview(0, 0.f, true);
+			else if (WasInputKeyJustPressed(EKeys::SpaceBar) || WasInputKeyJustPressed(EKeys::Enter)) Bank->Preview(0, 0.f, false);
+			return;
+		}
+	}
 	if (!M->Lab.Active && M->GetState() == ESFState::Title && WasInputKeyJustPressed(EKeys::F8))
 	{
 		M->OpenLab();

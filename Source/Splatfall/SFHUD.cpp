@@ -1,4 +1,5 @@
 #include "SFHUD.h"
+#include "SFAudio.h"
 
 #include "CanvasItem.h"
 #include "Components/SceneCaptureComponent2D.h"
@@ -340,6 +341,53 @@ void ASFHUD::DrawHUD()
 	UIScale = Canvas->ClipY / 1080.f;
 	HudTime += GetWorld() ? GetWorld()->GetDeltaSeconds() : 1.f / 60.f;
 #if !UE_BUILD_SHIPPING
+	if (const USFAudioComponent* Bank = M->Audio.Get(); Bank && Bank->bSoundLab && Bank->CueList.IsValidIndex(Bank->CueIndex))
+	{
+		const float W = Canvas->ClipX, H = Canvas->ClipY;
+		const float K = FMath::Min(UIScale, W / 1520.f);
+		const float X = W * .5f - 646*K, Y = H * .5f - 404*K;
+		const FLinearColor Crystal(.38f, .88f, .97f);
+		FadeV(0, 0, W, H, WithA(Ink, .96f), FLinearColor(.009f,.02f,.038f,.99f));
+		Txt(TEXT("S P L A T F A L L     /     S O U N D   L A B"), X, Y, Sans(), 23*K, Gold);
+		TxtRight(TEXT("CRYSTALLINE RESONANCE"), X+1292*K, Y, Sans(), 23*K, Crystal);
+		Hair(X, Y+60*K, 1292*K, .9f, .24f, Gold);
+		const int32 Selected = Bank->CueIndex;
+		const int32 Total = Bank->CueList.Num();
+		const int32 First = FMath::Clamp(Selected - 5, 0, FMath::Max(0, Total - 11));
+		auto Label = [](FName Id) {
+			FString Name = Id.ToString().Replace(TEXT("_"), TEXT(" ")).ToUpper();
+			if (Name.StartsWith(TEXT("CHARGE")) || Name.StartsWith(TEXT("WHOOSH")))
+			{
+				if (Name.EndsWith(TEXT(" 2"))) Name = Name.LeftChop(2) + TEXT("  II");
+				else if (Name.EndsWith(TEXT(" 3"))) Name = Name.LeftChop(2) + TEXT("  III");
+				else Name += TEXT("  I");
+			}
+			return Name;
+		};
+		for (int32 I = First; I < FMath::Min(Total, First+11); ++I)
+		{
+			const float RowY = Y+(100+I*54-First*54)*K;
+			if (I == Selected)
+			{
+				FadeH(X, RowY-7*K, 520*K, 46*K, Crystal, .24f, 0.f);
+				Diamond(X+18*K, RowY+15*K, 7*K, Crystal);
+			}
+			Txt(Label(Bank->CueList[I]), X+46*K, RowY, Sans(), 25*K, I == Selected ? Crystal : ParchDim);
+		}
+		const FName Id = Bank->CueList[Selected];
+		const float Gain = Bank->CueGain(Id);
+		const float L = X+580*K;
+		Txt(FString::Printf(TEXT("CUE   %02d   /   %02d"), Selected+1, Total), L, Y+170*K, Sans(), 23*K, Gold);
+		Txt(Label(Id), L, Y+224*K, Serif(), 49*K, Parch);
+		Txt(FString::Printf(TEXT("%.2f s     /     %s"), Bank->CueSeconds(Id), Bank->IsRecording(Id) ? TEXT("WAV") : TEXT("BUILT IN")), L, Y+310*K, Sans(), 23*K, ParchDim);
+		Txt(TEXT("CUE VOLUME"), L, Y+442*K, Sans(), 22*K, Gold);
+		TxtRight(FString::Printf(TEXT("%d%%"), FMath::RoundToInt(Gain*100)), X+1292*K, Y+434*K, Sans(), 31*K, Crystal);
+		Bar(L, Y+500*K, 712*K, 12*K, Gain/1.25f, Ally, Crystal);
+		Txt(TEXT("Music muted while auditioning. Changes save on exit."), L, Y+556*K, Sans(), 21*K, ParchDim);
+		Hair(X, Y+722*K, 1292*K, .85f, .22f, Gold);
+		TxtCenter(TEXT("Up / Down   Audition      Space   Replay      Left / Right   Volume      R   Reset cue      Esc   Save and close"), W*.5f, Y+760*K, Sans(), 23*K, Parch);
+		return;
+	}
 	if (M->Lab.Active)
 	{
 		const auto& FX = M->Lab;
@@ -901,7 +949,7 @@ void ASFHUD::DrawTitle(ASFBattleManager* M)
 		TxtCenter(TEXT("Click or press Enter to begin"), SW * .5f, SH * .68f, Sf, 32.f * s, WithA(Parch, Blink));
 	}
 #if !UE_BUILD_SHIPPING
-	TxtCenter(TEXT("F8    /    Splatfall FX Lab"), SW * .5f, SH * .79f, Sans(), 23.f * s, WithA(Gold, A));
+	TxtCenter(TEXT("F7    Sound Lab           F8    FX Lab"), SW * .5f, SH * .79f, Sans(), 23.f * s, WithA(Gold, A));
 #endif
 	TxtCenter(TEXT("Vertical slice  \u00B7  three chapters"), SW * .5f, SH - 70.f * s, Sans(), 20.f * s, WithA(ParchDim, .8f * A));
 }
