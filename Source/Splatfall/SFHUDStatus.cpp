@@ -77,7 +77,8 @@ const TCHAR* KindName(const sf::Resolved& R)
 bool GroundEffect(const std::string& Id, FString& Text, FString& IconId, FLinearColor& Col)
 {
 	if (Id == "fireball" || Id == "bomb" || Id == "firewall" || Id == "sunfall") { Text = TEXT("Sets the ground on fire"); IconId = TEXT("fx_fire"); Col = FLinearColor(1.f, .5f, .2f); return true; }
-	if (Id == "frost" || Id == "tempest" || Id == "winterhold") { Text = TEXT("Freezes the ground: units slide"); IconId = TEXT("fx_ice"); Col = FLinearColor(.6f, .88f, 1.f); return true; }
+	if (Id == "downpour") { Text = TEXT("Soaks the ground: freezes and conducts"); IconId = TEXT("fx_ice"); Col = FLinearColor(.36f, .7f, 1.f); return true; }
+	if (Id == "frost" || Id == "flashfreeze" || Id == "tempest" || Id == "winterhold") { Text = TEXT("Freezes the ground: units slide"); IconId = TEXT("fx_ice"); Col = FLinearColor(.6f, .88f, 1.f); return true; }
 	if (Id == "sanctuary" || Id == "haven") { Text = TEXT("Consecrates the ground: heals your side"); IconId = TEXT("fx_holy"); Col = FLinearColor(1.f, .86f, .45f); return true; }
 	return false;
 }
@@ -201,7 +202,8 @@ void ASFHUD::DrawStatus(ASFBattleManager* M)
 		const int32 Count=int32(Rows.size()), First=FMath::Clamp(St.Row-4,0,FMath::Max(0,Count-8));
 		Txt(FString::Printf(TEXT("%d JP    /    %d HP    %d MP    %d ATK    %d MAG"),U.job.jp,U.hpMax,U.mpMax,U.pa,U.ma),Xp(660),166*s,Sf,32*s,Gold);
 		const FString Second=U.job.secondary.empty()?FString(TEXT("None")):ToStr(sf::Abilities().at(U.job.secondary).name);
-		Txt(FString(TEXT("Secondary   "))+Second+TEXT("       Passive   ")+(U.job.passive.empty()?FString(TEXT("None")):ToStr(U.job.passive)),Xp(660),218*s,Sans(),23*s,Parch);
+		const FString Class2=U.job.second.empty()?FString():FString(TEXT("Second class   "))+(U.job.second=="shaper"?FString(TEXT("Landshaper")):ToStr(U.job.second))+TEXT("       ");
+		Txt(Class2+TEXT("Secondary   ")+Second+TEXT("       Passive   ")+(U.job.passive.empty()?FString(TEXT("None")):ToStr(U.job.passive)),Xp(660),218*s,Sans(),23*s,Parch);
 		for (int32 I=First;I<FMath::Min(Count,First+8);++I)
 		{
 			const auto& R=Rows[I];
@@ -210,7 +212,7 @@ void ASFHUD::DrawStatus(ASFBattleManager* M)
 			const auto RowInk=St.Academy==1?ClassColor(R.id):Cc;
 			DrawRect(WithA(RowInk,Pick?.31f:.085f),Xp(650),Y,1190*s,63*s);
 			if (Pick) DrawRect(WithA(Gold,.75f+.2f*FMath::Sin(HudTime*4)),Xp(650),Y,5*s,63*s);
-			const std::string Symbol=St.Academy==1?(R.id=="knight"?"guard":R.id=="mage"?"fireball":"renewal"):sf::ElementFX(R.id);
+			const std::string Symbol=R.id=="shaper"?"downpour":St.Academy==1?(R.id=="knight"?"guard":R.id=="mage"?"fireball":"renewal"):sf::ElementFX(R.id);
 			if (UTexture2D* Icon=AbilityIcon(ToStr(Symbol),1)) Tex(Icon,Xp(671),Y+6*s,50*s,50*s,FLinearColor::White);
 			else Diamond(Xp(696),Y+31*s,10*s,Pick?Gold:RowInk);
 			Txt(ToStr(R.label),Xp(745),Y+11*s,Sf,31*s,Pick?Gold:Parch);
@@ -223,7 +225,7 @@ void ASFHUD::DrawStatus(ASFBattleManager* M)
 			Txt(ToStr(R.detail),Xp(655),862*s,Sans(),21*s,Parch);
 			const TCHAR* Help=St.Armed>=0?TEXT("Confirm again to commit     /     Esc cancels"):
 				St.Academy==1?TEXT("Incompatible gear returns to the bag. Check Gear before battle."):
-				St.Academy==3?TEXT("Buy a skill in another job first. Field arts and finishers stay with their job."):
+				St.Academy==3?TEXT("Take a second class whole, or borrow one skill you bought in another job."):
 				St.Academy==4?TEXT("Buy a passive in Learn, then equip it on any job."):TEXT("Spend JP earned by using skills. Purchased ranks remain selectable.");
 			Txt(Help,Xp(655),909*s,Sans(),23*s,Gold);
 		}

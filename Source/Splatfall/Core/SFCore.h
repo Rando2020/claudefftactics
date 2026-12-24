@@ -23,7 +23,7 @@ enum class Kind { Phys, Mag, Heal, Buff, Thrown };
 //  Fire: damage when walked through and at the start of a turn spent on it. Melts ice.
 //  Ice:  stepping on it slides you until something stops you (free distance). Puts out fire.
 //  Holy: the consecrating team heals and loses Burn at turn start. Fire and ice can't overwrite it.
-enum class Field { None, Fire, Ice, Holy };
+enum class Field { None, Fire, Ice, Holy, Wet };
 
 // How long each field lasts, in unit turns (7 units on the board = about one round).
 constexpr int FIRE_TURNS = 8;
@@ -31,6 +31,7 @@ constexpr int FIREBALL_TURNS = 2;
 constexpr int BOMB_FIRE_TURNS = 5;
 constexpr int ICE_TURNS = 12;
 constexpr int HOLY_TURNS = 12;
+constexpr int WET_TURNS = 12;
 
 struct Tile
 {
@@ -137,6 +138,7 @@ struct JobProgress
 {
 	int jp = 0;
 	std::string primary, secondary, passive;
+	std::string second; // a whole second class, used alongside the main one
 	std::map<std::string, int> learned;
 };
 
@@ -178,6 +180,16 @@ struct Hit
 	bool critical = false;
 };
 
+struct Step { int x, z; };
+
+// A unit knocked back: where it stood, then every tile it crossed (a slide on ice included).
+struct Shove
+{
+	int unit = -1;
+	Step from{0, 0};
+	std::vector<Step> path;
+};
+
 struct ActionResult
 {
 	std::vector<Hit> hits;
@@ -188,6 +200,7 @@ struct ActionResult
 	std::string combo;
 	int intercepted = -1;
 	std::vector<int> pushed;
+	std::vector<Shove> shoves; // one per pushed unit
 };
 
 struct TickResult
@@ -197,8 +210,6 @@ struct TickResult
 	bool cleansed = false;            // holy ground removed Burn
 	bool died = false;
 };
-
-struct Step { int x, z; };
 
 struct MoveResult
 {
@@ -284,6 +295,7 @@ int FocusCost(const std::string& id);
 bool Ultimate(const std::string& id);
 bool Mastery(const std::string& id);
 bool Battlefield(const std::string& id);
+bool Landshaping(const std::string& id); // the Landshaper's skills: they work the ground and spare allies
 std::string ElementFX(const std::string& id);
 
 class Battle
@@ -316,6 +328,8 @@ public:
 
 	// movement
 	std::map<int, ReachNode> Seen(const Unit& u) const;           // BFS tree incl. pass-through tiles
+	// Tiles crossed after stepping onto ice at x,z while heading dx,dz. Empty when nothing slides.
+	std::vector<Step> SlideFrom(const Unit& u, int x, int z, int dx, int dz) const;
 	std::vector<Step> Reachable(const Unit& u) const;            // empty tiles the unit can stop on
 	std::vector<Step> PathTo(const Unit& u, int x, int z) const; // steps excluding start; empty if unreachable
 	MoveResult MoveUnit(Unit& u, const std::vector<Step>& path);
@@ -325,8 +339,12 @@ public:
 	bool IsShore(int x, int z) const;
 	bool CanIgnite(int x, int z) const;
 	bool CanHoldField(int x, int z) const { const Tile* t = TileAt(x, z); return t && !t->water && !t->blocked; }
+	void Rain(int x, int z, int radius, int turns);
 	bool CanPaint(int x, int z, Field f) const;
 	std::vector<Step> FieldFootprint(const Resolved& ab, const Unit& caster, int tx, int tz) const;
+	// Every tile a cast leaves painted. Freezing one tile of a puddle freezes all the wet ground joined to it.
+	std::vector<Step> PaintFootprint(const Resolved& ab, const Unit& caster, int tx, int tz) const;
+	Field PaintKind(const Resolved& ab) const;
 	bool CanCastOnGround(const Resolved& ab, const Unit& caster, int tx, int tz) const;
 	bool PaintsField(const Resolved& ab) const; // can target empty ground because it leaves terrain
 	// Paints one tile, applying the interactions (fire melts ice, ice puts out fire, holy resists both).

@@ -6,6 +6,7 @@
 #include "SFSpellFX.h"
 #include "SFBattleManager.generated.h"
 
+class UNiagaraSystem;
 class ASFUnitActor;
 class ASFCameraPawn;
 class UInstancedStaticMeshComponent;
@@ -295,6 +296,7 @@ private:
 	void BeginTarget(const std::string& AbilityId, int32 Rank = 1);
 	void UpdateTargetHint();
 	void Execute(int32 CasterIdx, const sf::Resolved& Ab, int32 Tx, int32 Tz);
+	float RainOver(const FSFFxCast& Fx, TFunction<void(int32)> Land);
 	void ExecuteAttack(int32 CasterIdx, const sf::Resolved& Ab, int32 Tx, int32 Tz);
 	void AfterPlayerAction();
 	void EnemyAct();
@@ -335,6 +337,7 @@ private:
 	int32 LabFireAge = 0;
 	void TestCombatStorm();
 	void TestCombatFireball();
+	void TestLandshaper();
 #endif
 	ESFState State = ESFState::Intro;
 	int32 Active = -1;
@@ -343,6 +346,7 @@ private:
 	int32 MenuSel = 0;
 	bool bSubMenu = false;
 	int32 MenuDepth = 0;
+	bool bSecondKit = false; // the ability list shows the second class's skills
 	FString MenuTitle;
 	FSFStatusScreen Status;
 	sf::PartyGear Gear;
@@ -359,6 +363,15 @@ private:
 	TArray<int32> PathKeys, PathFireKeys; // move preview dots
 	TArray<float> FieldStr, FieldTarget;   // 3 layers (fire, ice, holy) x W x D, what the board shows
 	// XY is the tile offset from the impact. Z is radius in tiles, negative when idle.
+	UPROPERTY(Transient) TObjectPtr<UProceduralMeshComponent> RidgeCards;
+	UPROPERTY(Transient) TArray<TObjectPtr<UNiagaraSystem>> RidgeBursts;
+	void BuildRidge(UMaterialInterface* Mat);
+	void TickRidge(float Dt);
+	void RidgeBurst(int32 X, int32 Z, bool bSteam);
+	float RidgeYaw = 999.f, ShowerTimer = 0.f;
+	FRandomStream RidgeRain;
+	int32 BurstBudget = 4;
+	bool bRidgeDirty = true;
 	TArray<FVector3f> FieldWaves;
 	bool bFieldsDirty = false;
 	void UpdateFieldDetail(float Dt, bool bChanged);

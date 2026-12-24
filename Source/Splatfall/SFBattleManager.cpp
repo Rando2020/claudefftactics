@@ -2,6 +2,9 @@
 #include "SFVariation.h"
 #include "SFArt.h"
 #include "Engine/Texture2D.h"
+#include "NiagaraSystem.h"
+#include "NiagaraFunctionLibrary.h"
+#include "SFRidgeAtlas.h"
 #include "UnrealClient.h"
 #include "ProceduralMeshComponent.h"
 
@@ -158,6 +161,7 @@ void ASFBattleManager::BeginPlay()
 		OpenLab();
 		if (Lab.Active) return;
 	}
+	if (FParse::Param(FCommandLine::Get(), TEXT("LandshaperTest"))) { TestLandshaper(); return; }
 	if (FParse::Param(FCommandLine::Get(), TEXT("StormCombatTest"))) { TestCombatStorm(); return; }
 	if (FParse::Param(FCommandLine::Get(), TEXT("FireballCombatTest")))
 	{
@@ -921,7 +925,7 @@ void ASFBattleManager::BuildBoard()
 			}
 			else if (T.crystal) Kit.Crystal(KitCenter);
 			else if (T.blocked) Kit.Rock(KitCenter, 39, 37, 46, SFEnvironment::FKit::Slate);
-			else if (T.field == sf::Field::None && R.FRand() < (bAbbey ? .11f : bFrost ? .18f : .45f))
+			else if (T.field == sf::Field::None && R.FRand() < (bAbbey ? .11f : bFrost ? .18f : Battle.CanIgnite(X,Z) ? 0.f : .22f))
 			{
 				// little set dressing, kept low so it never hides a unit
 				const int32 Kind = static_cast<int32>(K);
@@ -1002,6 +1006,7 @@ void ASFBattleManager::BuildBoard()
 
 // ------------------------------------------------------------------ splat terrain on the board
 #include "SFFieldDetail.inl"
+#include "SFRidge.inl"
 
 void ASFBattleManager::BuildFieldLayers()
 {
@@ -1029,6 +1034,7 @@ void ASFBattleManager::BuildFieldLayers()
 		FieldISMs.Add(I);
 	}
 	if (!Mat) return;
+	BuildRidge(Mat); // wet ground can be made on any map
 	FieldDetail = NewObject<UProceduralMeshComponent>(this);
 	FieldDetail->SetupAttachment(RootComponent);
 	FieldDetail->SetCollisionEnabled(ECollisionEnabled::NoCollision);
@@ -1130,6 +1136,7 @@ void ASFBattleManager::DrawFire()
 void ASFBattleManager::SyncFields(bool bFromSpell, int32 HitX, int32 HitZ)
 {
 	DrawFire();
+	bRidgeDirty = true;
 	RefreshScore(Audio.Get(), Battle);
 	if (FieldTarget.Num() != 3 * sf::W * sf::D) return;
 	const int32 N = sf::W * sf::D;
@@ -1165,6 +1172,7 @@ void ASFBattleManager::SyncFields(bool bFromSpell, int32 HitX, int32 HitZ)
 
 void ASFBattleManager::FieldBurst(int32 X, int32 Z, int32 Layer, bool bSteam)
 {
+	if (Layer == 0 || bSteam) RidgeBurst(X,Z,bSteam);
 	if (!Splats) return;
 	const FVector3f C(TileTop(X, Z) / 100.f);
 	const float Tm = TileSize / 100.f;
@@ -1205,6 +1213,8 @@ void ASFBattleManager::TickFields(float Dt)
 			const float Previous = Wave.Z;
 			Wave.Z += Dt * (L == 0 ? 4.8f : 3.9f);
 			const float Trigger = FMath::Max(.025f, Distance - .17f);
+			// Sprite frames run on the GPU. Only rebuild cards as a wave reaches a tile centre.
+			if (Previous < Distance && Wave.Z >= Distance) bRidgeDirty = true;
 			if (Previous < Trigger && Wave.Z >= Trigger)
 				FieldBurst(K % sf::W, K / sf::W, L, Tg <= 0.f);
 			bFieldsDirty = true;
@@ -1216,6 +1226,7 @@ void ASFBattleManager::TickFields(float Dt)
 		S = Tg > S ? FMath::Min(Tg, S + Rate * Dt) : FMath::Max(Tg, S - Rate * Dt);
 		bFieldsDirty = true;
 	}
+	if (RidgeCards) TickRidge(Dt);
 	UpdateFieldDetail(Dt, bFieldsDirty);
 	if (bFieldsDirty) RebuildFieldInstances();
 	for (int32 L = 0; L < 3; ++L)
@@ -1310,6 +1321,9 @@ FString ASFBattleManager::FieldLabel(int32 X, int32 Z, FLinearColor& Color) cons
 		Color = IceTint;
 		if (T.water && T.fieldTurns == 1 && Battle.UnitAt(X,Z)) return TEXT("Thin ice: holds until vacated");
 		return FString::Printf(TEXT("Ice  \u00B7  slides  \u00B7  %s"), *Turns);
+	case sf::Field::Wet:
+		Color = FLinearColor(.36f,.84f,1.f);
+		return FString::Printf(TEXT("Wet  \u00B7  conducts lightning  \u00B7  %s"), *Turns);
 	case sf::Field::Holy:
 		Color = HolyTint;
 		return FString::Printf(TEXT("Holy ground  \u00B7  +%d %s  \u00B7  %s"), T.fieldPower, T.fieldTeam == sf::Team::Player ? TEXT("allies") : TEXT("foes"), *Turns);
@@ -1647,6 +1661,7 @@ FString ASFBattleManager::SkillsetName(const std::string& Cls) const
 	if (Cls == "goblin") return TEXT("Goblin Tricks");
 	if (Cls == "brute") return TEXT("Brute Force");
 	if (Cls == "hexer") return TEXT("Dark Arts");
+	if (Cls == "shaper") return TEXT("Landshaping");
 	return TEXT("Skills");
 }
 
@@ -1687,6 +1702,7 @@ void ASFBattleManager::OpenAct()
 	Menu.Reset();
 	Menu.Add({TEXT("Attack"), TEXT(""), TEXT("attack"), !bActed});
 	if (!U.spells.empty()) Menu.Add({SkillsetName(U.cls), TEXT(""), TEXT("skills"), !bActed});
+	if (!U.job.second.empty() && U.job.second != U.cls) Menu.Add({SkillsetName(U.job.second), TEXT(""), TEXT("second"), !bActed});
 	for (const auto& Id : U.spells)
 		if (!sf::Ultimate(Id) && !sf::Battlefield(Id) && sf::ElementFX(Id) != Id && Battle.SpellLv(U, Id)) { Menu.Add({TEXT("Variants"), TEXT(""), TEXT("variants"), !bActed}); break; }
 	for (const auto& Id : U.spells)
@@ -1766,10 +1782,11 @@ void ASFBattleManager::OpenMagic(bool Learn, bool Variants, bool Arts, bool Ulti
 	State = ESFState::Menu;
 	bSubMenu = true;
 	MenuDepth = 2;
-	MenuTitle = FString::Printf(TEXT("%s    %d JP"), Ultimates ? TEXT("Ultimates") : Arts ? (Learn ? TEXT("Learn Arts") : TEXT("Field Arts")) : Learn ? TEXT("Learn") : Variants ? TEXT("Variants") : *SkillsetName(U.cls), U.job.jp);
+	MenuTitle = FString::Printf(TEXT("%s    %d JP"), Ultimates ? TEXT("Ultimates") : Arts ? (Learn ? TEXT("Learn Arts") : TEXT("Field Arts")) : Learn ? TEXT("Learn") : Variants ? TEXT("Variants") : *SkillsetName(bSecondKit ? U.job.second : U.cls), U.job.jp);
 	Menu.Reset();
 	for (const std::string& Id : U.spells)
 	{
+		if (!Learn && !Variants && !Arts && !Ultimates && !U.job.second.empty() && sf::Landshaping(Id) != bSecondKit) continue;
 		const auto& Ability = sf::Abilities().at(Id);
 		const int32 Known = Battle.SpellLv(U, Id);
 		const int32 Cost = Battle.LearnCost(U, Id);
@@ -1927,6 +1944,8 @@ void ASFBattleManager::UpdateTargetHint()
 			AoeSet.Add(sf::Battle::Key(Cell.x, Cell.z));
 			StormRoute.Add(FIntPoint(Cell.x,Cell.z));
 		}
+	if (Battle.PaintKind(Targeting) == sf::Field::Ice)
+		for (const sf::Step& Cell : Battle.PaintFootprint(Targeting, U, HoverX, HoverZ)) AoeSet.Add(sf::Battle::Key(Cell.x, Cell.z));
 	bIceRoute = Targeting.id == "frost";
 	if (Targeting.id == "chain")
 		for (int Id : Aff) StormRoute.Add(FIntPoint(Battle.units[Id].x,Battle.units[Id].z));
@@ -1959,27 +1978,39 @@ void ASFBattleManager::UpdateTargetHint()
 	}
 	if (Aff.empty() && sf::Battlefield(Targeting.id)) Line = ToF(Targeting.desc);
 	else if (Aff.empty()) Line += Targeting.leap ? TEXT("  leap here") : TEXT("  no one there");
+	if (Targeting.id == "gale" || Targeting.id == "bash")
+	{
+		// Try it on a copy of the board to show where each foe ends up.
+		sf::Battle Trial = Battle;
+		const sf::ActionResult Tried = Trial.Perform(Trial.units[Active], Targeting, HoverX, HoverZ);
+		for (const sf::Shove& Push : Tried.shoves)
+		{
+			for (const sf::Step& Cell : Push.path) AoeSet.Add(sf::Battle::Key(Cell.x, Cell.z));
+			Line += FString::Printf(TEXT("  %s pushed %d"), *ToF(Battle.units[Push.unit].name), static_cast<int32>(Push.path.size()));
+		}
+	}
 	if (Battle.PaintsField(Targeting))
 	{
-		const auto FieldElement = sf::ElementFX(Targeting.id);
-		const bool bFire = FieldElement == "fireball" || Targeting.id == "bomb", bIce = FieldElement == "frost" || Targeting.id == "tempest";
-		int32 Melts = 0, Painted = 0, Crossings = 0, Held = 0;
-		const sf::Field Kind = bFire ? sf::Field::Fire : bIce ? sf::Field::Ice : sf::Field::Holy;
-		for (const sf::Step& Cell : Battle.FieldFootprint(Targeting, U, HoverX, HoverZ))
+		const sf::Field Kind = Battle.PaintKind(Targeting);
+		const bool bFire = Kind == sf::Field::Fire, bIce = Kind == sf::Field::Ice, bWet = Kind == sf::Field::Wet;
+		int32 Dries = 0, Melts = 0, Painted = 0, Crossings = 0, Held = 0;
+		for (const sf::Step& Cell : Battle.PaintFootprint(Targeting, U, HoverX, HoverZ))
 		{
 			if (!Battle.CanPaint(Cell.x, Cell.z, Kind)) continue;
 			const sf::Tile& Ground = Battle.tiles[Cell.z][Cell.x];
-			if (bFire && Ground.field == sf::Field::Ice && Ground.water && Battle.UnitAt(Cell.x,Cell.z)) ++Held;
+			if (bFire && Ground.field == sf::Field::Wet) ++Dries;
+			else if (bFire && Ground.field == sf::Field::Ice && Ground.water && Battle.UnitAt(Cell.x,Cell.z)) ++Held;
 			else if ((bFire && Ground.field == sf::Field::Ice) || (bIce && Ground.field == sf::Field::Fire)) ++Melts;
 			else if (bIce && Ground.water) ++Crossings;
 			else ++Painted;
 		}
 		if (Painted && Targeting.id == "fireball") Line += TEXT("  3x3 / 2 unit turns");
-		if (Painted) Line += FString::Printf(TEXT("  %s %d"), bFire ? TEXT("ignites") : bIce ? TEXT("freezes") : TEXT("blesses"), Painted);
+		if (Painted) Line += FString::Printf(TEXT("  %s %d"), bFire ? TEXT("ignites") : bIce ? TEXT("freezes") : bWet ? TEXT("soaks") : TEXT("blesses"), Painted);
 		if (Crossings) Line += FString::Printf(TEXT("  freezes %d water"), Crossings);
+		if (Dries) Line += FString::Printf(TEXT("  dries %d"), Dries);
 		if (Melts) Line += FString::Printf(TEXT("  %s %d"), bFire ? TEXT("melts") : TEXT("extinguishes"), Melts);
 		if (Held) Line += TEXT("  ice holds until vacated");
-		if (!Painted && !Crossings && !Melts && !Held) Line += TEXT("  no terrain change");
+		if (!Painted && !Crossings && !Dries && !Melts && !Held) Line += TEXT("  no terrain change");
 	}
 	if (Targeting.id=="runeblade" || Targeting.id=="prismatic")
 		Line += Targeting.burn ? TEXT("   Absorb fire") : Targeting.slow ? TEXT("   Absorb ice") : TEXT("   Uninfused");
@@ -2047,6 +2078,19 @@ void ASFBattleManager::Execute(int32 CasterIdx, const sf::Resolved& Ab, int32 Tx
 	ExecuteAttack(CasterIdx, Ab, Tx, Tz);
 }
 
+// Rain falling on every tile the cast covers.
+float ASFBattleManager::RainOver(const FSFFxCast& Fx, TFunction<void(int32)> Land)
+{
+	if (Splats)
+		for (const FVector3f& Tile : Fx.AoeTiles)
+			for (int32 I = 0; I < 26; ++I)
+				Splats->Add(FSplat(Tile + FVector3f(FMath::FRandRange(-.45f,.45f), FMath::FRandRange(-.45f,.45f), 2.1f))
+					.Vel(FVector3f(.25f,0.f,-6.2f)).Delay(FMath::FRandRange(0.f,.75f)).Lifetime(.33f).Rad(.017f,.008f)
+					.Stretch(5.f,1).Color(FLinearColor(.6f,.9f,1.25f)).Alpha(.75f).Fade(.03f,.15f));
+	After(.45f, [Land, N = Fx.Hits.Num()] { for (int32 I = 0; I < N; ++I) Land(I); });
+	return 1.1f;
+}
+
 void ASFBattleManager::ExecuteAttack(int32 CasterIdx, const sf::Resolved& Ab, int32 Tx, int32 Tz)
 {
 	sf::Unit& C = Battle.units[CasterIdx];
@@ -2057,11 +2101,16 @@ void ASFBattleManager::ExecuteAttack(int32 CasterIdx, const sf::Resolved& Ab, in
 	FSFFxCast Fx;
 	Fx.Id = ToF(sf::ElementFX(Ab.id));
 	if (Ab.id=="anchorfall" || Ab.id=="stormdebt" || Ab.id=="sunthread") Fx.Id=ToF(Ab.id);
+	// Landshaping borrows the ice, line and ground impact effects. Downpour has its own rain below.
+	const bool bRain = Ab.id == "downpour", bGround = Ab.id == "rockfall" || Ab.id == "landswrath";
+	if (Ab.id == "flashfreeze") Fx.Id = TEXT("frost");
+	if (Ab.id == "gale") Fx.Id = TEXT("shockwave");
+	if (bGround) Fx.Id = TEXT("slam");
 	if (sf::Battlefield(Ab.id) || sf::Ultimate(Ab.id)) Fx.Art = ToF(Ab.id);
 	Fx.Lv = sf::Ultimate(Ab.id) ? 3 : Ab.lv;
 	Fx.Aoe = Ab.aoe;
 	Fx.CasterClass = ToF(C.cls);
-	Fx.CasterFeet = FVector3f(CA->GetActorLocation() / 100.f);
+	Fx.CasterFeet = bGround ? FVector3f(Target / 100.f) : FVector3f(CA->GetActorLocation() / 100.f);
 	Fx.CasterH = CA->GetHeight() / 100.f;
 	Fx.Cx = C.x;
 	Fx.Cz = C.z;
@@ -2148,11 +2197,8 @@ void ASFBattleManager::ExecuteAttack(int32 CasterIdx, const sf::Resolved& Ab, in
 	for (const sf::Hit& H : R.hits)
 	{
 		FSFFxHit Fh = FxHit(H.unit);
-		if (std::find(R.pushed.begin(),R.pushed.end(),H.unit)!=R.pushed.end())
-		{
-			Fh.Tx -= FMath::Sign(Tx-C.x);
-			Fh.Tz -= FMath::Sign(Tz-C.z);
-		}
+		for (const sf::Shove& Push : R.shoves)
+			if (Push.unit == H.unit) { Fh.Tx = Push.from.x; Fh.Tz = Push.from.z; }
 		Fh.bMiss = H.miss;
 		Fx.Hits.Add(Fh);
 	}
@@ -2176,7 +2222,7 @@ void ASFBattleManager::ExecuteAttack(int32 CasterIdx, const sf::Resolved& Ab, in
 	else if (Fx.Id == TEXT("sunlance") || Fx.Id == TEXT("sanctuary")) Impact = TEXT("holy");
 	else if (Ab.id == "voidbolt" || Ab.id == "hex") Impact = TEXT("void");
 	else if (Fx.Id==TEXT("guard")) Impact = TEXT("shield");
-	else if (Fx.Id == TEXT("shockwave") || Ab.id == "slam" || Ab.leap) Impact = TEXT("quake");
+	else if (Fx.Id == TEXT("shockwave") || bGround || Ab.id == "slam" || Ab.leap) Impact = TEXT("quake");
 	TSharedPtr<bool> bImpactPlayed = MakeShared<bool>(false);
 
 	// each hit's number pops the moment its splats connect
@@ -2184,9 +2230,9 @@ void ASFBattleManager::ExecuteAttack(int32 CasterIdx, const sf::Resolved& Ab, in
 	TSet<int32> Deaths;
 	for (int Id : R.deaths) Deaths.Add(Id);
 	TSharedPtr<TSet<int32>> LandedHits = MakeShared<TSet<int32>>();
-	const auto Pushed = R.pushed;
+	const auto Shoves = R.shoves;
 	const FString BuffLabel = ToF(Ab.name).ToUpper();
-	auto Land = [this, Hits, Deaths, LandedHits, Impact, bImpactPlayed, Pushed, BuffLabel](int32 I) {
+	auto Land = [this, Hits, Deaths, LandedHits, Impact, bImpactPlayed, Shoves, BuffLabel](int32 I) {
 		if (!Hits.IsValidIndex(I) || LandedHits->Contains(I)) return;
 		LandedHits->Add(I);
 		if (!*bImpactPlayed && !Impact.IsNone()) { *bImpactPlayed = true; Sfx(Impact); }
@@ -2205,8 +2251,13 @@ void ASFBattleManager::ExecuteAttack(int32 CasterIdx, const sf::Resolved& Ab, in
 			AddFloater(H.unit, FString::FromInt(H.amount), DmgColor, H.critical ? FString(TEXT("CRITICAL")) : H.dir == "front" || H.dir.empty() ? FString() : ToF(H.dir).ToUpper());
 			UnitActors[H.unit]->Flash();
 			const sf::Unit& Struck = Battle.units[H.unit];
-			if (std::find(Pushed.begin(),Pushed.end(),H.unit)!=Pushed.end())
-				UnitActors[H.unit]->PlayPath(PathWorld({sf::Step{Struck.x,Struck.z}}), TArray<bool>{true});
+			for (const sf::Shove& Push : Shoves)
+				if (Push.unit == H.unit)
+				{
+					TArray<bool> Glide;
+					Glide.Init(true, static_cast<int32>(Push.path.size()));
+					UnitActors[H.unit]->PlayPath(PathWorld(Push.path), Glide);
+				}
 			const FName MaterialCue = Struck.st.protect > 0 ? TEXT("shield") : Struck.cls == "knight" ? TEXT("armor") : TEXT("flesh");
 			Sfx(MaterialCue, Impact.IsNone() ? 1.f : .68f);
 			if (H.amount >= 14 || Deaths.Contains(H.unit)) Sfx(TEXT("hit_heavy"), .46f);
@@ -2223,7 +2274,7 @@ void ASFBattleManager::ExecuteAttack(int32 CasterIdx, const sf::Resolved& Ab, in
 		}) : Storm ? SpellFX.Storm(Fx,TileSize,Land,[this,Tx,Tz,Changed=!R.fields.empty()] {
 			StormRoute.Reset();
 			if (Changed) SyncFields(true,Tx,Tz);
-		}) : SpellFX.Play(Fx, Land);
+		}) : bRain ? RainOver(Fx, Land) : SpellFX.Play(Fx, Land);
 	if (Storm)
 	{
 		StormRoute = Fx.LineCoords;
@@ -2234,8 +2285,11 @@ void ASFBattleManager::ExecuteAttack(int32 CasterIdx, const sf::Resolved& Ab, in
 		if (ASFCameraPawn* Cam = CameraPawn())
 			Cam->FrameSkill(FVector(Fx.CasterChest()) * 100., FVector(Fx.Target) * 100. + FVector(0,0,55), Duration);
 	// the ground takes the paint as the spell lands
-	if (!Storm && !Fireball && !R.fields.empty()) After(Duration * .5f, [this, Impact, Tx, Tz, bGroundOnly = Hits.IsEmpty()]() {
+	if (!Storm && !Fireball && !R.fields.empty()) After(Duration * .5f, [this, Impact, Tx, Tz, Changes = R.fields, bGroundOnly = Hits.IsEmpty()]() {
 		SyncFields(true, Tx, Tz);
+		for (const auto& Change : Changes)
+			if (Change.before==sf::Field::Wet && Change.after==sf::Field::None)
+				FieldBurst(Change.x,Change.z,0,true);
 		Sfx(TEXT("terrain"), bGroundOnly ? .85f : .44f);
 		if (bGroundOnly && !Impact.IsNone()) Sfx(Impact, .78f);
 	});
@@ -2418,7 +2472,8 @@ void ASFBattleManager::MenuConfirm()
 	if (State != ESFState::Menu || !Menu.IsValidIndex(MenuSel)) return;
 	if (!Menu[MenuSel].bEnabled) { Sfx(TEXT("menu_denied")); return; }
 	const FString A = Menu[MenuSel].Action;
-	const bool bOpensPanel = A == TEXT("act") || A == TEXT("skills") || A == TEXT("status");
+	if (!A.StartsWith(TEXT("ab:"))) bSecondKit = A == TEXT("second");
+	const bool bOpensPanel = A == TEXT("act") || A == TEXT("second") || A == TEXT("skills") || A == TEXT("status");
 	Sfx(bOpensPanel ? FName(TEXT("menu_open")) : FName(TEXT("menu_confirm")));
 	if (A == TEXT("move")) BeginMove();
 	else if (A == TEXT("act")) OpenAct();
@@ -2430,7 +2485,7 @@ void ASFBattleManager::MenuConfirm()
 		Status.Unit = Active;
 	}
 	else if (A == TEXT("attack")) BeginTarget("attack");
-	else if (A == TEXT("skills")) OpenMagic();
+	else if (A == TEXT("skills") || A == TEXT("second")) OpenMagic();
 	else if (A == TEXT("tree")) OpenTree();
 	else if (A == TEXT("ultimate")) OpenMagic(false,false,false,true);
 	else if (A == TEXT("arts")) OpenMagic(false, false, true);
@@ -2473,6 +2528,7 @@ void ASFBattleManager::Cancel()
 	else if (State == ESFState::SelectTarget)
 	{
 		StormRoute.Reset();
+		bSecondKit = sf::Landshaping(Targeting.id) && !Battle.units[Active].job.second.empty();
 		if (Targeting.id == "attack") OpenAct();
 		else OpenMagic(false, sf::ElementFX(Targeting.id) != Targeting.id, sf::Battlefield(Targeting.id), sf::Ultimate(Targeting.id));
 	}

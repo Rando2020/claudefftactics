@@ -1294,10 +1294,184 @@ static void TestTraining()
 	EXPECT(!Train(b,foe,gear,1,0),"enemies cannot change jobs");
 }
 
+static void TestShower()
+{
+	Battle b=FlatBoard();
+	Unit& m=U(b,"Seren");
+	Put(m,2,5);
+	b.Paint(3,5,Field::Fire,4,3,m.team);
+	b.Rain(4,5,1,4);
+	EXPECT(b.FieldAt(3,5)==Field::Wet && b.tiles[5][3].fieldPower==0,"shower puts out fire");
+	EXPECT(b.PathTo(m,3,5).size()==1,"wet ground permits a normal stop");
+	m.job.learned["conduction"]=1;
+	auto arc=b.AbFor(m,"conduction");
+	bool bank=false, beyond=false;
+	for (auto s : b.AoeTiles(arc,3,5))
+	{
+		bank |= s.x==6 && s.z==5;
+		beyond |= s.x==7 && s.z==5;
+	}
+	EXPECT(bank && !beyond,"lightning follows rain to first dry bank");
+	b.Paint(3,5,Field::Ice,5,0,m.team);
+	EXPECT(b.PathTo(m,4,5).size()==2 && b.PathTo(m,3,5).empty(),"freezing rain creates slippery ground");
+	b.Rain(3,5,0,8);
+	EXPECT(b.FieldAt(3,5)==Field::Ice,"rain cannot overwrite ice");
+	b.Paint(4,5,Field::Fire,6,3,m.team);
+	EXPECT(b.FieldAt(4,5)==Field::None,"first flame dries grass");
+	b.Paint(4,5,Field::Fire,6,3,m.team);
+	EXPECT(b.FieldAt(4,5)==Field::Fire,"dry meadow ignites");
+	for (int i=0;i<4;++i) b.AgeFields();
+	EXPECT(b.FieldAt(5,5)==Field::None,"wet ground dries naturally");
+	auto ridge=Battle::FromStage(Stages()[0],117);
+	EXPECT(ridge.FieldAt(2,6)==Field::Wet,"Ember Ridge shower");
+	ridge.Rain(8,3,1,9);
+	EXPECT(ridge.FieldAt(8,3)==Field::None && ridge.tiles[3][9].blocked,"rain preserves bridge and stream");
+}
+
+static void TestLandshaper()
+{
+	// Seren sets out with the second class, on top of everything she already had
+	{
+		Battle b = FlatBoard();
+		Unit& m = U(b, "Seren");
+		EXPECT(m.job.second == "shaper" && b.AbFor(m, "downpour").lv == 1 && b.AbFor(m, "landswrath").lv == 1, "second class ready to use");
+		EXPECT(b.AbFor(m, "fireball").lv == 1, "main class kept");
+		m.job.jp = 30;
+		EXPECT(b.Learn(m, "gale") && b.AbFor(m, "gale").lv == 2, "second class ranks up");
+	}
+	// soak, freeze the whole puddle from one end, then blow someone along it
+	{
+		Battle b = FlatBoard();
+		Unit& m = U(b, "Seren");
+		Unit& g = U(b, "Snik");
+		Unit& a = U(b, "Aldric");
+		Put(m, 1, 5);
+		Put(a, 4, 5);
+		Put(g, 5, 6);
+		m.mp = 48;
+		const int ally = a.hp;
+		const ActionResult rain = b.Perform(m, b.AbFor(m, "downpour"), 4, 5);
+		EXPECT(rain.fields.size() == 5 && b.FieldAt(5, 5) == Field::Wet, "rain soaks a cross");
+		EXPECT(a.hp == ally, "the land spares allies");
+		b.Paint(6, 5, Field::Wet, 12, 0, m.team);
+		b.Paint(9, 5, Field::Wet, 12, 0, m.team);
+		b.Perform(m, b.AbFor(m, "flashfreeze"), 3, 5);
+		EXPECT(b.FieldAt(3, 5) == Field::Ice && b.FieldAt(6, 5) == Field::Ice && b.FieldAt(4, 6) == Field::Ice, "one tile freezes the puddle");
+		EXPECT(b.FieldAt(9, 5) == Field::Wet, "a separate puddle stays wet");
+		Put(a, 11, 0);
+		Put(g, 2, 5);
+		g.hp = g.hpMax = 500;
+		const ActionResult wind = b.Perform(m, b.AbFor(m, "gale"), 2, 5);
+		EXPECT(g.x == 7 && g.z == 5, "a shoved unit slides to the end of the ice");
+		EXPECT(wind.shoves.size() == 1 && wind.shoves[0].path.size() == 5 && wind.shoves[0].from.x == 2, "shove path recorded");
+		Put(g, 2, 5);
+		g.sureFooted = true;
+		b.Perform(m, b.AbFor(m, "gale"), 2, 5);
+		EXPECT(g.x == 3, "sure feet stop at once");
+		g.sureFooted = false;
+		Put(g, 2, 5);
+		Put(a, 6, 5);
+		b.Perform(m, b.AbFor(m, "gale"), 2, 5);
+		EXPECT(g.x == 5, "the slide stops at another unit");
+	}
+	// a knight's shove slides them too, and Frost Lance also freezes a puddle without hurting who stands in it
+	{
+		Battle b = FlatBoard();
+		Unit& a = U(b, "Aldric");
+		Unit& m = U(b, "Seren");
+		Unit& g = U(b, "Grub");
+		Unit& s = U(b, "Snik");
+		Put(a, 1, 8);
+		Put(g, 2, 8);
+		for (int x = 3; x <= 6; ++x) b.Paint(x, 8, Field::Wet, 12, 0, a.team);
+		Put(m, 3, 3);
+		Put(s, 6, 8);
+		const int hp = s.hp;
+		b.Perform(m, b.AbFor(m, "frost"), 3, 8);
+		EXPECT(b.FieldAt(6, 8) == Field::Ice && s.hp == hp, "puddle freezes, bystander unhurt");
+		Put(s, 11, 11);
+		a.job.learned["bash"] = 1;
+		g.hp = g.hpMax = 500;
+		b.Perform(a, b.AbFor(a, "bash"), 2, 8);
+		EXPECT(g.x == 7 && g.z == 8, "bash sends them down the ice");
+	}
+	// map water still freezes tile by tile
+	{
+		Battle b = FlatBoard();
+		Unit& m = U(b, "Seren");
+		Put(m, 1, 5);
+		for (int x = 4; x <= 6; ++x) { b.tiles[5][x].water = true; b.tiles[5][x].blocked = true; }
+		b.Perform(m, b.AbFor(m, "flashfreeze"), 4, 5);
+		EXPECT(b.FieldAt(4, 5) == Field::Ice && b.FieldAt(5, 5) == Field::None && b.tiles[5][5].blocked, "rivers freeze one tile at a time");
+	}
+	// Land's Wrath and Rockfall
+	{
+		Battle b = FlatBoard();
+		Unit& m = U(b, "Seren");
+		Unit& g = U(b, "Morg");
+		Put(m, 3, 5);
+		Put(g, 6, 5);
+		m.mp = m.mpMax = 200;
+		g.hp = g.hpMax = 900;
+		const Resolved wrath = b.AbFor(m, "landswrath");
+		const int plain = b.CalcHit(wrath, m, g, 3, 5, 0).amount;
+		b.Paint(6, 5, Field::Wet, 12, 0, m.team);
+		EXPECT(b.CalcHit(wrath, m, g, 3, 5, 0).amount > plain, "changed ground hits harder");
+		b.Perform(m, wrath, 6, 5);
+		EXPECT(g.st.slow == 2, "wet ground slows");
+		b.Paint(6, 5, Field::Ice, 12, 0, m.team);
+		b.Perform(m, wrath, 6, 5);
+		EXPECT(g.st.prison == 1, "ice roots");
+		b.Perform(m, b.AbFor(m, "rockfall"), 6, 5);
+		EXPECT(b.tiles[5][6].rubble == 8 && b.FieldAt(6, 5) == Field::None, "rocks break ice and leave rubble");
+		b.Perform(m, wrath, 6, 5);
+		EXPECT(g.st.broken == 2, "rubble breaks armor");
+		EXPECT(b.ValidTarget(b.AbFor(m, "rockfall"), m, 3, 8) && !b.ValidTarget(wrath, m, 3, 8), "rocks can land on empty ground");
+	}
+	// Vael uses both on empty ground when it sets something up, and only when a foe is near
+	{
+		Battle b = FlatBoard();
+		Unit& v = U(b, "Vael");
+		EXPECT(b.AbFor(v, "downpour").lv == 1 && b.AbFor(v, "flashfreeze").lv == 1, "Vael has water and ice");
+		for (Unit& o : b.units) if (o.name != "Vael" && o.name != "Aldric") o.alive = false;
+		Unit& a = U(b, "Aldric");
+		Put(v, 10, 5);
+		Put(a, 1, 5);
+		v.move = 0;
+		v.mp = 50;
+		EXPECT(!b.PlanAI(v.id).act, "no rain on ground nobody is near");
+		for (int x = 2; x <= 7; ++x) b.Paint(x, 5, Field::Wet, 12, 0, v.team);
+		Put(a, 5, 7);
+		AIPlan p = b.PlanAI(v.id);
+		EXPECT(p.act && p.abilityId == "flashfreeze", "Vael freezes a puddle near a foe");
+	}
+	// handing the second class over, and carrying it into the next battle
+	{
+		Battle b = Battle::FromStage(Stages()[0], 5);
+		PartyGear gear = StartingGear();
+		auto toggle = [&](Unit& u) {
+			const auto rows = Training(b, u, 3);
+			for (int i = 0; i < static_cast<int>(rows.size()); ++i)
+				if (rows[static_cast<size_t>(i)].id == "shaper") return Train(b, u, gear, 3, i);
+			return false;
+		};
+		Unit& m = U(b, "Seren");
+		Unit& a = U(b, "Aldric");
+		EXPECT(toggle(m) && !m.st.slow && !b.LearnCost(m, "gale"), "taken off");
+		EXPECT(toggle(a) && b.LearnCost(a, "gale") == 30, "given to another hero");
+		const PartyXP xp = b.CollectXP();
+		Battle next = Battle::FromStage(Stages()[1], 6, &xp);
+		EXPECT(U(next, "Seren").job.second.empty() && !next.LearnCost(U(next, "Seren"), "gale"), "stays off next battle");
+		EXPECT(U(next, "Aldric").job.second == "shaper" && next.LearnCost(U(next, "Aldric"), "gale") == 30, "stays on next battle");
+	}
+}
+
 int main()
 {
+	TestLandshaper();
 	TestTraining();
 	TestCutIn();
+	TestShower();
 	TestValorGrace();
 	TestElementVariants();
 	TestTileKit();

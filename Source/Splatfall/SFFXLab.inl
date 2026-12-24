@@ -394,6 +394,92 @@ void ASFBattleManager::TestCombatStorm()
 	});
 }
 
+// -LandshaperTest: Seren soaks, freezes and blows a foe along the ice through the real controls, then exits 0 on a pass.
+void ASFBattleManager::TestLandshaper()
+{
+	Battle.rng.seed(7);
+	Active = 1;
+	auto& Seren = Battle.units[Active];
+	auto Open = [this](int32 X, int32 Z) {
+		const sf::Tile* T = Battle.TileAt(X,Z);
+		return T && !T->blocked && !T->water && !T->bridge && !T->tree && !T->crystal && T->field != sf::Field::Holy;
+	};
+	// the first level run of seven open tiles on this map
+	int32 Rx = -1, Rz = -1;
+	for (int32 Z = sf::D - 1; Z >= 0 && Rx < 0; --Z)
+		for (int32 X = 0; X + 6 < sf::W && Rx < 0; ++X)
+		{
+			bool bLevel = true;
+			for (int32 K = 0; K < 7; ++K) bLevel = bLevel && Open(X+K,Z) && Battle.tiles[Z][X+K].h == Battle.tiles[Z][X].h;
+			if (bLevel) { Rx = X; Rz = Z; }
+		}
+	if (Rx < 0) { UE_LOG(LogTemp,Error,TEXT("Landshaper: no level run")); FPlatformMisc::RequestExitWithStatus(false,1); return; }
+	for (int32 I = 0; I < UnitActors.Num(); ++I)
+		if (I != Active && Battle.units[I].z == Rz)
+			for (int32 Key = 0; Key < sf::W * sf::D; ++Key)
+			{
+				const int32 X = Key % sf::W, Z = Key / sf::W;
+				if (FMath::Abs(Z-Rz) < 2 || !Open(X,Z) || Battle.UnitAt(X,Z)) continue;
+				Battle.units[I].x = X; Battle.units[I].z = Z;
+				break;
+			}
+	const int32 Foe = 3;
+	Seren.x = Rx; Seren.z = Rz;
+	Battle.units[Foe].x = Rx + 1; Battle.units[Foe].z = Rz;
+	Battle.units[Foe].hp = Battle.units[Foe].hpMax = 200;
+	for (int32 K = 1; K < 7; ++K) Battle.Paint(Rx+K,Rz,sf::Field::None,0,0,sf::Team::Player);
+	for (int32 I = 0; I < UnitActors.Num(); ++I)
+	{
+		UnitActors[I]->SetActorLocation(TileTop(Battle.units[I].x,Battle.units[I].z));
+		UnitActors[I]->SetShown(true);
+	}
+	SyncFields(false);
+	if (auto* Cam = CameraPawn()) Cam->FocusOn(TileTop(Rx+3,Rz));
+	auto Shot = [](const TCHAR* File) {
+		if (FParse::Param(FCommandLine::Get(),TEXT("FXCapture"))) FScreenshotRequest::RequestScreenshot(FString(File),true,false);
+	};
+	// Act > Landshaping lists exactly the five skills, and Black Magic lists none of them
+	auto Count = [this](const TCHAR* Command) {
+		OpenAct();
+		for (int32 I = 0; I < Menu.Num(); ++I)
+			if (Menu[I].Action == Command) { MenuSel = I; MenuConfirm(); break; }
+		int32 N = 0;
+		for (const auto& E : Menu) N += E.Action.StartsWith(TEXT("ab:")) && sf::Landshaping(std::string(TCHAR_TO_UTF8(*E.Action.Mid(3))));
+		return N;
+	};
+	const bool bMenu = Count(TEXT("skills")) == 0 && Count(TEXT("second")) == 5;
+	auto CastAt = [this](const char* Id, int32 X, int32 Z) {
+		bActed = false;
+		Battle.units[Active].mp = Battle.units[Active].mpMax;
+		BeginTarget(Id,1);
+		HoverTile(X,Z);
+		ClickTile(X,Z);
+	};
+	After(3.f,[Shot] { Shot(TEXT("Land_1_Menu.png")); });
+	After(4.f,[this,Shot,CastAt,Rx,Rz] { CastAt("downpour",Rx+4,Rz); After(.4f,[Shot] { Shot(TEXT("Land_2_Rain.png")); }); });
+	After(6.5f,[this,Shot,Rx,Rz] {
+		Battle.Paint(Rx+2,Rz,sf::Field::Wet,12,0,sf::Team::Player);
+		SyncFields(false);
+		bActed = false;
+		BeginTarget("flashfreeze",1);
+		HoverTile(Rx+3,Rz);
+		After(.3f,[Shot] { Shot(TEXT("Land_3_AimFreeze.png")); });
+	});
+	After(7.5f,[this,Shot,CastAt,Rx,Rz] { CastAt("flashfreeze",Rx+3,Rz); After(2.f,[Shot] { Shot(TEXT("Land_4_Frozen.png")); }); });
+	After(10.5f,[this,Shot,Rx,Rz] { bActed = false; BeginTarget("gale",1); HoverTile(Rx+1,Rz); After(.3f,[Shot] { Shot(TEXT("Land_5_AimGale.png")); }); });
+	After(11.5f,[CastAt,Rx,Rz] { CastAt("gale",Rx+1,Rz); });
+	After(14.5f,[this,Shot,bMenu,Rx,Rz,Foe] {
+		Shot(TEXT("Land_6_Slid.png"));
+		const auto& Pushed = Battle.units[Foe];
+		const bool bIce = Battle.FieldAt(Rx+2,Rz) == sf::Field::Ice && Battle.FieldAt(Rx+5,Rz) == sf::Field::Ice;
+		const bool bSlid = Pushed.x == Rx+6 && Pushed.z == Rz &&
+			FVector::Dist2D(UnitActors[Foe]->GetActorLocation(),TileTop(Rx+6,Rz)) < 5.f;
+		const bool bPass = bMenu && bIce && bSlid;
+		UE_LOG(LogTemp,Display,TEXT("Landshaper menu=%d frozen=%d slid=%d at=%d,%d passed=%d"),int32(bMenu),int32(bIce),int32(bSlid),Pushed.x,Pushed.z,int32(bPass));
+		After(1.f,[bPass] { FPlatformMisc::RequestExitWithStatus(false,bPass ? 0 : 1); });
+	});
+}
+
 void ASFBattleManager::TestCombatFireball()
 {
 	Battle.rng.seed(42);

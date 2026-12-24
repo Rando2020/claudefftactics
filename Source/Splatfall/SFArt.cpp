@@ -26,6 +26,7 @@ static UTexture2D* ReadPaletteArt(const FString& Path)
 	for (int32 I=0;I<Count;++I)
 	{
 		const FString& Row=Lines[I+2];
+		if (Row.Len()==9 && Row.Mid(2)==TEXT(" c None")) { Palette.Add(Code(Row,0),FColor::Transparent); continue; }
 		if (Row.Len()!=12 || Row.Mid(2,4)!=TEXT(" c #")) return nullptr;
 		Palette.Add(Code(Row,0),FColor::FromHex(Row.Right(6)));
 	}
@@ -78,6 +79,10 @@ UTexture2D* AbilityIcon(const FString& Id, int32 Rank)
 	if (Rank >= 2)
 		if (UTexture2D* Ranked = Icon(Id + (Rank == 2 ? TEXT("_2") : TEXT("_3")))) return Ranked;
 	if (UTexture2D* Own = Icon(Id)) return Own;
+	// Landshaper skills wear a related painting until they have their own: drop in Icons/<ability id>.png.
+	static const TMap<FString, FString> StandIns = {{TEXT("downpour"), TEXT("conduction")}, {TEXT("flashfreeze"), TEXT("whiteout")},
+		{TEXT("gale"), TEXT("tempest")}, {TEXT("rockfall"), TEXT("slam")}, {TEXT("landswrath"), TEXT("thermal")}};
+	if (const FString* Other = StandIns.Find(Id)) return Icon(*Other);
 	const FString Family = ToStr(sf::ElementFX(TCHAR_TO_UTF8(*Id)));
 	return Family == Id ? nullptr : Icon(Family);
 }
