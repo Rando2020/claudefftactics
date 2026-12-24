@@ -64,9 +64,10 @@ void ASFUnitActor::Setup(const sf::Unit& U, float InHeight)
 	bPlayerSide = U.team == sf::Team::Player;
 	const FString Cls(U.cls.c_str());
 
-	// 0) the character's own drawing, rigged
-	Rig = FSFPuppetData::Get(U.cls);
-	if (Rig && Plane)
+	// 0) the character in 3D, or its own drawing, rigged
+	Solid = FSFModelData::Get(U.cls);
+	Rig = Solid ? nullptr : FSFPuppetData::Get(U.cls);
+	if ((Solid || Rig) && Plane)
 	{
 		SetupPuppet(U);
 		return;
@@ -158,15 +159,25 @@ namespace
 {
 constexpr float KnightCm = 154.f;    // a knight stands about a tile and a half
 constexpr float CardStretch = 1.2f;  // the camera looks down 36 degrees; upright figures are stretched to read at full height
+constexpr float ModelCm = 161.f;     // the same height as the painted cast, whose heads are drawn larger
 constexpr float InkCm = .75f;
 } // namespace
 
 void ASFUnitActor::SetupPuppet(const sf::Unit& U)
 {
 	Phase = U.id * 1.37f;
-	CmPerPx = KnightCm * Rig->Size / FMath::Max(1.f, Rig->Tall);
-	SpriteTop = (Rig->Neck.Y + (Rig->Tall - Rig->Neck.Y) * 1.2f) * CmPerPx * CardStretch - 28.f;
-	Pose = SFPuppet::Pose(*Rig, ESFAct::Idle, Phase);
+	if (Solid)
+	{
+		CmPerPx = ModelCm / FMath::Max(.1f, Solid->Tall); // a metre of the model
+		SpriteTop = ModelCm * CardStretch - 28.f;
+		SampleModel(ESFAct::Idle, Phase, Bones);
+	}
+	else
+	{
+		CmPerPx = KnightCm * Rig->Size / FMath::Max(1.f, Rig->Tall);
+		SpriteTop = (Rig->Neck.Y + (Rig->Tall - Rig->Neck.Y) * 1.2f) * CmPerPx * CardStretch - 28.f;
+		Pose = SFPuppet::Pose(*Rig, ESFAct::Idle, Phase);
+	}
 
 	Body = NewObject<UProceduralMeshComponent>(this);
 	Body->SetupAttachment(Root);
@@ -176,12 +187,13 @@ void ASFUnitActor::SetupPuppet(const sf::Unit& U)
 	Body->bAffectDynamicIndirectLighting = false; // unlit art shouldn't light the grass
 	Body->RegisterComponent();
 	AddInstanceComponent(Body);
-	SFPuppet::Build(*Rig, Pose, 26.f, CmPerPx, CardStretch, InkCm, Shape);
+	if (Solid) SFModel::Build(*Solid, Bones, 26.f, CmPerPx, CardStretch, InkCm, false, Shape);
+	else SFPuppet::Build(*Rig, Pose, 26.f, CmPerPx, CardStretch, InkCm, Shape);
 	Body->CreateMeshSection(0, Shape.Pos, Shape.Tris, Shape.Nrm, Shape.UV, Shape.Col, Shape.Tan, false);
 	if (UMaterialInterface* Mat = SFMaterials::Puppet())
 	{
 		BodyMid = UMaterialInstanceDynamic::Create(Mat, this);
-		BodyMid->SetTextureParameterValue(TEXT("Sheet"), Rig->Tex);
+		BodyMid->SetTextureParameterValue(TEXT("Sheet"), Solid ? Solid->Tex : Rig->Tex);
 		Body->SetMaterial(0, BodyMid);
 	}
 
@@ -190,7 +202,7 @@ void ASFUnitActor::SetupPuppet(const sf::Unit& U)
 	Ring->SetupAttachment(Root);
 	Ring->SetUsingAbsoluteRotation(true);
 	Ring->SetRelativeLocation(FVector(0.f, 0.f, 3.4f));
-	const float RingW = .86f * FMath::Clamp(Rig->Size, .9f, 1.14f);
+	const float RingW = .86f * (Solid ? 1.f : FMath::Clamp(Rig->Size, .9f, 1.14f));
 	Ring->SetRelativeScale3D(FVector(RingW, RingW, 1.f));
 	Ring->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	Ring->SetCastShadow(false);
@@ -232,6 +244,27 @@ ESFAct ASFUnitActor::PickAct(float& T, float& Rate) const
 	return bWeak ? ESFAct::Weak : ESFAct::Idle;
 }
 
+// the model's clip for an action; T as PickAct gives it
+void ASFUnitActor::SampleModel(ESFAct Act, float T, TArray<float>& Out) const
+{
+	const FSFModelData& D = *Solid;
+	auto Loop = [&](ESFClip Clip, float Seconds) { SFModel::Sample(D, Clip, Seconds, true, Out); };
+	auto Once = [&](ESFClip Clip, float Seconds) { SFModel::Sample(D, Clip, Seconds, false, Out); };
+	switch (Act)
+	{
+	case ESFAct::Walk: Loop(ESFClip::Run, T * .5f * D.Length(ESFClip::Run)); break; // two steps a cycle
+	case ESFAct::Slide:
+	case ESFAct::Guard: Once(ESFClip::Guard, D.Length(ESFClip::Guard) * .5f); break;
+	case ESFAct::Attack: Once(ESFClip::Attack, T * D.Length(ESFClip::Attack)); break;
+	case ESFAct::Cast: Once(ESFClip::Cast, T * D.Length(ESFClip::Cast)); break;
+	case ESFAct::Hit: Once(ESFClip::Hit, (1.f - HurtT / .38f) * D.Length(ESFClip::Hit)); break;
+	case ESFAct::Leap: Once(ESFClip::Jump, D.Length(ESFClip::Jump) * FMath::Lerp(.28f, .7f, FMath::Clamp(LeapT / .62f, 0.f, 1.f))); break;
+	case ESFAct::Weak: Loop(ESFClip::Weak, T); break;
+	case ESFAct::Cheer: Loop(ESFClip::Cheer, T); break;
+	default: Loop(ESFClip::Idle, T); break;
+	}
+}
+
 void ASFUnitActor::TickPuppet(float DeltaSeconds)
 {
 	StepClock = Path.Num() > 0 ? StepClock + DeltaSeconds : 0.f;
@@ -242,18 +275,24 @@ void ASFUnitActor::TickPuppet(float DeltaSeconds)
 
 	float T = 0.f, Rate = 12.f;
 	const ESFAct Act = PickAct(T, Rate);
-	Pose.Towards(SFPuppet::Pose(*Rig, Act, T), 1.f - FMath::Exp(-Rate * DeltaSeconds));
+	const float Follow = 1.f - FMath::Exp(-Rate * DeltaSeconds);
+	if (Solid)
+	{
+		SampleModel(Act, T, BonesTo);
+		for (int32 i = 0; i < Bones.Num(); ++i) Bones[i] += (BonesTo[i] - Bones[i]) * Follow;
+	}
+	else Pose.Towards(SFPuppet::Pose(*Rig, Act, T), Follow);
 
 	const APlayerCameraManager* Cam = UGameplayStatics::GetPlayerCameraManager(this, 0);
 	const float CamYaw = Cam ? static_cast<float>(Cam->GetCameraRotation().Yaw) : -45.f;
 	const float C = FMath::Cos(FMath::DegreesToRadians(CamYaw)), S = FMath::Sin(FMath::DegreesToRadians(CamYaw));
 	const FVector Right(-S, C, 0.f);
 
-	// the body really turns; the angle is eased towards the drawing's front or back, where it looks its best
+	// the body really turns; a drawing's angle is eased towards its front or back, where it looks its best
 	const float Rel = FMath::DegreesToRadians(FacingYaw - CamYaw);
 	const float True = FMath::RadiansToDegrees(FMath::Atan2(FMath::Sin(Rel), -FMath::Cos(Rel)));
 	const float Mag = FMath::Abs(True);
-	const float Want = FMath::Sign(True) * (Mag < 90.f ? Mag * .62f : 180.f - (180.f - Mag) * .62f);
+	const float Want = Solid ? True : FMath::Sign(True) * (Mag < 90.f ? Mag * .62f : 180.f - (180.f - Mag) * .62f);
 	if (!bYawSet) { ViewYaw = Want; bYawSet = true; }
 	ViewYaw = FRotator::NormalizeAxis(ViewYaw + FMath::FindDeltaAngleDegrees(ViewYaw, Want) * (1.f - FMath::Exp(-13.f * DeltaSeconds)));
 
@@ -266,7 +305,8 @@ void ASFUnitActor::TickPuppet(float DeltaSeconds)
 	Body->SetWorldRotation(FRotationMatrix::MakeFromXZ(Right, FVector::UpVector).Rotator());
 	if (bShown)
 	{
-		SFPuppet::Build(*Rig, Pose, ViewYaw, CmPerPx, CardStretch, InkCm, Shape);
+		if (Solid) SFModel::Build(*Solid, Bones, ViewYaw, CmPerPx, CardStretch, InkCm, Act == ESFAct::Leap, Shape);
+		else SFPuppet::Build(*Rig, Pose, ViewYaw, CmPerPx, CardStretch, InkCm, Shape);
 		Body->UpdateMeshSection(0, Shape.Pos, Shape.Nrm, Shape.UV, Shape.Col, Shape.Tan);
 	}
 	if (BodyMid)
@@ -334,6 +374,18 @@ void ASFUnitActor::SplatSamples(TArray<FVector3f>& OutPts, TArray<FLinearColor>&
 {
 	OutPts.Reset();
 	OutCols.Reset();
+	if (Solid && Body)
+	{
+		const FTransform T = Body->GetComponentTransform();
+		for (int32 k = 0; k < Budget * 3 / 2; ++k)
+		{
+			const int32 i = FMath::RandHelper(Solid->Verts.Num());
+			OutPts.Add(FVector3f(T.TransformPosition(Shape.Pos[i]) / 100.f));
+			const FLinearColor Col = Solid->Paint(i) * 1.5f;
+			OutCols.Add(FLinearColor(Col.R, Col.G, Col.B, 1.f));
+		}
+		return;
+	}
 	if (Rig && Body)
 	{
 		// points on the body in the drawing's own colours: characters gather out of, and fall apart into, their paint
@@ -436,7 +488,7 @@ void ASFUnitActor::Tick(float DeltaSeconds)
 		Pitch = (bGrandCast ? 17.f : 6.f) * Lift * (1.f - 2.4f * FMath::SmoothStep(.52f, .76f, U));
 	}
 	if (FlashT > 0.f) { Pitch = -12.f * FlashT; }
-	if (Rig)
+	if (Solid || Rig)
 	{
 		TickPuppet(DeltaSeconds);
 		if (DeathT >= 0.f && (DeathT += DeltaSeconds) > .05f) SetActorHiddenInGame(true);

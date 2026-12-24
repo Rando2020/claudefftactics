@@ -46,6 +46,8 @@ If you need to change a file in someone else's lane, say so in your PR descripti
 | `Source/Splatfall/SFArt.*` | Loads portraits, icons and sprite sheets from `RawAssets/`; HUD colours |
 | `Source/Splatfall/SFUnitActor.*` | One unit's visuals and animation: the rigged drawing if its class has one, else the 3D model |
 | `Source/Splatfall/SFPuppet.*` | The puppets: loads the rig, poses the skeleton, builds the mesh each frame |
+| `Source/Splatfall/SFModel.*` | Fully 3D characters: loads the model, plays its clips, skins it and draws it in the puppets' style |
+| `Tools/build_models.py` | Turns `Art/Characters/Rigged/<class>.glb` into `RawAssets/Models/<class>.mdl`. A class with a model uses it instead of its puppet |
 | `Tools/build_puppets.py` | Rigs `RawAssets/Concepts/<class>_turnaround.png` into `RawAssets/Puppets/` and `RawAssets/Figures/` |
 | `Source/Splatfall/SFCameraPawn.*`, `SFPlayerController.*` | Camera (with tilt-shift DOF) and input |
 | `Source/Splatfall/SFAudio.*` | Synthesised music and sound effects |

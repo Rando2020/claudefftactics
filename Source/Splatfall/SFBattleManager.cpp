@@ -554,7 +554,9 @@ void ASFBattleManager::RunTour()
 	Shot(20.75f, TEXT("09_action_c"));
 	After(21.5f, [this, Close] { Close(static_cast<int32>(UnitActors.Num()) - 1, 1.f); });
 	Shot(23.5f, TEXT("10_enemy"));
-	After(24.f, [this, Close] { UnitActors[0]->SetMood(true, false); Close(0, 1.f); if (ASFCameraPawn* Cam = CameraPawn()) Cam->RotateStep(2); });
+	After(23.6f, [this, Close] { UnitActors[0]->SetMood(true, false); Close(0, 1.f); });
+	Shot(24.8f, TEXT("10_kneel"));
+	After(24.9f, [this, Close] { UnitActors[0]->SetMood(true, false); Close(0, 1.f); if (ASFCameraPawn* Cam = CameraPawn()) Cam->RotateStep(2); });
 	Shot(26.f, TEXT("10_behind"));
 	After(26.5f, [this] { ShowResults(true); });
 	Shot(29.f, TEXT("11_results"));
