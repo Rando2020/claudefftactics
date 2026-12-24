@@ -6,6 +6,7 @@
 #include "Materials/MaterialInterface.h"
 #include "Camera/PlayerCameraManager.h"
 #include "Kismet/GameplayStatics.h"
+#include "Misc/CommandLine.h"
 #include "SFSplatComponent.h"
 #include "UObject/ConstructorHelpers.h"
 
@@ -65,7 +66,8 @@ void ASFUnitActor::Setup(const sf::Unit& U, float InHeight)
 	const FString Cls(U.cls.c_str());
 
 	// 0) the character in 3D, or its own drawing, rigged
-	Solid = FSFModelData::Get(U.cls);
+	const bool bPainted = FParse::Param(FCommandLine::Get(), TEXT("SFPainted")); // everyone as drawings, to compare
+	Solid = bPainted ? nullptr : FSFModelData::Get(U.cls);
 	Rig = Solid ? nullptr : FSFPuppetData::Get(U.cls);
 	if ((Solid || Rig) && Plane)
 	{
