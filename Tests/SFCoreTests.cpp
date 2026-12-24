@@ -89,9 +89,21 @@ static void TestAbilities()
 	Battle b = Battle::Demo();
 	Unit& m = U(b, "Seren");
 	EXPECT(b.AbFor(m, "fireball").lv == 1, "starts at Lv1");
-	m.xp["fireball"] = 1;
-	EXPECT(b.AbFor(m, "fireball").lv == 2 && b.AbFor(m, "fireball").burn == 2, "Lv2 after one use, adds burn");
-	m.xp["fireball"] = 3;
+	EXPECT(!b.Learn(m, "fireball"), "no free upgrade");
+	m.job.jp = 80;
+	EXPECT(!b.Learn(m, "renewal"), "wrong job");
+	EXPECT(b.Learn(m, "fireball") && m.job.jp == 50, "buy rank II");
+	EXPECT(b.AbFor(m, "fireball").lv == 2 && b.AbFor(m, "fireball").burn == 2, "Lv2 after purchase, adds burn");
+	EXPECT(b.Learn(m, "fireball") && m.job.jp == 0, "buy rank III");
+	EXPECT(b.AbFor(m, "fireball", 1).mp == 10 && b.AbFor(m, "fireball", 2).burn == 2, "lower ranks remain selectable");
+	m.job.jp = 100;
+	EXPECT(!b.Learn(m, "fireball") && m.job.jp == 100, "max rank cannot be rebought");
+	for (const char* id : {"cinder", "rime", "fulgur"})
+	{
+		EXPECT(!b.AbFor(m, id).lv && b.Learn(m, id), "unlock alternate spell");
+		EXPECT(!b.Learn(m, id) && b.AbFor(m, id).lv == 1, "buy once");
+	}
+	EXPECT(m.job.jp == 40 && b.AbFor(m,"cinder").burn == 3 && b.AbFor(m,"rime").slow == 2 && b.AbFor(m,"fulgur").range == 7, "variant costs and effects");
 	Resolved f3 = b.AbFor(m, "fireball");
 	EXPECT(f3.lv == 3 && f3.aoe == 2, "Lv3 widens the blast");
 	m.mp = 12;
@@ -109,7 +121,7 @@ static void TestAbilities()
 	EXPECT(!diag, "Shockwave only targets straight lines");
 
 	// pierce
-	m.xp["frost"] = 3;
+	m.job.learned["frost"] = 3;
 	Put(m, 4, 2);
 	const Resolved fr = b.AbFor(m, "frost");
 	EXPECT(fr.pierce == 2 && b.Affected(fr, m, 4, 6).size() == 2, "Frost Lv3 pierces");
@@ -117,6 +129,17 @@ static void TestAbilities()
 	// chain jumps to the same side only
 	const Resolved ch = b.AbFor(m, "chain");
 	for (int id : b.Affected(ch, m, 4, 6)) EXPECT(b.units[id].team == Team::Enemy, "chain stays on the target's side");
+
+	const auto arcs = b.Perform(m, ch, 4, 6);
+	EXPECT(arcs.hits.size() >= 2 && arcs.jpEarned == 10 && m.job.jp == 50, "multiple targets earn one reward");
+	EXPECT(b.AbFor(m, "fulgur").chain == 0 && b.AbFor(m, "cinder").aoe == 0, "single-target alternatives");
+
+	m.job.jp = 60;
+	EXPECT(b.Learn(m,"flare") && b.Learn(m,"whiteout") && b.Learn(m,"staticarc"), "three control spells");
+	const auto ring = b.AbFor(m,"flare");
+	EXPECT(ring.noSelf && ring.aoe == 1 && ring.burn == 1, "ring protects caster");
+	EXPECT(b.AbFor(m,"whiteout").aoe == 1 && b.AbFor(m,"whiteout").slow == 1, "area slow");
+	EXPECT(b.AbFor(m,"staticarc").chain == 1 && b.AbFor(m,"staticarc").slow == 1, "two-target slow");
 
 	// leap targets only empty tiles, never hits the caster
 	const Resolved lp = b.AbFor(k, "leap");
@@ -148,13 +171,19 @@ static void TestStatusesAndTurns()
 	EXPECT(c.units[first].cls == "goblin", "fastest unit acts first");
 	const std::vector<int> order = c.PredictOrder(first, 8);
 	EXPECT(order.size() == 8 && order[0] == first, "order prediction");
-	// level up through Perform
+	// Award JP through Perform
 	Battle d = Battle::Demo();
 	Unit& m = U(d, "Seren");
 	Put(U(d, "Snik"), 4, 3);
 	const ActionResult r = d.Perform(m, d.AbFor(m, "frost"), 4, 3);
-	EXPECT(!r.hits.empty() && r.leveledUp && r.newLevel == 2, "first use levels a spell to Lv2");
+	EXPECT(!r.hits.empty() && r.jpEarned == 10 && m.job.jp == 10 && d.SpellLv(m,"frost") == 1, "skill earns JP without leveling");
 	EXPECT(m.mp == 48 - 7, "MP spent");
+	Put(U(d, "Grub"), 4, 2);
+	Put(m, 4, 1);
+	EXPECT(!d.Perform(m, d.AbFor(m,"attack"), 4,2).hits.empty(), "basic attack connects");
+	EXPECT(m.job.jp == 10, "basic attack earns no JP");
+	EXPECT(d.Perform(m,d.AbFor(m,"rime"),4,2).hits.empty() && m.job.jp == 10, "locked cast rejected");
+	EXPECT(d.Perform(m,d.AbFor(m,"chain"),0,0).jpEarned == 0, "empty cast earns no JP");
 }
 
 // ------------------------------------------------------------------ splat terrain
@@ -284,7 +313,7 @@ static void TestFieldInteractions()
 	// Lv3 frost freezes the tiles it pierces too
 	Battle b3 = FlatBoard();
 	Unit& m3 = U(b3, "Seren");
-	m3.xp["frost"] = 3;
+	m3.job.learned["frost"] = 3;
 	Put(m3, 2, 5);
 	b3.Perform(m3, b3.AbFor(m3, "frost"), 5, 5);
 	EXPECT(b3.FieldAt(5, 5) == Field::Ice && b3.FieldAt(6, 5) == Field::Ice && b3.FieldAt(7, 5) == Field::Ice && b3.FieldAt(8, 5) == Field::None,
@@ -495,11 +524,13 @@ static void TestStages()
 
 	// spell levels carry from one battle to the next
 	Battle a = Battle::FromStage(st[0], 4);
-	U(a, "Seren").xp["fireball"] = 3;
+	U(a, "Seren").job.learned["fireball"] = 3;
+	U(a, "Seren").job.jp = 20;
 	const PartyXP xp = a.CollectXP();
-	EXPECT(xp.count("Seren") && xp.at("Seren").at("fireball") == 3, "party experience is collected");
+	EXPECT(xp.count("Seren") && xp.at("Seren").learned.at("fireball") == 3, "party experience is collected");
 	EXPECT(!xp.count("Snik"), "enemy experience is not");
 	Battle next = Battle::FromStage(st[1], 4, &xp);
+	EXPECT(U(next, "Seren").job.jp == 20, "JP carries forward");
 	EXPECT(next.SpellLv(U(next, "Seren"), "fireball") == 3, "Seren keeps Fireball Lv 3");
 	EXPECT(next.SpellLv(U(next, "Vael"), "fireball") == 1, "enemies don't get the party's levels");
 
