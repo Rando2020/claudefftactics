@@ -34,7 +34,10 @@ bool ASFBattleManager::CanStudy(const sf::Unit& U) const
 void ASFBattleManager::OpenStudy(int32 Page, int32 Pick)
 {
 	if (State != ESFState::Roster && State != ESFState::Learning) return;
-	const auto& U = Battle.units[Camp.Allies[Camp.Ally]];
+	if (!Camp.Allies.IsValidIndex(Camp.Ally)) return;
+	const int32 StudentIndex = Camp.Allies[Camp.Ally];
+	if (StudentIndex < 0 || StudentIndex >= int32(Battle.units.size())) return;
+	const auto& U = Battle.units[StudentIndex];
 	Study = FStudy();
 	// Resolve future ranks on a copy. Never grant a rank just to preview it.
 	auto Student = U;
@@ -54,7 +57,7 @@ void ASFBattleManager::OpenStudy(int32 Page, int32 Pick)
 			Row.Title = LessonName(Id);
 			if (Count>1) Row.Title += TEXT(" ") + FString::ChrN(Rank,'I');
 			Row.Description = UTF8_TO_TCHAR(Row.Ability.desc.c_str());
-			if (Id=="fireball" && Rank==2) Row.Description = TEXT("Hits a five-tile cross and inflicts Burn.");
+			if (Id=="fireball" && Rank==2) Row.Description = TEXT("Hits a 3x3 area and inflicts Burn.");
 			if (Row.Owned) continue;
 			Row.Cost = Rank==3 ? 50 : Rank==2 ? 30 : Battle.LearnCost(U,Id);
 			if (Rank > Known+1)
