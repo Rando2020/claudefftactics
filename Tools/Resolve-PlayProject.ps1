@@ -14,10 +14,27 @@ if (!(Test-CurrentBuild $project)) {
     # A separate binary can serve the live sources while an older play session holds its DLL.
     $cache = Join-Path $project 'Saved/UnifiedPlay'
     $sourceLink = Get-Item (Join-Path $cache 'Source') -ErrorAction SilentlyContinue
-    if ($sourceLink -and $sourceLink.LinkType -eq 'Junction' -and
-        ([IO.Path]::GetFullPath([string]$sourceLink.Target) -eq (Join-Path $project 'Source')) -and
-        (Test-CurrentBuild $cache)) {
+    $linked = $sourceLink -and $sourceLink.LinkType -eq 'Junction' -and
+        ([IO.Path]::GetFullPath([string]$sourceLink.Target) -eq (Join-Path $project 'Source'))
+    $cachedBinary = Join-Path $cache $module
+    $receipt = Join-Path $cache 'verified.sha256'
+    $verified = $false
+    if ($linked -and (Test-Path $cachedBinary) -and (Test-Path $receipt)) {
+        $hash = [Security.Cryptography.SHA256]::Create()
+        $file = [IO.File]::OpenRead($cachedBinary)
+        try {
+            $actual = [BitConverter]::ToString($hash.ComputeHash($file)).Replace('-','')
+            $verified = $actual -eq (Get-Content $receipt -TotalCount 1)
+        } finally {
+            $file.Dispose()
+            $hash.Dispose()
+        }
+    }
+    if ($linked -and ((Test-CurrentBuild $cache) -or $verified)) {
         $descriptor = Join-Path $cache 'Splatfall.uproject'
+        if (!(Test-CurrentBuild $cache)) {
+            Write-Host 'Playing the verified build. Newer C++ edits will appear after the next editor build.'
+        }
     } else {
         & (Join-Path $engine 'Build/BatchFiles/Build.bat') SplatfallEditor Win64 Development "-Project=$descriptor" -WaitMutex | Out-Host
         if ($LASTEXITCODE) { throw "Unreal build failed. See the build output above." }
