@@ -1,5 +1,6 @@
 // Standalone tests for the Splatfall rules. Build: see Tests/README.md (g++ or MSVC, no Unreal needed).
 #include "../Source/Splatfall/Core/SFCore.h"
+#include "../Source/Splatfall/SFSpellStyle.h"
 
 #include "../Source/Splatfall/SFVariation.h"
 #include <cstdio>
@@ -102,7 +103,7 @@ static void TestAbilities()
 	for (const char* id : {"cinder", "rime", "fulgur"})
 	{
 		EXPECT(!b.AbFor(m, id).lv && b.Learn(m, id), "unlock alternate spell");
-		EXPECT(!b.Learn(m, id) && b.AbFor(m, id).lv == 1, "buy once");
+		EXPECT(b.LearnCost(m,id)==30 && b.AbFor(m, id).lv == 1, "unlock before rank II");
 	}
 	EXPECT(m.job.jp == 40 && b.AbFor(m,"cinder").burn == 3 && b.AbFor(m,"rime").slow == 2 && b.AbFor(m,"fulgur").range == 7, "variant costs and effects");
 	Resolved f3 = b.AbFor(m, "fireball");
@@ -971,7 +972,7 @@ static void TestMastery()
 	EXPECT(b.Learn(m,"frost") && b.Learn(m,"steam") && m.job.jp == 230,"two II branches connect");
 	EXPECT(!b.Learn(m,"steam") && !b.Learn(m,"thundercrown"),"no duplicate or unrelated unlock");
 	EXPECT(b.Learn(m,"sunfall") && b.Learn(m,"winterhold") && m.job.jp == 170,"linked ultimates");
-	EXPECT(!b.Learn(m,"sunfall") && b.AbFor(m,"fireball",1).mp == 10,"retain base skill");
+	EXPECT(b.LearnCost(m,"sunfall")==30 && b.AbFor(m,"fireball",1).mp == 10,"retain base skill");
 	EXPECT(b.Learn(m,"chain") && b.Learn(m,"plasma") && b.Learn(m,"sleet"),"complete links");
 	EXPECT(b.Learn(m,"thundercrown") && m.job.jp == 90,"full tree cost");
 	auto& foe = U(b,"Snik");
@@ -1042,7 +1043,7 @@ static void TestWhiteMastery()
 	EXPECT(b.Learn(lys,"renewal") && b.Learn(lys,"sunlance") && b.Learn(lys,"grace"),"white hybrid path");
 	EXPECT(b.Learn(lys,"daybreak") && b.Learn(lys,"judgment") && !b.Learn(lys,"haven"),"only linked ultimates");
 	EXPECT(b.Learn(lys,"sanctuary") && b.Learn(lys,"refuge") && b.Learn(lys,"vigil") && b.Learn(lys,"haven"),"complete tree");
-	EXPECT(lys.job.jp==90 && !b.Learn(lys,"haven"),"correct JP spent once");
+	EXPECT(lys.job.jp==90 && b.LearnCost(lys,"haven")==30,"correct JP spent once");
 	EXPECT(!b.Concord(lys,"renewal"),"no free combo");
 	for (const char* id : {"fireball","frost","chain"}) EXPECT(b.Learn(mage,id),"partner trained");
 	for (const char* id : {"renewal","sunlance","sanctuary"}) EXPECT(b.Concord(lys,id),"combo active");
@@ -1177,11 +1178,11 @@ static void TestValorGrace()
 			if (FocusCost(id)==3) EXPECT(!b.Learn(*hero,id),"no bypassing finisher gate");
 		}
 		for (auto& id : hero->spells)
-			if (!Ultimate(id)) while (b.Learn(*hero,id)) {}
+			if (!Ultimate(id)) while (b.SpellLv(*hero,id)<(ElementFX(id)==id ? 3 : 1) && b.Learn(*hero,id)) {}
 		for (auto& id : hero->spells)
 			if (Ultimate(id) && id!="trinity") EXPECT(b.Learn(*hero,id),"finisher purchased");
 		EXPECT(b.Learn(*hero,"trinity"),"team finisher purchased");
-		EXPECT(!b.Learn(*hero,"trinity"),"no duplicate purchase");
+		EXPECT(b.LearnCost(*hero,"trinity")==30,"next team rank available");
 		for (auto& id:hero->spells) EXPECT(b.AbFor(*hero,id).lv>0,"learned skill resolves");
 	}
 	auto cast=[&](Unit& u,const char* id,int x,int z) {
@@ -1366,9 +1367,234 @@ static void TestShower()
 	EXPECT(ridge.FieldAt(8,3)==Field::None && ridge.tiles[3][9].blocked,"rain preserves bridge and stream");
 }
 
+static void TestRankEffects()
+{
+	for (int rank=1;rank<=3;++rank)
+	{
+		auto b=Battle::Demo();
+		for (auto& row:b.tiles) for (auto& tile:row) { tile.blocked=tile.water=tile.tree=tile.crystal=tile.bridge=false; tile.h=0; }
+		auto& mage=U(b,"Seren");
+		auto& knight=U(b,"Aldric");
+		auto& lys=U(b,"Lys");
+		Put(mage,2,3); Put(lys,2,4); Put(knight,3,4);
+		auto cast=[&](Unit& u,const char* id,int x,int z) {
+			u.mp=u.mpMax;
+			u.job.learned[id]=3;
+			return b.Perform(u,b.AbFor(u,id,rank),x,z);
+		};
+		cast(mage,"icewall",5,3);
+		auto& wall=b.tiles[3][5];
+		EXPECT(wall.wall==7+2*(rank-1) && wall.blocked,"ranked wall created");
+		cast(mage,"beacon",4,3);
+		auto& beacon=b.tiles[3][4];
+		EXPECT(beacon.beaconRank==rank && beacon.boltPower==mage.ma*(rank+3)/2,"beacon stores cast strength");
+		auto& target=U(b,"Snik");
+		Put(target,4,3);
+		const int damage=beacon.boltPower-target.mdef/2;
+		for (int i=0;i<2;++i) EXPECT(b.EndTurn(mage,false,false).empty(),"beacon waits");
+		auto hits=b.EndTurn(mage,false,false);
+		EXPECT(hits.size()==1 && hits[0].amount==damage && !beacon.beaconRank,"beacon strikes once and clears rank");
+		for (int i=3;i<7+2*(rank-1);++i) b.EndTurn(mage,false,false);
+		EXPECT(!wall.blocked && !wall.wall,"ranked wall expires");
+		knight.alive=false; knight.hp=0;
+		cast(lys,"rebirth",3,4);
+		EXPECT(knight.alive && knight.hp==knight.hpMax*(1+rank)/5,"rebirth scales restored health");
+		cast(lys,"veil",3,4);
+		EXPECT(knight.st.barrier==14+6*(rank-1),"veil absorbs more damage");
+		cast(knight,"intercept",2,4);
+		EXPECT(knight.st.cover==rank && knight.st.wardTarget==lys.id,"intercept gains charges");
+		cast(knight,"sentinel",3,4);
+		EXPECT(knight.st.sentinel==rank,"sentinel gains counters");
+	}
+}
+
+static void TestRankCoverage()
+{
+	Battle b=Battle::Demo();
+	std::set<std::string> sounds, seals;
+	for (Unit u : b.units)
+	{
+		if (u.cls=="goblin" || u.cls=="brute") continue;
+		for (const auto& id : u.spells)
+		{
+			const auto& levels=Abilities().at(id).levels;
+			EXPECT(levels.size()==3,"each class skill has three ranks");
+			const auto* style=StyleFor(id,u.cls);
+			EXPECT(style,"each class skill has an impact");
+			if (!style || levels.size()!=3) continue;
+			EXPECT(sounds.insert(std::string(style->body)+"/"+style->accent).second,"unique impact pair");
+			EXPECT(seals.insert(std::to_string(style->points)+"/"+std::to_string(style->pattern)).second,"unique seal");
+			Unit hero=u;
+			hero.mp=hero.mpMax;
+			for (const auto& school : u.spells) hero.job.learned[school]=3;
+			hero.job.learned[id]=1;
+			if (hero.team==Team::Player)
+			{
+				hero.job.jp=29;
+				EXPECT(!b.Learn(hero,id) && hero.job.jp==29,"insufficient JP leaves rank I unchanged");
+				hero.job.jp=80;
+				EXPECT(b.Learn(hero,id) && hero.job.jp==50,"rank II costs 30");
+				EXPECT(b.Learn(hero,id) && !hero.job.jp,"rank III costs 50");
+				hero.job.jp=100;
+				EXPECT(!b.Learn(hero,id) && hero.job.jp==100,"rank cap");
+			}
+			else hero.job.learned[id]=3;
+			for(int rank=1;rank<=3;++rank)
+			{
+				auto ab=b.AbFor(hero,id,rank);
+				EXPECT(ab.lv==rank && ab.mp<=hero.mpMax && ab.mp==levels[rank-1].mp,"selectable and affordable at full MP");
+				if(rank>1) EXPECT(ab.mp>levels[rank-2].mp,"increasing MP");
+				hero.mp=ab.mp;
+				EXPECT(b.AbFor(hero,id).lv==rank,"auto rank respects MP");
+			}
+		}
+	}
+}
+
+static void TestLandshaper()
+{
+	// Seren sets out with the second class, on top of everything she already had
+	{
+		Battle b = FlatBoard();
+		Unit& m = U(b, "Seren");
+		EXPECT(m.job.second == "shaper" && b.AbFor(m, "downpour").lv == 1 && b.AbFor(m, "landswrath").lv == 1, "second class ready to use");
+		EXPECT(b.AbFor(m, "fireball").lv == 1, "main class kept");
+		m.job.jp = 30;
+		EXPECT(b.Learn(m, "gale") && b.AbFor(m, "gale").lv == 2, "second class ranks up");
+	}
+	// soak, freeze the whole puddle from one end, then blow someone along it
+	{
+		Battle b = FlatBoard();
+		Unit& m = U(b, "Seren");
+		Unit& g = U(b, "Snik");
+		Unit& a = U(b, "Aldric");
+		Put(m, 1, 5);
+		Put(a, 4, 5);
+		Put(g, 5, 6);
+		m.mp = 48;
+		const int ally = a.hp;
+		const ActionResult rain = b.Perform(m, b.AbFor(m, "downpour"), 4, 5);
+		EXPECT(rain.fields.size() == 5 && b.FieldAt(5, 5) == Field::Wet, "rain soaks a cross");
+		EXPECT(a.hp == ally, "the land spares allies");
+		b.Paint(6, 5, Field::Wet, 12, 0, m.team);
+		b.Paint(9, 5, Field::Wet, 12, 0, m.team);
+		b.Perform(m, b.AbFor(m, "flashfreeze"), 3, 5);
+		EXPECT(b.FieldAt(3, 5) == Field::Ice && b.FieldAt(6, 5) == Field::Ice && b.FieldAt(4, 6) == Field::Ice, "one tile freezes the puddle");
+		EXPECT(b.FieldAt(9, 5) == Field::Wet, "a separate puddle stays wet");
+		Put(a, 11, 0);
+		Put(g, 2, 5);
+		g.hp = g.hpMax = 500;
+		const ActionResult wind = b.Perform(m, b.AbFor(m, "gale"), 2, 5);
+		EXPECT(g.x == 7 && g.z == 5, "a shoved unit slides to the end of the ice");
+		EXPECT(wind.shoves.size() == 1 && wind.shoves[0].path.size() == 5 && wind.shoves[0].from.x == 2, "shove path recorded");
+		Put(g, 2, 5);
+		g.sureFooted = true;
+		b.Perform(m, b.AbFor(m, "gale"), 2, 5);
+		EXPECT(g.x == 3, "sure feet stop at once");
+		g.sureFooted = false;
+		Put(g, 2, 5);
+		Put(a, 6, 5);
+		b.Perform(m, b.AbFor(m, "gale"), 2, 5);
+		EXPECT(g.x == 5, "the slide stops at another unit");
+	}
+	// a knight's shove slides them too, and Frost Lance also freezes a puddle without hurting who stands in it
+	{
+		Battle b = FlatBoard();
+		Unit& a = U(b, "Aldric");
+		Unit& m = U(b, "Seren");
+		Unit& g = U(b, "Grub");
+		Unit& s = U(b, "Snik");
+		Put(a, 1, 8);
+		Put(g, 2, 8);
+		for (int x = 3; x <= 6; ++x) b.Paint(x, 8, Field::Wet, 12, 0, a.team);
+		Put(m, 3, 3);
+		Put(s, 6, 8);
+		const int hp = s.hp;
+		b.Perform(m, b.AbFor(m, "frost"), 3, 8);
+		EXPECT(b.FieldAt(6, 8) == Field::Ice && s.hp == hp, "puddle freezes, bystander unhurt");
+		Put(s, 11, 11);
+		a.job.learned["bash"] = 1;
+		g.hp = g.hpMax = 500;
+		b.Perform(a, b.AbFor(a, "bash"), 2, 8);
+		EXPECT(g.x == 7 && g.z == 8, "bash sends them down the ice");
+	}
+	// map water still freezes tile by tile
+	{
+		Battle b = FlatBoard();
+		Unit& m = U(b, "Seren");
+		Put(m, 1, 5);
+		for (int x = 4; x <= 6; ++x) { b.tiles[5][x].water = true; b.tiles[5][x].blocked = true; }
+		b.Perform(m, b.AbFor(m, "flashfreeze"), 4, 5);
+		EXPECT(b.FieldAt(4, 5) == Field::Ice && b.FieldAt(5, 5) == Field::None && b.tiles[5][5].blocked, "rivers freeze one tile at a time");
+	}
+	// Land's Wrath and Rockfall
+	{
+		Battle b = FlatBoard();
+		Unit& m = U(b, "Seren");
+		Unit& g = U(b, "Morg");
+		Put(m, 3, 5);
+		Put(g, 6, 5);
+		m.mp = m.mpMax = 200;
+		g.hp = g.hpMax = 900;
+		const Resolved wrath = b.AbFor(m, "landswrath");
+		const int plain = b.CalcHit(wrath, m, g, 3, 5, 0).amount;
+		b.Paint(6, 5, Field::Wet, 12, 0, m.team);
+		EXPECT(b.CalcHit(wrath, m, g, 3, 5, 0).amount > plain, "changed ground hits harder");
+		b.Perform(m, wrath, 6, 5);
+		EXPECT(g.st.slow == 2, "wet ground slows");
+		b.Paint(6, 5, Field::Ice, 12, 0, m.team);
+		b.Perform(m, wrath, 6, 5);
+		EXPECT(g.st.prison == 1, "ice roots");
+		b.Perform(m, b.AbFor(m, "rockfall"), 6, 5);
+		EXPECT(b.tiles[5][6].rubble == 8 && b.FieldAt(6, 5) == Field::None, "rocks break ice and leave rubble");
+		b.Perform(m, wrath, 6, 5);
+		EXPECT(g.st.broken == 2, "rubble breaks armor");
+		EXPECT(b.ValidTarget(b.AbFor(m, "rockfall"), m, 3, 8) && !b.ValidTarget(wrath, m, 3, 8), "rocks can land on empty ground");
+	}
+	// Vael uses both on empty ground when it sets something up, and only when a foe is near
+	{
+		Battle b = FlatBoard();
+		Unit& v = U(b, "Vael");
+		EXPECT(b.AbFor(v, "downpour").lv == 1 && b.AbFor(v, "flashfreeze").lv == 1, "Vael has water and ice");
+		for (Unit& o : b.units) if (o.name != "Vael" && o.name != "Aldric") o.alive = false;
+		Unit& a = U(b, "Aldric");
+		Put(v, 10, 5);
+		Put(a, 1, 5);
+		v.move = 0;
+		v.mp = 50;
+		EXPECT(!b.PlanAI(v.id).act, "no rain on ground nobody is near");
+		for (int x = 2; x <= 7; ++x) b.Paint(x, 5, Field::Wet, 12, 0, v.team);
+		Put(a, 5, 7);
+		AIPlan p = b.PlanAI(v.id);
+		EXPECT(p.act && p.abilityId == "flashfreeze", "Vael freezes a puddle near a foe");
+	}
+	// handing the second class over, and carrying it into the next battle
+	{
+		Battle b = Battle::FromStage(Stages()[0], 5);
+		PartyGear gear = StartingGear();
+		auto toggle = [&](Unit& u) {
+			const auto rows = Training(b, u, 3);
+			for (int i = 0; i < static_cast<int>(rows.size()); ++i)
+				if (rows[static_cast<size_t>(i)].id == "shaper") return Train(b, u, gear, 3, i);
+			return false;
+		};
+		Unit& m = U(b, "Seren");
+		Unit& a = U(b, "Aldric");
+		EXPECT(toggle(m) && !m.st.slow && !b.LearnCost(m, "gale"), "taken off");
+		EXPECT(toggle(a) && b.LearnCost(a, "gale") == 30, "given to another hero");
+		const PartyXP xp = b.CollectXP();
+		Battle next = Battle::FromStage(Stages()[1], 6, &xp);
+		EXPECT(U(next, "Seren").job.second.empty() && !next.LearnCost(U(next, "Seren"), "gale"), "stays off next battle");
+		EXPECT(U(next, "Aldric").job.second == "shaper" && next.LearnCost(U(next, "Aldric"), "gale") == 30, "stays on next battle");
+	}
+}
+
 int main()
 {
+	TestLandshaper();
 	TestTraining();
+	TestRankEffects();
+	TestRankCoverage();
 	TestCutIn();
 	TestShower();
 	TestValorGrace();

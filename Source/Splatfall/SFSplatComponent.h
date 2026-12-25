@@ -129,6 +129,7 @@ UFont* SerifFont();
 // A rigged character (Sheet, Flash, Tint), and the shadow and team ring under it.
 UMaterialInterface* Puppet();
 UMaterialInterface* UnitRing();
+UMaterialInterface* CastRune();
 // Post-process that turns the scenery (custom stencil 1) into outlined pixel-art sprites.
 UMaterialInterface* PixelUnits();
 // Called once the editor is up: creates and saves the material assets the game needs if they're missing.

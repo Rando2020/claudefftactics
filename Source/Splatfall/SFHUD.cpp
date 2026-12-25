@@ -8,6 +8,9 @@
 #include "Engine/Canvas.h"
 #include "Engine/Engine.h"
 #include "Engine/Font.h"
+#include "EngineFontServices.h"
+#include "Fonts/FontMeasure.h"
+#include "Fonts/SlateFontInfo.h"
 #include "Engine/TextureRenderTarget2D.h"
 #include "EngineUtils.h"
 #include "Engine/Texture2D.h"
@@ -48,23 +51,38 @@ UFont* ASFHUD::Serif() const
 
 UFont* ASFHUD::Sans() const { return GEngine->GetMediumFont(); }
 
-static float FontScale(UFont* Font, float Px) { return Font ? Px / FMath::Max(1.f, Font->GetMaxCharHeight()) : 1.f; }
+// Letters are drawn at their exact size on screen, so they stay sharp from 1080p to 4K. Big type steps in twos and
+// stretches the last few percent, which keeps titles that grow from filling the font atlas with every size on the way.
+static FSlateFontInfo SizedFont(const UFont* Font, float Px, float& OutStretch)
+{
+	FSlateFontInfo Info = Font->GetLegacySlateFontInfo();
+	const float Want = FMath::Max(4.f, Info.Size * Px / FMath::Max(1.f, Font->GetMaxCharHeight()));
+	const float Use = Want < 40.f ? FMath::RoundToFloat(Want * 2.f) * .5f : FMath::Min(120.f, FMath::RoundToFloat(Want * .5f) * 2.f);
+	OutStretch = Want < 40.f ? 1.f : Want / Use;
+	Info.Size = Use;
+	return Info;
+}
 
 void ASFHUD::Txt(const FString& Str, float X, float Y, UFont* Font, float Px, const FLinearColor& Color, bool bShadow)
 {
 	if (!Canvas || Str.IsEmpty() || !Font) return;
-	const float Sc = FontScale(Font, Px);
-	FCanvasTextItem Item(FVector2D(X, Y), FText::FromString(Str), Font, Color);
-	Item.Scale = FVector2D(Sc, Sc);
-	if (bShadow) Item.EnableShadow(FLinearColor(0.f, 0.f, 0.f, .8f * Color.A), FVector2D(1.5f * UIScale, 1.5f * UIScale));
+	float Stretch = 1.f;
+	const FSlateFontInfo Info = SizedFont(Font, Px, Stretch);
+	// whole pixels: a letter that straddles two goes soft
+	FCanvasTextItem Item(FVector2D(FMath::RoundToFloat(X), FMath::RoundToFloat(Y)), FText::FromString(Str), Info, Color);
+	Item.Scale = FVector2D(Stretch, Stretch);
+	const float Drop = FMath::Max(1.f, FMath::RoundToFloat(1.5f * UIScale));
+	if (bShadow) Item.EnableShadow(FLinearColor(0.f, 0.f, 0.f, .8f * Color.A), FVector2D(Drop, Drop));
 	Canvas->DrawItem(Item);
 }
 
 FVector2D ASFHUD::Measure(const FString& Str, UFont* Font, float Px)
 {
-	float W = 0.f, H = 0.f;
-	if (Font) GetTextSize(Str, W, H, Font, FontScale(Font, Px));
-	return FVector2D(W, H);
+	const TSharedPtr<FSlateFontMeasure> Ruler = FEngineFontServices::Get().GetFontMeasure();
+	if (!Font || !Ruler.IsValid()) return FVector2D::ZeroVector;
+	float Stretch = 1.f;
+	const FSlateFontInfo Info = SizedFont(Font, Px, Stretch);
+	return FVector2D(Ruler->Measure(Str, Info)) * Stretch;
 }
 
 void ASFHUD::TxtRight(const FString& Str, float RightX, float Y, UFont* Font, float Px, const FLinearColor& Color, bool bShadow)
@@ -79,7 +97,7 @@ void ASFHUD::TxtCenter(const FString& Str, float CenterX, float Y, UFont* Font, 
 
 void ASFHUD::Outlined(const FString& Str, float X, float Y, UFont* Font, float Px, const FLinearColor& Color)
 {
-	const float o = 2.f * UIScale;
+	const float o = FMath::Max(1.f, FMath::RoundToFloat(2.f * UIScale));
 	const FLinearColor InkA(0.f, 0.f, 0.f, Color.A * .9f);
 	const FVector2D Offs[8] = {{-o, 0}, {o, 0}, {0, -o}, {0, o}, {-o, -o}, {o, o}, {-o, o}, {o, -o}};
 	for (const FVector2D& Of : Offs) Txt(Str, X + Of.X, Y + Of.Y, Font, Px, InkA, false);
@@ -241,6 +259,7 @@ void ASFHUD::Portrait(int32 UnitIdx, float X, float Y, float W, float H)
 	const TCHAR* Mood = M->GetState() == ESFState::Story ? TEXT("_talk") :
 		U.hp * 3 <= U.hpMax ? TEXT("_hurt") : nullptr;
 	if (Mood) Art = Panel(TEXT("Portraits/Expressions/") + UnitName + Mood);
+	if (!Art) Art = SFArt::FullPortrait(UnitName); // the large painting; the small copy is only a fallback
 	if (!Art) Art = SFArt::Portrait(UnitName);
 	if (Art)
 	{
@@ -296,6 +315,7 @@ void ASFHUD::DrawHUD()
 	Super::DrawHUD();
 	ASFBattleManager* M = Manager();
 	if (!M || !Canvas || !GEngine) return;
+	M->DrawCastArt(*Canvas);
 	UIScale = Canvas->ClipY / 1080.f;
 	HudTime += GetWorld() ? GetWorld()->GetDeltaSeconds() : 1.f / 60.f;
 #if !UE_BUILD_SHIPPING
@@ -401,6 +421,12 @@ void ASFHUD::DrawHUD()
 		return;
 	}
 #endif
+	if (M->AtCamp() && !M->IsStatusOpen())
+	{
+		StatusHits.Reset();
+		DrawCamp(M);
+		return;
+	}
 	UpdatePortraits(M);
 	if (M->IsStatusOpen())
 	{
@@ -884,82 +910,6 @@ void ASFHUD::DrawCommandMenu(ASFBattleManager* M)
 	const float s = UIScale;
 	UFont* Sf = Serif();
 	const int32 Depth = M->GetMenuDepth();
-	if (Depth == 3 && Menu.Num() == 12)
-	{
-		const float K = FMath::Min(s,Canvas->ClipX / 1420.f);
-		const float Left = Canvas->ClipX*.5f-640*K, Top = Canvas->ClipY*.5f-390*K;
-		const auto& Caster = M->GetBattle().units[M->GetActive()];
-		const bool White = Caster.cls == "cleric";
-		const bool Knight = Caster.cls == "knight";
-		const FLinearColor Steel[] = {FLinearColor(1.f,.41f,.18f),FLinearColor(.29f,.72f,1.f),FLinearColor(.35f,1.f,.74f)};
-		const TCHAR* Branch[] = {TEXT("VANGUARD"),TEXT("GUARDIAN"),TEXT("SPELLBLADE")};
-		const TCHAR* Pairs[] = {TEXT("Vanguard + Guard"),TEXT("Guard + Blade"),TEXT("Blade + Vanguard")};
-		const FLinearColor WhiteHues[] = {FLinearColor(.27f,1.f,.69f),FLinearColor(1.f,.76f,.25f),FLinearColor(.32f,.73f,1.f)};
-		const TCHAR* WhiteNames[] = {TEXT("RESTORATION"),TEXT("DIVINE"),TEXT("PROTECTION")};
-		const TCHAR* WhitePairs[] = {TEXT("Restore + Divine"),TEXT("Divine + Ward"),TEXT("Ward + Restore")};
-		const FLinearColor BlackHues[] = {FLinearColor(1.f,.39f,.13f),FLinearColor(.24f,.82f,1.f),FLinearColor(.76f,.47f,1.f)};
-		const auto* Hues = Knight ? Steel : White ? WhiteHues : BlackHues;
-		const TCHAR* Elements[] = {TEXT("FIRE"), TEXT("ICE"), TEXT("LIGHTNING")};
-		const TCHAR* Partners[] = {TEXT("Fire + Ice"),TEXT("Ice + Lightning"),TEXT("Lightning + Fire")};
-		DrawRect(FLinearColor(.005f,.007f,.018f,.73f),0,0,Canvas->ClipX,Canvas->ClipY);
-		DrawRect(FLinearColor(.018f,.024f,.045f,.99f),Left,Top,1280*K,780*K);
-		if (Knight || White)
-			if (UTexture2D* BannerArt=Panel(Knight ? TEXT("CutIns/knight") : TEXT("CutIns/cleric")))
-				DrawTexture(BannerArt,Left,Top,1280*K,148*K,0,0,1,1,WithA(FLinearColor::White,.32f));
-		Hair(Left,Top,1280*K,1.f,1.f,Gold);
-		Hair(Left,Top+780*K,1280*K,1.f,1.f,Gold);
-		Txt(M->GetMenuTitle(),Left+44*K,Top+21*K,Sf,38*K,Gold);
-		TxtRight(Knight ? TEXT("KNIGHT MASTERY") : White ? TEXT("SACRED MASTERY") : TEXT("ELEMENTAL MASTERY"),Left+1235*K,Top+32*K,Sans(),21*K,Parch);
-		for (int32 Col=0; Col<3; ++Col)
-		{
-			const float Mid = Left+(240+400*Col)*K;
-			TxtCenter(Knight ? Branch[Col] : White ? WhiteNames[Col] : Elements[Col],Mid,Top+90*K,Sans(),23*K,Hues[Col]);
-			DrawRect(WithA(Hues[Col],.6f),Mid-K,Top+120*K,2*K,446*K);
-		}
-		for (int32 I=0; I<12; ++I)
-		{
-			const auto& Node = Menu[I];
-			const int32 Row = I/3, Col = I%3;
-			const float NX = Left+(53+400*Col)*K, NY = Top+(138+124*Row)*K;
-			const bool Selected = I == M->GetMenuSel();
-			const bool Known = Node.Mp == 0;
-			const auto Tint = Hues[Col];
-			MenuRows.Add(FBox2D(FVector2D(NX,NY),FVector2D(NX+374*K,NY+92*K)));
-			DrawRect(Selected ? Gold : WithA(Tint,Known ? .95f : .42f),NX,NY,374*K,92*K);
-			DrawRect(Selected ? FLinearColor(.078f,.082f,.12f) : FLinearColor(.026f,.036f,.065f),NX+2*K,NY+2*K,370*K,88*K);
-			Diamond(NX+23*K,NY+26*K,8*K,Known ? Gold : Tint);
-			Txt(Node.Label,NX+42*K,NY+9*K,Sf,27*K,Known ? Gold : Parch);
-			if (Row == 2)
-			{
-				Txt(Knight ? Pairs[Col] : White ? WhitePairs[Col] : Partners[Col],NX+16*K,NY+54*K,Sans(),17*K,Tint);
-				DrawRect(Hues[(Col+1)%3],NX+187*K,NY+89*K,187*K,3*K);
-			}
-			else if (Row == 3) Txt(TEXT("ULTIMATE"),NX+16*K,NY+54*K,Sans(),17*K,Tint);
-			TxtRight(Node.Detail,NX+355*K,NY+53*K,Sans(),19*K,Known ? Gold : Node.bEnabled ? Tint : Grey);
-		}
-		TxtCenter(TEXT("An ultimate needs rank III or rank II with either matching mastery."),Left+640*K,Top+628*K,Sf,27*K,Gold);
-		TxtCenter(Menu[M->GetMenuSel()].Desc,Left+640*K,Top+680*K,Sans(),22*K,Parch);
-		if (Knight)
-		{
-			const auto& Board = M->GetBattle();
-			const bool Links[] = {Board.Concord(Caster,"chain"), Board.Concord(Caster,"sanctuary"),
-				Board.Concord(Caster,"fireball") || Board.Concord(Caster,"frost")};
-			const TCHAR* Combos[] = {TEXT("Chain II   /   Stormfront slows"),TEXT("Sanctuary II   /   Regen and +1 Protect"),TEXT("Fire or Frost II   /   Stronger infusion")};
-			for (int32 I=0; I<3; ++I)
-				TxtCenter(Combos[I],Left+(240+400*I)*K,Top+735*K,Sans(),17*K,Links[I] ? Hues[I] : Grey);
-		}
-		if (White)
-		{
-			const char* Schools[] = {"renewal","sunlance","sanctuary"};
-			const TCHAR* Effects[] = {TEXT("Frost II   /   Thaw clears Slow and Prison"),TEXT("Fire II   /   Sunfire +30% vs Burn"),TEXT("Chain II   /   Stormguard +3 MP")};
-			for (int32 I=0; I<3; ++I)
-			{
-				const bool ActiveLink = M->GetBattle().Concord(Caster,Schools[I]);
-				TxtCenter(Effects[I],Left+(240+400*I)*K,Top+735*K,Sans(),17*K,ActiveLink ? Hues[I] : Grey);
-			}
-		}
-		return;
-	}
 	const bool bAbilities = Depth == 2;
 	const float W = (bAbilities ? 600.f : 320.f) * s, RowH = (Menu.Num()>9 ? 42.f : 54.f) * s;
 	const bool SplitMenu=Menu.Num()>10;
@@ -991,7 +941,7 @@ void ASFHUD::DrawCommandMenu(ASFBattleManager* M)
 		const FLinearColor C = E.bEnabled ? Parch : Grey;
 		// the ability's icon, when its art exists
 		float LabelX = X + 30.f * s;
-		const FString IconId = E.Action.StartsWith(TEXT("ab:")) ? E.Action.Mid(3) : E.Action.StartsWith(TEXT("buy:")) ? E.Action.Mid(4) : E.Action == TEXT("attack") ? FString(TEXT("attack")) : FString();
+		const FString IconId = E.Action.StartsWith(TEXT("ab:")) ? E.Action.Mid(3) : E.Action == TEXT("attack") ? FString(TEXT("attack")) : FString();
 		if (!IconId.IsEmpty())
 		{
 			if (UTexture2D* Ic = AbilityIcon(IconId, E.Lv))
@@ -1007,7 +957,7 @@ void ASFHUD::DrawCommandMenu(ASFBattleManager* M)
 			for (int32 p = 0; p < 3; ++p)
 				Diamond(X + W - 175.f * s + p * 20.f * s, Ry + RowH * .5f, 7.f * s,
 					p < E.Lv ? Gold : p < E.MaxLv ? FLinearColor(.5f, .48f, .42f, 1.f) : FLinearColor(.25f, .24f, .22f, .6f));
-			TxtRight(E.Mp > 0 ? FString::Printf(TEXT("%d %s"), E.Mp, E.Action.StartsWith(TEXT("buy:")) ? TEXT("JP") : TEXT("MP")) : TEXT("-"), X + W - 20.f * s, Ry + 13.f * s, Sans(), 22.f * s, E.bEnabled ? MpB : Grey);
+			TxtRight(E.Mp > 0 ? FString::Printf(TEXT("%d %s"), E.Mp, TEXT("MP")) : TEXT("-"), X + W - 20.f * s, Ry + 13.f * s, Sans(), 22.f * s, E.bEnabled ? MpB : Grey);
 		}
 		else if (E.Action == TEXT("act") || E.Action == TEXT("skills"))
 			TxtRight(TEXT("\u203A"), X + W - 24.f * s, Ry + 6.f * s, Sf, 34.f * s, C);

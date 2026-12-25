@@ -25,6 +25,7 @@ enum class ESFState : uint8
 	StageSelect,
 	Story,   // a story beat before or after a battle
 	Results, // the score after a battle (or the ending)
+	Camp, Roster, Learning,
 	Prepare, // the party screen before a battle: check and change equipment
 	Intro,
 	TurnStart,
@@ -134,6 +135,7 @@ class SPLATFALL_API ASFBattleManager : public AActor
 
 public:
 	ASFBattleManager();
+	void DrawCastArt(UCanvas& Surface) const { SpellFX.DrawCastArt(Surface); }
 #if !UE_BUILD_SHIPPING
 	struct FLab
 	{
@@ -141,6 +143,12 @@ public:
 		TArray<int32> Ranks;
 		TArray<FVector> Homes;
 		TSet<int32> Landed;
+		TWeakObjectPtr<class UInstancedStaticMeshComponent> SquareTiles;
+		TSharedPtr<sf::Battle> SquareBoard;
+		TArray<sf::Step> SquareCells;
+		TSet<int32> Ignites;
+		bool SquareHit = false;
+		int32 SquareAge = 0;
 		int32 Surface = 0, Formation = 0, Peak = 0, Frames = 0, StageFrame = 0;
 		float Clock = 0.f, Duration = 1.f, Rate = 1.f;
 		double LastFrame = 0., MaxMs = 0., SumMs = 0.;
@@ -156,6 +164,8 @@ public:
 	void OpenLab();
 	void TickLab(float Dt);
 	void CastLab();
+	void DrawSquare(float Peak);
+	void AgeSquare();
 #endif
 	virtual void BeginPlay() override;
 	virtual void Tick(float DeltaSeconds) override;
@@ -233,6 +243,38 @@ public:
 	bool IsStatusOpen() const { return Status.bOpen; }
 	const FSFStatusScreen& GetStatus() const { return Status; }
 	const sf::PartyGear& GetGear() const { return Gear; }
+	bool AtCamp() const { return State == ESFState::Camp || State == ESFState::Roster || State == ESFState::Learning; }
+	struct FCampMenu
+	{
+		enum { Party, Learn, Equipment, Inventory, Journal, Depart, Rows };
+		enum { Inspect, Equip, Train, Leave, Actions };
+		static constexpr int32 Card = 100, Back = 500;
+		int32 Row = Party, Ally = 0, Action = Inspect, Scroll = 0;
+		bool bOverlay = false;
+		TArray<int32> Allies;
+	};
+	FCampMenu Camp;
+	void CampMove(int32 Horizontal, int32 Vertical);
+	struct FLesson
+	{
+		std::string Id;
+		int32 Rank = 1, Cost = 0;
+		bool Owned = false;
+		FString Title, Requirement, Description;
+		sf::Resolved Ability;
+	};
+	struct FStudy
+	{
+		enum { Tab = 100, Prev = 200, Next, Buy, Accept, Visible = 7 };
+		TArray<FLesson> Pages[5];
+		int32 Page = 0, Pick = 0, First = 0;
+		bool Prompt = false;
+	} Study;
+	void OpenStudy(int32 Page = 0, int32 Pick = -1);
+	void StudySelect(int32 Code, bool bConfirm);
+	bool CanStudy(const sf::Unit& U) const;
+	void CampSelect(int32 Code, bool bConfirm);
+	void CampBack();
 	int32 StatusRows() const;
 	void TrainingPage(int32 Page);
 	void StatusMove(int32 Delta);     // up and down the rows (or the item list)
@@ -282,15 +324,17 @@ private:
 	void RefreshHighlights();
 	void StartNextTurn();
 	void OpenMenu();
+	void OpenCamp();
 	void OpenPrepare();
 	void OpenPicker();
 	void ApplyPick();
 	void SaveGear();
 	void UpdateMoods();
+	TFunction<void()> PerfSample;
+	void RunPerf(); // -SFPerf: times the frame, then again with one feature off at a time
 	void RunTour(); // -SFTour: plays itself through the screens and saves screenshots
 	void OpenAct();
-	void OpenTree(int32 Selected = 0);
-	void OpenMagic(bool Learn = false, bool Variants = false, bool Arts = false, bool Ultimates = false);
+	void OpenMagic(bool Variants = false, bool Arts = false, bool Ultimates = false);
 	void BeginFacing();
 	void ConfirmFacing();
 	void Sfx(FName Id, float Volume = 1.f);
@@ -298,6 +342,7 @@ private:
 	void BeginTarget(const std::string& AbilityId, int32 Rank = 1);
 	void UpdateTargetHint();
 	void Execute(int32 CasterIdx, const sf::Resolved& Ab, int32 Tx, int32 Tz);
+	float RainOver(const FSFFxCast& Fx, TFunction<void(int32)> Land);
 	void ExecuteAttack(int32 CasterIdx, const sf::Resolved& Ab, int32 Tx, int32 Tz);
 	void AfterPlayerAction();
 	void EnemyAct();
@@ -339,6 +384,7 @@ private:
 	void TestCombatWhite();
 	void TestCombatStorm();
 	void TestCombatFireball();
+	void TestLandshaper();
 #endif
 	ESFState State = ESFState::Intro;
 	int32 Active = -1;
@@ -347,6 +393,7 @@ private:
 	int32 MenuSel = 0;
 	bool bSubMenu = false;
 	int32 MenuDepth = 0;
+	bool bSecondKit = false; // the ability list shows the second class's skills
 	FString MenuTitle;
 	FSFStatusScreen Status;
 	sf::PartyGear Gear;

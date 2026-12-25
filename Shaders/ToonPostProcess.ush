@@ -28,9 +28,13 @@ float hdr = max(L - 1.2, 0.0);              // spell light and emissive energy r
 float3 col = a * (ramp + hdr) * hue;
 
 // ink: depth discontinuities (index 1 = SceneDepth)
-float d0 = SceneTextureLookup(UV, 1, false).r;
-float dx = SceneTextureLookup(UV + float2(TexelSize.x, 0), 1, false).r;
-float dy = SceneTextureLookup(UV + float2(0, TexelSize.y), 1, false).r;
+// In PIE the view can occupy only part of the depth buffer. Map each tap to that rect.
+float2 uv0 = ViewportUVToSceneTextureUV(UV, 1);
+float2 uvX = ViewportUVToSceneTextureUV(UV + float2(TexelSize.x, 0), 1);
+float2 uvY = ViewportUVToSceneTextureUV(UV + float2(0, TexelSize.y), 1);
+float d0 = SceneTextureLookup(ClampSceneTextureUV(uv0, 1), 1, false).r;
+float dx = SceneTextureLookup(ClampSceneTextureUV(uvX, 1), 1, false).r;
+float dy = SceneTextureLookup(ClampSceneTextureUV(uvY, 1), 1, false).r;
 float edge = saturate((abs(dx - d0) + abs(dy - d0)) / max(d0, 1.0) * 40.0) * InkStrength;
 
 float sky = step(1.0e6, d0);                // leave the sky untouched
