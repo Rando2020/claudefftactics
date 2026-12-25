@@ -267,7 +267,7 @@ void FSFSpellFX::CamBasis(FVector3f& Right, FVector3f& Upv) const
 }
 
 // ------------------------------------------------------------------ building blocks
-void FSFSpellFX::Emit(const FSplat& S) { if (Splats) Splats->Add(S); }
+void FSFSpellFX::Emit(const FSplat& S) { if (Splats) Splats->AddSpell(S); }
 
 // A short caster-only motif. Never use a decorative radius for the target footprint.
 // One orbit, two opposed orbits, then an outer ring that contracts into the hand.
@@ -2428,12 +2428,13 @@ float FSFSpellFX::Melee(const FSFFxCast& C, TFunction<void(int32)> Land)
 // ------------------------------------------------------------------ units to splats and back
 void FSFSpellFX::Materialize(const TArray<FVector3f>& Pts, const TArray<FLinearColor>& Cols, float Size, const FVector3f& Feet, bool bPlayer)
 {
+	if (!Splats) return;
 	for (int32 i = 0; i < Pts.Num(); ++i)
 	{
 		const FVector3f V = Sph();
 		const float Rr = Rand(.8f, 2.2f);
 		const FVector3f St = Pts[i] + FVector3f(V.X * Rr, V.Y * Rr, FMath::Abs(V.Z) * Rr);
-		Emit(FSplat(St).Lifetime(1.f).Rad(Size * .6f).Color(Cols[i]).Alpha(1.f).Fade(.25f, .88f).Motion(ESplatFn::ConvergeEase, Pts[i]).Param(0, St.X).Param(1, St.Y).Param(2, St.Z));
+		Splats->Add(FSplat(St).Lifetime(1.f).Rad(Size * .6f).Color(Cols[i]).Alpha(1.f).Fade(.25f, .88f).Motion(ESplatFn::ConvergeEase, Pts[i]).Param(0, St.X).Param(1, St.Y).Param(2, St.Z));
 	}
 	const FLinearColor Tl = bPlayer ? L(TEXT("#9ff0c8"), 2.f) : L(TEXT("#ff9a8a"), 2.f);
 	FLightDesc D;
@@ -2445,18 +2446,19 @@ void FSFSpellFX::Materialize(const TArray<FVector3f>& Pts, const TArray<FLinearC
 	D.Attack = .4f;
 	Light(D);
 	for (int32 i = 0; i < 30; ++i)
-		Emit(FSplat(FVector3f(Feet.X + Rn(.3f), Feet.Y + Rn(.3f), Feet.Z + Rand(0.f, 1.2f))).Vel(FVector3f(0.f, 0.f, Rand(.3f, 1.f))).Lifetime(Rand(.6f, 1.1f)).Delay(.6f).Rad(.02f).Color(Tl).Alpha(.9f).Fade(.1f, .6f));
+		Splats->Add(FSplat(FVector3f(Feet.X + Rn(.3f), Feet.Y + Rn(.3f), Feet.Z + Rand(0.f, 1.2f))).Vel(FVector3f(0.f, 0.f, Rand(.3f, 1.f))).Lifetime(Rand(.6f, 1.1f)).Delay(.6f).Rad(.02f).Color(Tl).Alpha(.9f).Fade(.1f, .6f));
 }
 
 void FSFSpellFX::Dissolve(const TArray<FVector3f>& Pts, const TArray<FLinearColor>& Cols, float Size, const FVector3f& Feet)
 {
+	if (!Splats) return;
 	float MinZ = TNumericLimits<float>::Max(), MaxZ = -TNumericLimits<float>::Max();
 	for (const FVector3f& P : Pts) { MinZ = FMath::Min(MinZ, P.Z); MaxZ = FMath::Max(MaxZ, P.Z); }
 	const float Span = FMath::Max(MaxZ - MinZ, .01f);
 	for (int32 i = 0; i < Pts.Num(); ++i)
 	{
 		const float Row = (Pts[i].Z - MinZ) / Span; // the top goes first, like the web build
-		Emit(FSplat(Pts[i]).Vel(FVector3f(Rn(.4f), Rn(.4f), Rand(.3f, 1.2f))).Damp(.6f).Grav(.6f).Delay((1.f - Row) * .55f).Lifetime(Rand(1.1f, 1.8f)).Rad(Size * .6f, Size * .25f).Color(Cols[i]).Alpha(1.f).Fade(0.f, .35f)
+		Splats->Add(FSplat(Pts[i]).Vel(FVector3f(Rn(.4f), Rn(.4f), Rand(.3f, 1.2f))).Damp(.6f).Grav(.6f).Delay((1.f - Row) * .55f).Lifetime(Rand(1.1f, 1.8f)).Rad(Size * .6f, Size * .25f).Color(Cols[i]).Alpha(1.f).Fade(0.f, .35f)
 			  .Motion(ESplatFn::Drift).Param(0, FMath::FRand() * 6.f));
 	}
 	FLightDesc D;

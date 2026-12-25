@@ -447,6 +447,11 @@ private:
 	int32 HoverX = -1, HoverZ = -1;
 	TSet<int32> MoveSet, RangeSet, AoeSet;
 
+	struct FOutlet { int32 X, Z, Instance, Faces; bool Frozen; };
+	TArray<FOutlet> Outlets;
+	bool bFallsDirty = true;
+	void TickFalls();
+
 	UPROPERTY()
 	TArray<TObjectPtr<UInstancedStaticMeshComponent>> TileISMs;
 
