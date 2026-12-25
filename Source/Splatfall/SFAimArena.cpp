@@ -1,6 +1,7 @@
 #include "SFAimArena.h"
 
 #include "Components/InstancedStaticMeshComponent.h"
+#include "Components/DirectionalLightComponent.h"
 #include "Components/LightComponent.h"
 #include "Components/SkyLightComponent.h"
 #include "Engine/Canvas.h"
@@ -213,7 +214,7 @@ void ASFAimArena::TestStep()
 	}
 	if (TestCase < 0 && GShaderCompilingManager && GShaderCompilingManager->IsCompiling()) return;
 #endif
-	const FIntPoint Aims[] = {FIntPoint(8, 5), FIntPoint(9, 9), FIntPoint(7, 8), FIntPoint(6, 1)};
+	const FIntPoint Aims[] = {FIntPoint(8, 5), FIntPoint(9, 9), FIntPoint(4, 10), FIntPoint(6, 1)};
 	const int32 Each = static_cast<int32>(UE_ARRAY_COUNT(Aims)), Total = 3 * Each;
 	auto Scale = [this] { return UGameplayStatics::GetGlobalTimeDilation(this); };
 
@@ -356,7 +357,12 @@ void ASFAimGameMode::StartPlay()
 			if (ADirectionalLight* Sun = World->SpawnActor<ADirectionalLight>(ADirectionalLight::StaticClass(), FTransform(FRotator(-48.f, -35.f, 0.f)), Params))
 			{
 				Sun->SetMobility(EComponentMobility::Movable);
-				if (ULightComponent* Lamp = Sun->GetLightComponent()) Lamp->SetIntensity(6.f);
+				if (UDirectionalLightComponent* Lamp = Cast<UDirectionalLightComponent>(Sun->GetLightComponent()))
+				{
+					Lamp->SetIntensity(6.f);
+					Lamp->ForwardShadingPriority = 1; // the engine warns on screen when the fill light competes with it
+					Lamp->MarkRenderStateDirty();
+				}
 			}
 			// a soft fill from the other side, so shadows keep their shape without a sky
 			if (ADirectionalLight* Fill = World->SpawnActor<ADirectionalLight>(ADirectionalLight::StaticClass(), FTransform(FRotator(-35.f, 150.f, 0.f)), Params))
