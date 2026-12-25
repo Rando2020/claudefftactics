@@ -74,13 +74,22 @@ Unreal (Windows, UE 5.9 at `C:\Users\jojo3\Epic Games\UE_5.9`):
 - Run the game in a window: `UnrealEditor.exe "<path>\Splatfall.uproject" -game -windowed -ResX=1600 -ResY=900`.
   First launch after material changes sits black while shaders compile.
 
+## Spell VFX
+
+For Unreal 5.9 spell work, follow [tactics-spell-vfx](.claude/skills/tactics-spell-vfx/SKILL.md)
+as the shared workflow. Separate tile telegraph, caster windup, impact and turn-based residue.
+Before asset edits or any Unreal Python or MCP call, present an exact asset and parameter dry run
+and wait for confirmation. Fireball is active in combat. Preview it with
+`-game -FXLab -FXSkill=fireball -FXFormation=2`. Press N to advance a unit turn.
+
 ## Driving the editor (MCP)
 
 Unreal 5.9 ships its own MCP server (`ModelContextProtocol` + `AllToolsets`, both enabled in the `.uproject`). It starts with
 the editor (`Config/DefaultEditorPerProjectUserSettings.ini`) on `http://127.0.0.1:8000/mcp`, which `.mcp.json` points at.
 Claude Code picks up Epic's `unreal-engine-skills-for-claude-code` plugin from `.claude/settings.json`.
 
-- Tools are found at runtime: `list_toolsets`, then `describe_toolset`, then `call_tool`. Don't guess tool names.
+- Discover tools at runtime with `tools/list`, then `list_toolsets`, the advertised schema tool
+  (`describe_toolsets` on this 5.9 installation), and `call_tool`. Don't guess tool names.
 - **Compiling with the editor open:** use the Live Coding toolset through MCP for `.cpp` changes instead of closing the editor.
   Header changes still need the editor closed and a full build.
 - Save before bulk edits, check every result, and stop Play-in-Editor before creating assets.

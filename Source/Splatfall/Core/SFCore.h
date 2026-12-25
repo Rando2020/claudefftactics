@@ -27,6 +27,7 @@ enum class Field { None, Fire, Ice, Holy, Wet };
 
 // How long each field lasts, in unit turns (7 units on the board = about one round).
 constexpr int FIRE_TURNS = 8;
+constexpr int FIREBALL_TURNS = 2;
 constexpr int BOMB_FIRE_TURNS = 5;
 constexpr int ICE_TURNS = 12;
 constexpr int HOLY_TURNS = 12;
@@ -43,6 +44,8 @@ struct Tile
 	bool tree = false;
 	bool crystal = false;
 	Field field = Field::None;
+	bool fireball = false;
+	int freshCaster = -1; // skip only the casting unit's current EndTurn
 	int fieldTurns = 0;            // unit turns left
 	int fieldPower = 0;            // fire damage or holy heal
 	Team fieldTeam = Team::Player; // holy: whose side it blesses
@@ -133,6 +136,7 @@ const Item* FindItem(const std::string& id); // null for an empty slot
 struct JobProgress
 {
 	int jp = 0;
+	std::string primary, secondary, passive;
 	std::map<std::string, int> learned;
 };
 
@@ -171,6 +175,7 @@ struct Hit
 	int amount = 0;
 	bool heal = false, buff = false, miss = false;
 	std::string dir;
+	bool critical = false;
 };
 
 struct ActionResult
@@ -264,6 +269,14 @@ struct PartyGear
 	std::map<std::string, std::vector<std::string>> worn;
 	std::vector<std::string> bag;
 };
+class Battle;
+struct TrainingRow
+{
+	std::string id, label, detail, state;
+	bool enabled;
+};
+std::vector<TrainingRow> Training(const Battle& b, const Unit& u, int page);
+bool Train(Battle& b, Unit& u, PartyGear& gear, int page, int row);
 PartyGear StartingGear(); // the bag a new run begins with; worn is empty, so everyone keeps their class outfit
 
 const std::map<std::string, Ability>& Abilities();
@@ -320,7 +333,7 @@ public:
 	// Paints one tile, applying the interactions (fire melts ice, ice puts out fire, holy resists both).
 	// Returns true and fills Out if the tile changed.
 	bool Paint(int x, int z, Field f, int turns, int power, Team team, FieldChange* out = nullptr);
-	std::vector<FieldChange> AgeFields(); // one unit turn passes; returns fields that wore off
+	std::vector<FieldChange> AgeFields(int endingUnit = -1); // one unit turn passes; returns fields that wore off
 
 	// abilities
 	int SpellLv(const Unit& u, const std::string& id) const;
@@ -334,10 +347,13 @@ public:
 	Resolved AbFor(const Unit& u, const std::string& id, int rank = 0) const;
 	std::vector<Step> RangeTiles(const Resolved& ab, int fromX, int fromZ) const;
 	std::vector<Step> AoeTiles(const Resolved& ab, int tx, int tz) const;
+	bool ReactsToFire(const Resolved& ab, const Unit& caster, const Unit& target) const;
+	int ChainReach(int x, int z) const;
 	std::vector<int> Affected(const Resolved& ab, const Unit& caster, int tx, int tz) const;
 	bool ValidTarget(const Resolved& ab, const Unit& caster, int tx, int tz) const;
 	std::string RelDir(int fromX, int fromZ, const Unit& t) const;
 	Calc CalcHit(const Resolved& ab, const Unit& a, const Unit& t, int fromX, int fromZ, int idx) const;
+	bool ShouldCutIn(const Resolved& ab, const Unit& caster, int tx, int tz) const;
 	std::vector<Hit> Resolve(const Resolved& ab, const Unit& caster, int tx, int tz);
 	ActionResult Perform(Unit& caster, const Resolved& ab, int tx, int tz); // resolve + apply + xp
 

@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 
+class UNiagaraComponent;
 class AActor;
 class APostProcessVolume;
 class ADirectionalLight;
@@ -17,7 +18,7 @@ struct FSFFxHit
 	FVector3f Feet = FVector3f::ZeroVector;
 	float H = 1.25f;
 	int32 Tx = 0, Tz = 0;
-	bool bMiss = false;
+	bool bMiss = false, bHeal = false;
 	FVector3f Chest() const { return Feet + FVector3f(0.f, 0.f, H * .5f); }
 };
 
@@ -39,6 +40,8 @@ struct FSFFxCast
 	TArray<FVector3f> PillarTiles;            // sunlance Lv3: empty, dry tiles near the target
 	TArray<FSFFxHit> Hits;
 
+	bool WhiteMagic() const;
+	FLinearColor WhiteTint() const;
 	FVector3f CasterChest() const { return CasterFeet + FVector3f(0.f, 0.f, CasterH * .5f); }
 	FVector3f Hand(const FVector3f& Toward) const;
 };
@@ -52,6 +55,9 @@ public:
 	void Tick(float Dt);
 
 	// Plays a cast. Land(i) is called when hit i connects. Returns how long the whole thing takes.
+	float White(const FSFFxCast& C, float Size, TFunction<void(int32)> Land, TFunction<void()> Ground);
+	float Storm(const FSFFxCast& C, float Size, TFunction<void(int32)> Land, TFunction<void()> Ground);
+	float SquareFire(const FSFFxCast& C, float Size, TFunction<void(int32)> Land, TFunction<bool()> Impact);
 	float Play(const FSFFxCast& C, TFunction<void(int32)> Land);
 	void Materialize(const TArray<FVector3f>& Pts, const TArray<FLinearColor>& Cols, float Size, const FVector3f& Feet, bool bPlayer);
 	void Dissolve(const TArray<FVector3f>& Pts, const TArray<FLinearColor>& Cols, float Size, const FVector3f& Feet);
@@ -127,6 +133,8 @@ private:
 	float Bomb(const FSFFxCast& C, TFunction<void(int32)> Land);
 	float Melee(const FSFFxCast& C, TFunction<void(int32)> Land);
 
+	TArray<TWeakObjectPtr<UNiagaraComponent>> SpellPool;
+	void SpellBurst(const FString& Package, FVector3f Contact, float Size);
 	AActor* Owner = nullptr;
 	USFSplatComponent* Splats = nullptr;
 	APostProcessVolume* PPV = nullptr;

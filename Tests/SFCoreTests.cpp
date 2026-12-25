@@ -106,7 +106,7 @@ static void TestAbilities()
 	}
 	EXPECT(m.job.jp == 40 && b.AbFor(m,"cinder").burn == 3 && b.AbFor(m,"rime").slow == 2 && b.AbFor(m,"fulgur").range == 7, "variant costs and effects");
 	Resolved f3 = b.AbFor(m, "fireball");
-	EXPECT(f3.lv == 3 && f3.aoe == 2, "Lv3 widens the blast");
+	EXPECT(f3.lv == 3 && f3.aoe == 1 && f3.burn == 3, "Lv3 strengthens unit burn without widening the square");
 	m.mp = 12;
 	Resolved low = b.AbFor(m, "fireball");
 	EXPECT(low.lv == 1 && low.maxLv == 3, "falls back to an affordable level");
@@ -218,8 +218,128 @@ static bool Has(const std::vector<Step>& v, int x, int z)
 	return false;
 }
 
+static void TestWhiteMagic()
+{
+	Battle b = FlatBoard();
+	auto& lys = U(b,"Lys");
+	auto& ally = U(b,"Aldric");
+	auto& foe = U(b,"Snik");
+	Put(lys,2,5); Put(ally,4,5); Put(foe,5,5);
+	lys.mp = lys.mpMax = 150;
+	lys.job.learned["sunthread"] = 1;
+	ally.hp = 5;
+	foe.hp = foe.hpMax = 150;
+	auto ignite = [&](int x) { EXPECT(b.Paint(x,5,Field::Fire,2,3,foe.team),"fixture fire"); };
+	ignite(4); ignite(5);
+	auto heal = b.Perform(lys,b.AbFor(lys,"renewal"),4,5);
+	EXPECT(ally.hp>5 && heal.fields.size()==1 && b.FieldAt(4,5)==Field::None,"renewal heals and quenches allied ground");
+	EXPECT(b.FieldAt(5,5)==Field::Fire,"renewal leaves enemy ground burning");
+	auto hit = b.Perform(lys,b.AbFor(lys,"sunlance"),5,5);
+	EXPECT(foe.hp<150 && hit.fields.size()==1 && b.FieldAt(5,5)==Field::Holy,"light converts fire on hit");
+	b.EndTurn(lys,false,true);
+	EXPECT(b.tiles[5][5].fieldTurns==HOLY_TURNS,"new blessing survives caster turn");
+	for (int i=0;i<HOLY_TURNS;++i) b.AgeFields();
+	EXPECT(b.FieldAt(5,5)==Field::None,"temporary blessing expires");
+	b.Perform(lys,b.AbFor(lys,"sunlance"),5,5);
+	EXPECT(b.FieldAt(5,5)==Field::None,"no consecration without fire");
+	const auto thread = b.AbFor(lys,"sunthread");
+	for (int i=0; i<4; ++i)
+	{
+		ally.st.barrier=0;
+		ally.st.burn=i&1;
+		if (i&2) ignite(4);
+		b.Perform(lys,thread,4,5);
+		EXPECT(ally.st.barrier==(i ? 8 : 4) && !ally.st.burn && b.FieldAt(4,5)==Field::None,"thread consumes either or both fires once");
+	}
+	b.Paint(4,5,Field::Holy,LASTING,3,lys.team);
+	b.Perform(lys,b.AbFor(lys,"sanctuary"),4,5);
+	EXPECT(ally.st.protect && b.tiles[5][4].fieldTurns==LASTING,"sanctuary preserves permanent holy tiles");
+}
+
+static void TestStormSpells()
+{
+	Battle b = FlatBoard();
+	Unit& m = U(b,"Seren");
+	Unit& a = U(b,"Snik");
+	Unit& c = U(b,"Grub");
+	Unit& d = U(b,"Morg");
+	Put(m,1,5); Put(a,3,5); Put(c,8,5); Put(d,8,9);
+	m.job.learned["frost"] = 3;
+	const auto chain = b.AbFor(m,"chain",1);
+	EXPECT(b.Affected(chain,m,3,5).size()==1,"dry lightning stops after three tiles");
+	b.tiles[5][3].bridge = true;
+	EXPECT(b.Affected(chain,m,3,5)==std::vector<int>({a.id,c.id}),"bridge extends only its own outgoing hop");
+	b.tiles[5][3].bridge = false;
+	b.Paint(8,5,Field::Ice,ICE_TURNS,0,m.team);
+	EXPECT(b.Affected(chain,m,3,5).size()==1,"ice on the destination does not extend a dry jump");
+	a.hp = a.hpMax = 200;
+	EXPECT(b.Paint(5,5,Field::Fire,FIRE_TURNS,4,m.team),"ignite before placing adjacent water");
+	b.tiles[5][4].water = b.tiles[5][4].blocked = true;
+	const auto lance = b.AbFor(m,"frost",3);
+	EXPECT(b.FieldFootprint(lance,m,3,5).size()==3 && b.FieldFootprint(lance,m,W-1,5).size()==1,"frost line clips at board edge");
+	const auto frost = b.Perform(m,lance,3,5);
+	EXPECT(frost.fields.size()==3 && b.FieldAt(5,5)==Field::None && !b.tiles[5][4].blocked,"lance freezes water and extinguishes fire");
+	b.EndTurn(m,false,true);
+	EXPECT(b.tiles[5][4].fieldTurns==ICE_TURNS,"caster does not consume crossing duration");
+	EXPECT(b.Affected(chain,m,3,5)==std::vector<int>({a.id,c.id,d.id}),"two icy relays link three enemies in order");
+	auto variant = chain;
+	variant.id="thundercrown";
+	EXPECT(b.Affected(variant,m,3,5).size()==1,"other lightning abilities retain their reach");
+	const auto bolts = b.Perform(m,chain,3,5);
+	EXPECT(bolts.hits.size()==3 && a.st.charged==2 && c.st.charged==2 && d.st.charged==2,"all three relay strikes charge their targets");
+	b.Paint(3,5,Field::Fire,2,1,m.team);
+	EXPECT(b.Affected(chain,m,3,5).size()==1,"melting the source removes the relay");
+	b.Paint(7,7,Field::Ice,LASTING,0,m.team);
+	for (int turn=0; turn<ICE_TURNS; ++turn) b.AgeFields();
+	EXPECT(b.tiles[5][4].blocked && b.FieldAt(4,5)==Field::None,"empty crossing thaws after twelve full turns");
+	EXPECT(b.tiles[7][7].fieldTurns==LASTING,"permanent ice does not count down");
+}
+
+static void TestFireballSquare()
+{
+	for (int rank = 1; rank <= 3; ++rank)
+	{
+		Battle b = FlatBoard();
+		Unit& mage = U(b, "Seren");
+		Unit& foe = U(b, "Snik");
+		Put(mage, 2, 5);
+		Put(foe, 6, 6);
+		mage.job.learned["fireball"] = rank;
+		const auto spell = b.AbFor(mage, "fireball", rank);
+		EXPECT(spell.lv == rank && b.AoeTiles(spell, 5, 5).size() == 9, "all ranks cover nine tiles");
+		EXPECT(b.AoeTiles(spell, 0, 5).size() == 6 && b.AoeTiles(spell, W-1, D-1).size() == 4, "square clips at edges");
+		EXPECT(b.AoeTiles(spell, -1, 0).empty(), "invalid center has no area");
+		const auto targets = b.Affected(spell, mage, 5, 5);
+		EXPECT(targets.size() == 1 && targets.front() == foe.id, "diagonal unit is targeted once");
+		auto result = b.Perform(mage, spell, 5, 5);
+		EXPECT(result.hits.size() == 1 && result.fields.size() == 9, "square resolves all nine cells");
+		const Tile& tile = b.tiles[6][6];
+		EXPECT(tile.fireball && tile.fieldTurns == 2 && b.FieldAt(7,5) == Field::None, "exact fire boundary");
+		b.EndTurn(mage, false, true);
+		EXPECT(tile.fieldTurns == 2, "casting does not consume the first burn turn");
+		b.EndTurn(foe, false, false);
+		EXPECT(tile.fieldTurns == 1, "one unit turn remains");
+		b.EndTurn(mage, false, false);
+		EXPECT(tile.field == Field::None && !tile.fireball, "second full turn clears marker and fire");
+	}
+}
+
 static void TestFieldsPainting()
 {
+	{
+		Battle board = FlatBoard();
+		Unit& caster = U(board, "Seren");
+		Put(caster, 2, 5);
+		const auto spell = board.AbFor(caster, "fireball");
+		board.Perform(caster, spell, 5, 5);
+		board.AgeFields();
+		board.Perform(caster, spell, 6, 5);
+		EXPECT(board.tiles[5][4].fieldTurns == 1 && board.tiles[5][5].fieldTurns == 2, "only overlapping tiles refresh");
+		board.EndTurn(caster, false, true);
+		EXPECT(board.FieldAt(4,5) == Field::None && board.tiles[5][5].fieldTurns == 2, "old and new footprints age independently");
+		board.Paint(5,5,Field::Ice,ICE_TURNS,0,Team::Enemy);
+		EXPECT(!board.tiles[5][5].fireball && board.FieldAt(5,5) == Field::None, "ice clears Fireball residue immediately");
+	}
 	Battle b = FlatBoard();
 	Unit& m = U(b, "Seren");
 	Put(m, 2, 2);
@@ -230,10 +350,10 @@ static void TestFieldsPainting()
 	const int mp0 = m.mp;
 	const ActionResult r = b.Perform(m, f, 5, 2);
 	EXPECT(r.hits.empty() && m.mp == mp0 - f.mp, "casting at the ground spends MP without hits");
-	EXPECT(r.fields.size() == 3, "Fireball skips the water and its sandy shore");
+	EXPECT(r.fields.size() == 5, "Fireball skips the water and its sandy shore");
 	EXPECT(b.FieldAt(5, 2) == Field::None && b.FieldAt(4, 2) == Field::Fire && b.FieldAt(5, 1) == Field::Fire, "fire on the blast");
 	EXPECT(b.FieldAt(5, 3) == Field::None, "open water rejects fire");
-	EXPECT(b.tiles[2][4].fieldTurns == FIRE_TURNS && b.tiles[2][4].fieldPower >= 2, "fire has a duration and power");
+	EXPECT(b.tiles[2][4].fieldTurns == FIREBALL_TURNS && b.tiles[2][4].fieldPower >= 2, "fire has a duration and power");
 	for (const FieldChange& c : r.fields) EXPECT(c.before == Field::None && c.after == Field::Fire, "change records before/after");
 
 	// Firebomb leaves a single burning tile
@@ -1138,6 +1258,80 @@ static void TestValorGrace()
 	EXPECT(!a.focus,"lionheart consumes Valor");
 }
 
+static void TestCutIn()
+{
+	Battle b = Battle::Demo();
+	Unit& a = U(b,"Aldric");
+	Unit& g = U(b,"Snik");
+	Put(a,4,4);
+	Put(g,5,4);
+	Resolved atk = b.AbFor(a,"attack");
+	Resolved finisher = atk;
+	finisher.id = "wrath";
+	EXPECT(b.ShouldCutIn(finisher,a,5,4),"Valor finisher has a cue");
+	finisher.id = "haven";
+	EXPECT(b.ShouldCutIn(finisher,a,4,4),"support finisher has a cue");
+	int cues = 0;
+	bool consistent = true;
+	for (unsigned seed = 0; seed < 500; ++seed)
+	{
+		b.rng.seed(seed);
+		const auto before = b.rng;
+		atk.lv = 3;
+		const bool cue = b.ShouldCutIn(atk,a,5,4);
+		atk.lv = 1;
+		consistent &= before == b.rng;
+		Battle actual = b;
+		const auto result = actual.Perform(actual.units[a.id],atk,5,4);
+		consistent &= result.hits.size() == 1 && cue == result.hits[0].critical &&
+			(!cue || !result.hits[0].miss);
+		if (cue) ++cues;
+	}
+	EXPECT(consistent,"rank alone never triggers a cue and preview preserves combat rolls");
+	EXPECT(cues > 0 && cues < 50,"crit cues are rare");
+}
+
+static void TestTraining()
+{
+	Battle b=Battle::FromStage(Stages()[0],42);
+	PartyGear gear=StartingGear();
+	auto& u=b.units[0];
+	auto pick=[&](int page,std::string id){
+		int i=0;
+		for (const auto& row:Training(b,u,page))
+		{
+			if (row.id==id) return Train(b,u,gear,page,i);
+			++i;
+		}
+		return false;
+	};
+	EXPECT(!pick(2,"steadfast"),"no free passives");
+	u.job.jp=120;
+	EXPECT(pick(2,"steadfast") && pick(4,"steadfast") && u.sureFooted,"equip footing");
+	EXPECT(pick(2,"anchorfall"),"anchor learned");
+	auto& foe=b.units[3];
+	foe.x=u.x; foe.z=u.z+1; foe.st.broken=2; foe.ct=44;
+	b.Perform(u,b.AbFor(u,"anchorfall"),foe.x,foe.z);
+	EXPECT(foe.ct==24 && u.st.barrier==6,"steal CT against broken");
+	EXPECT(pick(1,"mage") && u.sureFooted && !gear.bag.empty(),"swap preserves passive");
+	EXPECT(pick(2,"stormdebt") && pick(3,"anchorfall"),"borrow knight skill");
+	foe.hp=foe.hpMax; foe.alive=true; foe.st.charged=2;
+	const int before=u.mp;
+	b.Perform(u,b.AbFor(u,"stormdebt"),foe.x,foe.z);
+	EXPECT(!foe.st.charged && foe.st.slow==2 && u.mp==before-2,"cash in charge");
+	EXPECT(pick(1,"cleric") && pick(2,"sunthread"),"thread learned");
+	u.hp-=6; u.st.burn=2;
+	b.Perform(u,b.AbFor(u,"sunthread"),u.x,u.z);
+	EXPECT(!u.st.burn && u.st.barrier==8,"burn converted");
+	auto xp=b.CollectXP();
+	b.CollectGear(gear);
+	auto next=Battle::FromStage(Stages()[1],13,&xp,&gear);
+	const auto& saved=next.units[0];
+	EXPECT(saved.cls=="cleric" && saved.job.secondary=="anchorfall" && saved.sureFooted && saved.spells.back()=="anchorfall","loadout survives chapter");
+	EXPECT(pick(1,"knight") && u.job.secondary.empty(),"no duplicate command");
+	EXPECT(!Train(b,foe,gear,1,0),"enemies cannot change jobs");
+}
+
 static void TestShower()
 {
 	Battle b=FlatBoard();
@@ -1174,6 +1368,8 @@ static void TestShower()
 
 int main()
 {
+	TestTraining();
+	TestCutIn();
 	TestShower();
 	TestValorGrace();
 	TestElementVariants();
@@ -1187,6 +1383,9 @@ int main()
 	TestWhiteMastery();
 	TestKnightPaths();
 	TestStatusesAndTurns();
+	TestWhiteMagic();
+	TestStormSpells();
+	TestFireballSquare();
 	TestFieldsPainting();
 	TestCrossings();
 	TestFireDamage();

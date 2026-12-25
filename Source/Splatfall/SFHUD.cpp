@@ -378,6 +378,7 @@ void ASFHUD::DrawHUD()
 	if (M->Lab.Active)
 	{
 		const auto& FX = M->Lab;
+		DrawWhiteTiles(M);
 		if (FX.HideUI) return;
 		const float WidthPx = Canvas->ClipX, HeightPx = Canvas->ClipY;
 		const float K = FMath::Min(UIScale, WidthPx / 1480.f);
@@ -407,9 +408,11 @@ void ASFHUD::DrawHUD()
 		return;
 	}
 	StatusHits.Reset();
+	StageRects.Reset();
 	if (M->InScene())
 	{
 		if (M->GetState() == ESFState::Title) DrawTitle(M);
+		else if (M->GetState() == ESFState::StageSelect) DrawStageSelect(M);
 		else if (M->GetState() == ESFState::Story) DrawStory(M);
 		else DrawResults(M);
 		return;
@@ -476,16 +479,16 @@ void ASFHUD::DrawHUD()
 			DrawTexture(Emblem,RX+5*s,RY+5*s,48*s,48*s,0,0,1,1,WithA(FLinearColor::White,Opacity));
 		TxtCenter(M->ReactionName,RX+225*s,RY+13*s,Serif(),24*s,WithA(Gold,Opacity));
 	}
-	if (M->CutInAge < .76f && !M->IsStatusOpen())
+	if (M->CutInAge < M->CutInDuration && !M->IsStatusOpen())
 	{
 		if (UTexture2D* Strip = Panel(TEXT("CutIns/") + M->CutInUnit))
 		{
 			const float T = M->CutInAge;
-			const float Opacity = FMath::Clamp(FMath::Min(T / .09f, (.76f - T) / .16f), 0.f, 1.f);
-			const float W = FMath::Min(SW, SH * 1.42f);
+			const float Opacity = FMath::Clamp(FMath::Min(T / .09f, (M->CutInDuration - T) / .11f), 0.f, 1.f);
+			const float W = FMath::Min(SW * .78f, SH * .135f * Strip->GetSizeX() / Strip->GetSizeY());
 			const float H = W * Strip->GetSizeY() / Strip->GetSizeX();
 			const float X = (SW - W) * .5f + W * .09f * (T < .3f ? -1.f : 1.f) * (1.f - Opacity);
-			const float Y = SH * .13f;
+			const float Y = SH * .012f;
 			DrawRect(WithA(Ink, .48f * Opacity), X, Y - 4*s, W, H + 10*s);
 			DrawTexture(Strip, X, Y, W, H, 0, 0, 1, 1, WithA(FLinearColor::White, Opacity));
 			DrawRect(WithA(Gold, Opacity), X, Y, W, 2*s);
@@ -495,10 +498,54 @@ void ASFHUD::DrawHUD()
 }
 
 // ------------------------------------------------------------------ overhead numbers and bars, damage numbers
+void ASFHUD::DrawWhiteTiles(ASFBattleManager* M)
+{
+	const float s=UIScale;
+	for (const FVector3f& Cell : M->WhiteTiles)
+	{
+		const FVector Center = FVector(Cell)*100.+FVector(0,0,5);
+		for (int X : {-1,1}) for (int Y : {-1,1})
+		{
+			const FVector Corner = Center+FVector(X,Y,0)*(.43*M->TileSize);
+			const FVector A = Project(Corner);
+			if (A.Z<=0) continue;
+			for (auto Delta : {FVector(X,0,0),FVector(0,Y,0)})
+			{
+				const FVector End = Project(Corner-Delta*(.23*M->TileSize));
+				DrawLine(A.X,A.Y,End.X,End.Y,Ink,6*s);
+				DrawLine(A.X,A.Y,End.X,End.Y,M->WhiteColor,3*s);
+			}
+		}
+	}
+}
+
 void ASFHUD::DrawWorldOverlays(ASFBattleManager* M)
 {
 	const sf::Battle& B = M->GetBattle();
 	const float s = UIScale;
+	TArray<FBox2D,TInlineAllocator<24>> Occupied;
+	DrawWhiteTiles(M);
+	const FLinearColor RouteTint = M->bIceRoute ? FLinearColor(.26f,.91f,1.f) : FLinearColor(.80f,.45f,1.f);
+	TArray<FVector,TInlineAllocator<8>> Marks;
+	for (int32 I=0; I<M->StormRoute.Num(); ++I)
+	{
+		const auto Cell = M->StormRoute[I];
+		const FVector P = Project(M->TileTop(Cell.X,Cell.Y)+FVector(0,0,7));
+		Marks.Add(P);
+		if (I)
+		{
+			const FVector& PrevMark = Marks[I-1];
+			DrawLine(PrevMark.X,PrevMark.Y,P.X,P.Y,Ink,6*s);
+			DrawLine(PrevMark.X,PrevMark.Y,P.X,P.Y,RouteTint,2*s);
+		}
+	}
+	for (int32 I=0; I<Marks.Num(); ++I)
+	{
+		const FVector& P = Marks[I];
+		Diamond(P.X,P.Y,22*s,RouteTint);
+		Diamond(P.X,P.Y,18*s,Ink);
+		TxtCenter(FString::FromInt(I+1),P.X,P.Y-11*s,Sans(),19*s,RouteTint);
+	}
 	for (int32 Z = 0; Z < sf::D; ++Z)
 		for (int32 X = 0; X < sf::W; ++X)
 		{
@@ -543,13 +590,15 @@ void ASFHUD::DrawWorldOverlays(ASFBattleManager* M)
 		if (U.st.broken) StatusTags+=TEXT("Broken ");
 		if (U.st.iron) StatusTags+=TEXT("Iron ");
 		if (U.st.sentinel) StatusTags+=TEXT("Sentinel ");
-		if (U.st.charged) StatusTags+=TEXT("Charged ");
+		if (U.st.charged) StatusTags+=FString::Printf(TEXT("Charged %d "),U.st.charged);
 		if (U.st.cover) StatusTags += FString::Printf(TEXT("Cover %d "),U.st.cover);
 		if (U.st.prison) StatusTags += TEXT("Frozen ");
 		if (U.st.burn > 0) StatusTags += TEXT("Burn ");
 		if (U.st.slow > 0) StatusTags += TEXT("Slow ");
 		if (U.st.protect > 0) StatusTags += TEXT("Protect ");
 		if (U.st.regen > 0) StatusTags += TEXT("Regen ");
+		const float TagWidth = StatusTags.IsEmpty() ? 0.f : Measure(StatusTags,Sans(),15.f*s).X;
+		Occupied.Emplace(FVector2D(BarX-44*s,BarY-48*s),FVector2D(BarX+FMath::Max(BarW,TagWidth)+6*s,BarY+20*s));
 		if (!StatusTags.IsEmpty()) Txt(StatusTags, BarX, BarY - 24.f * s, Sans(), 15.f * s, Gold);
 		if (i == M->GetActive() && M->GetState() != ESFState::Animating)
 		{
@@ -576,6 +625,10 @@ void ASFHUD::DrawWorldOverlays(ASFBattleManager* M)
 			if (Mv.bSlide) Chip(TEXT("Slides on ice"), FLinearColor(.65f, .9f, 1.f));
 		}
 	}
+	// Keep the combat log, turn order and unit panels outside the bounce envelope.
+	Occupied.Emplace(FVector2D(0,0),FVector2D(Canvas->ClipX,120*s));
+	Occupied.Emplace(FVector2D(0,0),FVector2D(124*s,Canvas->ClipY));
+	Occupied.Emplace(FVector2D(0,Canvas->ClipY-264*s),FVector2D(Canvas->ClipX,Canvas->ClipY));
 	// damage numbers bounce once and settle
 	for (const FSFFloater& F : M->GetFloaters())
 	{
@@ -584,10 +637,43 @@ void ASFHUD::DrawWorldOverlays(ASFBattleManager* M)
 		const float T = F.Age;
 		const float Bounce = T < .28f ? FMath::Sin(T / .28f * UE_PI) * 34.f : T < .45f ? FMath::Sin((T - .28f) / .17f * UE_PI) * 9.f : 0.f;
 		const float A = T < 1.f ? 1.f : FMath::Max(0.f, 1.f - (T - 1.f) / .3f);
-		const float Px = 46.f * s;
-		const float Tw = Measure(F.Text, Serif(), Px).X;
-		Outlined(F.Text, P.X - Tw * .5f, P.Y - 40 * s - Bounce * s, Serif(), Px, WithA(F.Color, A));
-		if (!F.Sub.IsEmpty()) Outlined(F.Sub, P.X - Tw * .5f, P.Y - 62 * s - Bounce * s, Serif(), 22.f * s, FLinearColor(1.f, .84f, .5f, A));
+		const float Px = (F.Text.Len()>5 ? 30.f : M->GetFloaters().Num()>2 ? 40.f : 46.f)*s;
+		const FVector2D MainSize = Measure(F.Text,Serif(),Px);
+		const FVector2D SubSize = F.Sub.IsEmpty() ? FVector2D::ZeroVector : Measure(F.Sub,Serif(),22*s);
+		const double Width = FMath::Max(MainSize.X,SubSize.X)+12*s;
+		const double Height = MainSize.Y+SubSize.Y+48*s;
+		// Reserve the entire bounce, including critical labels, before placing the next number.
+		const double Left = FMath::Clamp(P.X-Width*.5,0.,FMath::Max(0.,Canvas->ClipX-Width));
+		const double Top = FMath::Clamp(P.Y-Height-64*s,0.,FMath::Max(0.,Canvas->ClipY-Height));
+		FVector2D Slot(Left,Top);
+		double Best = TNumericLimits<double>::Max();
+		auto TrySlot = [&](double X,double Y) {
+			if (X<0 || Y<0 || X+Width>Canvas->ClipX || Y+Height>Canvas->ClipY) return;
+			const double Score = FMath::Square(X-Left)+FMath::Square(Y-Top);
+			if (Score>=Best) return;
+			const FBox2D Box(FVector2D(X,Y),FVector2D(X+Width,Y+Height));
+			for (const auto& Other : Occupied) if (Box.Intersect(Other)) return;
+			Slot = Box.Min;
+			Best = Score;
+		};
+		TrySlot(Left,Top);
+		if (Best>0)
+			for (const auto& Other : Occupied)
+			{
+				TrySlot(Left,Other.Min.Y-Height-1);
+				TrySlot(Left,Other.Max.Y+1);
+				TrySlot(Other.Min.X-Width-1,Top);
+				TrySlot(Other.Max.X+1,Top);
+			}
+		if (Best==TNumericLimits<double>::Max())
+			for (double Y=0; Y+Height<=Canvas->ClipY; Y+=Height+1)
+				for (double X=0; X+Width<=Canvas->ClipX; X+=Width+1) TrySlot(X,Y);
+		if (Best==TNumericLimits<double>::Max()) continue;
+		Occupied.Emplace(Slot,Slot+FVector2D(Width,Height));
+		const float Center = Slot.X+Width*.5;
+		const float Y = Slot.Y+(40-Bounce)*s;
+		Outlined(F.Text,Center-MainSize.X*.5f,Y+SubSize.Y,Serif(),Px,WithA(F.Color,A));
+		if (!F.Sub.IsEmpty()) Outlined(F.Sub,Center-SubSize.X*.5f,Y,Serif(),22*s,FLinearColor(1.f,.84f,.5f,A));
 	}
 }
 
@@ -1061,12 +1147,50 @@ void ASFHUD::DrawTitle(ASFBattleManager* M)
 	if (M->GetSceneAge() > .6f)
 	{
 		const float Blink = .55f + .45f * FMath::Sin(HudTime * 3.f);
-		TxtCenter(TEXT("Click or press Enter to begin"), SW * .5f, SH * .68f, Sf, 32.f * s, WithA(Parch, Blink));
+		TxtCenter(TEXT("Click or press Enter to choose a stage"), SW * .5f, SH * .68f, Sf, 32.f * s, WithA(Parch, Blink));
 	}
 #if !UE_BUILD_SHIPPING
 	TxtCenter(TEXT("F6    Music Room        F7    Sound Lab        F8    FX Lab"), SW * .5f, SH * .79f, Sans(), 23.f * s, WithA(Gold, A));
 #endif
 	TxtCenter(TEXT("Vertical slice  \u00B7  three chapters"), SW * .5f, SH - 70.f * s, Sans(), 20.f * s, WithA(ParchDim, .8f * A));
+}
+
+int32 ASFHUD::StageHitAt(const FVector2D& ScreenPos) const
+{
+	return StageRects.IndexOfByPredicate([&](const FBox2D& Box) { return Box.IsInside(ScreenPos); });
+}
+
+void ASFHUD::DrawStageSelect(ASFBattleManager* M)
+{
+	const float SW = Canvas->ClipX, SH = Canvas->ClipY;
+	const float K = FMath::Min(SW / 1600.f, SH / 900.f);
+	const int32 Count = M->GetStageCount();
+	const float Gap = 24.f * K, W = (1480.f * K - Gap * (Count - 1)) / Count;
+	const float H = W * .56f, Y = SH * .5f - 185.f * K;
+	DrawRect(Ink, 0, 0, SW, SH);
+	TxtCenter(TEXT("Choose a stage"), SW * .5f, Y - 158*K, Serif(), 68*K, Gold);
+	TxtCenter(TEXT("Start with a fresh party and continue through the remaining chapters."), SW * .5f, Y - 68*K, Sans(), 23*K, ParchDim);
+	for (int32 I = 0; I < Count; ++I)
+	{
+		const sf::Stage& St = sf::Stages()[I];
+		const bool Chosen = I == M->SelectedStage;
+		const float X = SW * .5f - 740*K + I * (W + Gap), FullH = H + 110*K;
+		const float Edge = Chosen ? 4*K : K;
+		StageRects.Emplace(FVector2D(X,Y), FVector2D(X+W,Y+FullH));
+		DrawRect(Chosen ? Gold : Grey, X-Edge, Y-Edge, W+2*Edge, FullH+2*Edge);
+		DrawRect(FLinearColor(.013f,.016f,.025f), X, Y, W, FullH);
+		if (UTexture2D* Vista = Panel(TEXT("Backdrops/") + FString(UTF8_TO_TCHAR(St.id))))
+		{
+			const float Ratio = W * Vista->GetSizeY() / (H * Vista->GetSizeX());
+			const float U = FMath::Min(1.f, Ratio), V = FMath::Min(1.f, 1.f / Ratio);
+			DrawTexture(Vista, X, Y, W, H, (1-U)*.5f, (1-V)*.5f, U, V);
+			if (!Chosen) DrawRect(WithA(Ink,.28f), X,Y,W,H);
+		}
+		TxtCenter(UTF8_TO_TCHAR(St.chapter), X+W*.5f, Y+H+15*K, Sans(), 21*K, Chosen ? Gold : ParchDim);
+		TxtCenter(UTF8_TO_TCHAR(St.title), X+W*.5f, Y+H+45*K, Serif(), 38*K, Parch);
+	}
+	TxtCenter(UTF8_TO_TCHAR(sf::Stages()[M->SelectedStage].goal), SW*.5f, Y+H+166*K, Sans(), 26*K, Parch);
+	TxtCenter(TEXT("Click a stage to begin     /     Arrows to select     /     Enter to begin     /     Esc to return"), SW*.5f, Y+H+262*K, Sans(), 21*K, Gold);
 }
 
 void ASFHUD::DrawStory(ASFBattleManager* M)
@@ -1077,13 +1201,6 @@ void ASFHUD::DrawStory(ASFBattleManager* M)
 	UFont* Sf = Serif();
 	const sf::Stage& St = M->GetStage();
 
-	if (UTexture2D* Vista = Panel(TEXT("Backdrops/") + FString(UTF8_TO_TCHAR(St.id))))
-	{
-		const float H = SW * Vista->GetSizeY() / Vista->GetSizeX();
-		DrawTexture(Vista, 0, 0, SW, H, 0, 0, 1, 1);
-		FadeV(0, H * .68f, SW, H * .32f, WithA(Ink, 0.f), WithA(Ink, .78f));
-		FadeV(0, H, SW, SH * .15f, WithA(Ink, .78f), WithA(Ink, 0.f));
-	}
 	// chapter heading, top left
 	FadeH(0.f, 34.f * s, 720.f * s, 92.f * s, Ink, .8f, 0.f);
 	Txt(FString(UTF8_TO_TCHAR(St.chapter)), 60.f * s, 40.f * s, Sans(), 22.f * s, Gold);
@@ -1151,11 +1268,6 @@ void ASFHUD::DrawResults(ASFBattleManager* M)
 	const sf::Stage& St = M->GetStage();
 	const float CX = SW * .5f;
 	float Y = SH * .16f;
-	if (UTexture2D* Vista = Panel(TEXT("Backdrops/") + FString(UTF8_TO_TCHAR(St.id))))
-	{
-		const float H = SW * Vista->GetSizeY() / Vista->GetSizeX();
-		DrawTexture(Vista, 0, 0, SW, H, 0, 0, 1, 1, WithA(FLinearColor::White, .32f * A));
-	}
 	const float PW = FMath::Min(192*s, FMath::Max(0.f, CX - 395*s));
 	int32 Slot = 0;
 	for (const sf::Unit& Unit : M->GetBattle().units)

@@ -39,10 +39,10 @@ struct ClassDef
 const std::map<std::string, ClassDef>& Classes()
 {
 	static const std::map<std::string, ClassDef> C = {
-		{"knight", {"Knight", 46, 24, 13, 3, 7, 3, 8, 4, 3, 1.f, {"shockwave", "guard", "runeblade", "bash", "intercept", "cleave", "iron", "rush", "breakarmor", "sentinel", "split", "lionheart", "eternal", "heavenfall", "wrath", "trinity", "leap", "earthbreaker", "bastion", "prismatic"}}},
-		{"mage", {"Arcanist", 28, 48, 5, 15, 3, 8, 7, 3, 2, 1.f, {"fireball", "frost", "chain", "cinder", "rime", "fulgur", "flare", "whiteout", "staticarc",
+		{"knight", {"Knight", 46, 24, 13, 3, 7, 3, 8, 4, 3, 1.f, {"shockwave", "guard", "runeblade", "anchorfall", "bash", "intercept", "cleave", "iron", "rush", "breakarmor", "sentinel", "split", "lionheart", "eternal", "heavenfall", "wrath", "trinity", "leap", "earthbreaker", "bastion", "prismatic"}}},
+		{"mage", {"Arcanist", 28, 48, 5, 15, 3, 8, 7, 3, 2, 1.f, {"fireball", "frost", "chain", "stormdebt", "cinder", "rime", "fulgur", "flare", "whiteout", "staticarc",
 			"firewall", "detonate", "prison", "icewall", "beacon", "conduction", "thermal", "tempest", "sunfall", "winterhold", "thundercrown"}}},
-		{"cleric", {"Cleric", 34, 40, 7, 12, 4, 8, 6, 4, 2, 1.f, {"renewal", "sunlance", "sanctuary", "mend", "purify", "protect", "shell", "radiance", "hallow", "veil", "rebirth", "seraph", "celestial", "revelation", "trinity", "daybreak", "judgment", "haven"}}},
+		{"cleric", {"Cleric", 34, 40, 7, 12, 4, 8, 6, 4, 2, 1.f, {"renewal", "sunlance", "sanctuary", "sunthread", "mend", "purify", "protect", "shell", "radiance", "hallow", "veil", "rebirth", "seraph", "celestial", "revelation", "trinity", "daybreak", "judgment", "haven"}}},
 		{"goblin", {"Goblin", 34, 12, 11, 0, 4, 2, 9, 4, 3, .86f, {"bomb"}}},
 		{"brute", {"Ogre Brute", 56, 12, 16, 0, 8, 2, 5, 3, 2, 1.22f, {"slam"}}},
 		{"hexer", {"Hexer", 34, 50, 5, 13, 3, 7, 7, 3, 2, 1.f, {"voidbolt", "hex"}}},
@@ -86,21 +86,21 @@ const std::map<std::string, Ability>& Abilities()
 			m["attack"] = a;
 		}
 		{
-			AbilityLevel l1 = Lv(10, 1.3f, "Hits a cross. Only grass and meadow stay alight."); l1.aoe = 1;
-			AbilityLevel l2 = Lv(14, 1.5f, "Bigger blast. Leaves targets burning."); l2.aoe = 1; l2.burn = 2;
-			AbilityLevel l3 = Lv(20, 1.7f, "Inferno: wide blast with chain explosions. Long burn."); l3.aoe = 2; l3.burn = 3;
+			AbilityLevel l1 = Lv(10, 1.3f, "3x3 blast. Grass burns for two unit turns."); l1.aoe = 1;
+			AbilityLevel l2 = Lv(14, 1.5f, "3x3 blast. Burns targets and grass for two turns."); l2.aoe = 1; l2.burn = 2;
+			AbilityLevel l3 = Lv(20, 1.7f, "3x3 inferno. Units burn for three turns, grass for two."); l3.aoe = 1; l3.burn = 3;
 			m["fireball"] = Make("fireball", "Fireball", Kind::Mag, 5, 1, 1, {l1, l2, l3});
 		}
 		{
-			AbilityLevel l1 = Lv(7, 1.6f, "Freeze water to cross it. Ice makes units slide.");
-			AbilityLevel l2 = Lv(10, 1.75f, "Pierces through to one unit behind."); l2.pierce = 1;
-			AbilityLevel l3 = Lv(14, 1.9f, "Pierces two deep and Slows everything it hits."); l3.pierce = 2; l3.slow = 2;
+			AbilityLevel l1 = Lv(7, 1.6f, "Freeze a tile for 12 turns. Extinguishes fire and bridges water.");
+			AbilityLevel l2 = Lv(10, 1.75f, "Freeze two tiles in line. Extinguishes fire and bridges water."); l2.pierce = 1;
+			AbilityLevel l3 = Lv(14, 1.9f, "Freeze three tiles in line and Slow targets for two turns."); l3.pierce = 2; l3.slow = 2;
 			m["frost"] = Make("frost", "Frost Lance", Kind::Mag, 6, 1, 0, {l1, l2, l3});
 		}
 		{
-			AbilityLevel l1 = Lv(12, 1.15f, "Arcs to two more on the same side."); l1.chain = 2;
-			AbilityLevel l2 = Lv(15, 1.25f, "Arcs to three more."); l2.chain = 3;
-			AbilityLevel l3 = Lv(19, 1.35f, "Arcs to four more with heavier bolts."); l3.chain = 4;
+			AbilityLevel l1 = Lv(12, 1.15f, "Up to 3 targets. Jumps 3 tiles, or 5 from ice or a bridge."); l1.chain = 2;
+			AbilityLevel l2 = Lv(15, 1.25f, "Up to 4 targets. Jumps 3 tiles, or 5 from ice or a bridge."); l2.chain = 3;
+			AbilityLevel l3 = Lv(19, 1.35f, "Up to 5 targets. Jumps 3 tiles, or 5 from ice or a bridge."); l3.chain = 4;
 			m["chain"] = Make("chain", "Chain Lightning", Kind::Mag, 5, 1, 0, {l1, l2, l3});
 		}
 		{
@@ -154,9 +154,9 @@ const std::map<std::string, Ability>& Abilities()
 				{Lv(13, 1.85f, "Long-range lightning strike. No bounces.")});
 		}
 		{
-			AbilityLevel l1 = Lv(8, 1.6f, "Restores HP to everyone in a cross."); l1.aoe = 1;
-			AbilityLevel l2 = Lv(11, 2.f, "Stronger healing."); l2.aoe = 1;
-			AbilityLevel l3 = Lv(15, 2.1f, "Wide heal that adds Regen."); l3.aoe = 2; l3.regen = 2;
+			AbilityLevel l1 = Lv(8, 1.6f, "Heal a cross. Quench fire under allies."); l1.aoe = 1;
+			AbilityLevel l2 = Lv(11, 2.f, "Stronger cross heal. Quench fire under allies."); l2.aoe = 1;
+			AbilityLevel l3 = Lv(15, 2.1f, "Wide heal with Regen. Quench fire under allies."); l3.aoe = 2; l3.regen = 2;
 			AbilityLevel dawn = Lv(22,2.4f,"Heal allies, cleanse Burn, Slow and Prison, and grant Regen.");
 			dawn.regen = 3;
 			m["daybreak"] = Make("daybreak","Daybreak",Kind::Heal,5,0,2,{dawn});
@@ -168,9 +168,9 @@ const std::map<std::string, Ability>& Abilities()
 			m["renewal"] = Make("renewal", "Renewal", Kind::Heal, 4, 0, 1, {l1, l2, l3});
 		}
 		{
-			AbilityLevel l1 = Lv(9, 1.5f, "A pillar of light on one target."); l1.aoe = 0;
-			AbilityLevel l2 = Lv(12, 1.55f, "Pillars fall on everyone in a cross."); l2.aoe = 1;
-			AbilityLevel l3 = Lv(16, 1.8f, "A storm of pillars around the cross."); l3.aoe = 1; l3.pillars = true;
+			AbilityLevel l1 = Lv(9, 1.5f, "Strike one target. Consecrate fire underfoot."); l1.aoe = 0;
+			AbilityLevel l2 = Lv(12, 1.55f, "Strike a cross. Consecrate fire beneath hits."); l2.aoe = 1;
+			AbilityLevel l3 = Lv(16, 1.8f, "Pillar storm. Consecrate fire beneath hits."); l3.aoe = 1; l3.pillars = true;
 			m["sunlance"] = Make("sunlance", "Sunlance", Kind::Mag, 4, 1, 0, {l1, l2, l3});
 		}
 		{
@@ -260,6 +260,9 @@ const std::map<std::string, Ability>& Abilities()
 		m["split"].line = true;
 		m["rush"].line = true;
 		for (auto id : {"bash","rush","cleave","split","breakarmor","wrath","heavenfall","lionheart"}) m[id].hitMin = 100;
+		m["anchorfall"]=Make("anchorfall","Anchor Fall",Kind::Phys,2,1,0,{Lv(6,1.25f,"Strike and steal 20 CT. Gain 6 barrier against Broken foes.")});
+		m["stormdebt"]=Make("stormdebt","Storm Debt",Kind::Mag,4,1,0,{Lv(7,1.45f,"Drain a Charged foe for 5 MP and inflict Slow for two turns.")});
+		m["sunthread"]=Make("sunthread","Sun Thread",Kind::Heal,4,0,0,{Lv(6,1.15f,"Heal and ward 4 HP, or 8 by consuming Burn or ground fire.")});
 		return m;
 	}();
 	return A;
@@ -358,7 +361,10 @@ bool Battle::CanEquip(const Unit& u, const Item& it)
 void Battle::RefreshStats(Unit& u)
 {
 	Stats t = u.base;
-	u.fireproof = u.sureFooted = false;
+	if (u.job.passive=="steadfast") t.def+=2;
+	if (u.job.passive=="deepwell") { t.mp+=8; t.ma+=1; }
+	if (u.job.passive=="dawnstep") { t.move++; t.mdef++; }
+	u.fireproof=false; u.sureFooted=u.job.passive=="steadfast";
 	for (const std::string& id : u.gear)
 		if (const Item* it = FindItem(id))
 		{
@@ -472,6 +478,21 @@ Battle BuildBattle(uint32_t seed, const char* const* rows, const std::vector<std
 }
 } // namespace
 
+namespace
+{
+void ApplyJob(Unit& u)
+{
+	const auto& c=Classes().at(u.cls);
+	u.label=c.label;
+	u.base={c.hp,c.mp,c.pa,c.ma,c.def,c.mdef,c.spd,c.move,c.jump};
+	for (const auto& slot:Outfits().at(u.cls))
+		if (auto it=FindItem(slot)) AddStats(u.base,it->add,-1);
+	u.spells=c.spells;
+	if (!u.job.secondary.empty()) u.spells.push_back(u.job.secondary);
+	Battle::RefreshStats(u);
+	u.hp=u.hpMax; u.mp=u.mpMax; u.ct=u.spd*3.f;
+}
+}
 Battle Battle::Demo(uint32_t seed)
 {
 	std::vector<std::pair<int, int>> trees;
@@ -502,7 +523,16 @@ Battle Battle::FromStage(const Stage& s, uint32_t seed, const PartyXP* xp, const
 			if (u.team != Team::Player) continue;
 			auto it = xp->find(u.name);
 			if (it != xp->end())
+				{
 				u.job = it->second;
+				if (!u.job.primary.empty()) u.cls=u.job.primary;
+				if (!u.job.primary.empty() || !u.job.secondary.empty() || !u.job.passive.empty())
+				{
+					for (auto& slot:u.gear)
+						if (auto item=FindItem(slot); item && !CanEquip(u,*item)) slot.clear();
+					ApplyJob(u);
+				}
+			}
 		}
 	if (gear)
 		for (Unit& u : b.units)
@@ -900,10 +930,12 @@ bool Battle::Paint(int x, int z, Field f, int turns, int power, Team team, Field
 		if (out) *out = FieldChange{x, z, before, before};
 		return true;
 	}
-	if (t.water && before == Field::Ice && after == Field::Ice)
+	if (before == after && (t.fieldTurns == LASTING || (t.water && before == Field::Ice)))
 		turns = std::max(turns, t.fieldTurns);
 	if (t.water) t.blocked = after != Field::Ice;
 	t.field = after;
+	t.fireball = false;
+	t.freshCaster = -1;
 	t.fieldTurns = after == Field::None ? 0 : turns;
 	t.fieldPower = after == Field::None ? 0 : power;
 	t.fieldTeam = team;
@@ -911,14 +943,18 @@ bool Battle::Paint(int x, int z, Field f, int turns, int power, Team team, Field
 	return true;
 }
 
-std::vector<FieldChange> Battle::AgeFields()
+std::vector<FieldChange> Battle::AgeFields(int endingUnit)
 {
 	std::vector<FieldChange> gone;
 	for (int z = 0; z < D; ++z)
 		for (int x = 0; x < W; ++x)
 		{
 			Tile& t = tiles[z][x];
-			if (t.field == Field::None || --t.fieldTurns > 0) continue;
+			if (t.field == Field::None || t.fieldTurns == LASTING) continue;
+			const bool fresh = endingUnit >= 0 && t.freshCaster == endingUnit;
+			t.freshCaster = -1;
+			if (fresh || --t.fieldTurns > 0) continue;
+			t.fireball = false;
 			if (t.water && UnitAt(x, z)) { t.fieldTurns = 1; continue; }
 			if (t.water) t.blocked = true;
 			gone.push_back(FieldChange{x, z, t.field, Field::None});
@@ -965,6 +1001,9 @@ bool Battlefield(const std::string& id)
 
 std::string ElementFX(const std::string& id)
 {
+	if (id=="anchorfall") return "shockwave";
+	if (id=="stormdebt") return "voidbolt";
+	if (id=="sunthread") return "renewal";
 	if (id=="bash") return "shockwave";
 	if (id=="intercept") return "guard";
 	if (id=="cleave") return "runeblade";
@@ -1080,6 +1119,89 @@ bool Battle::Prerequisite(const Unit& u, const std::string& id) const
 	if (!Ultimate(id)) return true;
 	const auto element = ElementFX(id);
 	return SpellLv(u,element) >= 3 || (SpellLv(u,element) >= 2 && Linked(u,element));
+}
+
+std::vector<TrainingRow> Training(const Battle& b,const Unit& u,int page)
+{
+	std::vector<TrainingRow> rows;
+	if (u.team!=Team::Player) return rows;
+	struct School { const char *key,*name,*perk,*title,*effect,*links[3]; };
+	const School schools[]={
+		{"knight","Knight","steadfast","Steadfast","+2 DEF and sure footing on ice",{"bulwark","aegis","onslaught"}},
+		{"mage","Black Mage","deepwell","Deep Well","+8 MP and +1 magic",{"steam","sleet","plasma"}},
+		{"cleric","White Mage","dawnstep","Dawn Step","+1 movement and +1 magic defense",{"grace","vigil","refuge"}}};
+	if (page==3 || page==4) rows.push_back({"","Unequip","Leave this slot open.","",true});
+	for (const auto& school:schools)
+	{
+		const auto& c=Classes().at(school.key);
+		const bool current=u.cls==school.key;
+		const bool known=u.job.learned.count(school.perk)>0;
+		if (page==1) rows.push_back({school.key,school.name,
+			"Standard kit   HP "+std::to_string(c.hp)+"   MP "+std::to_string(c.mp)+"   Attack "+std::to_string(c.pa)+"   Magic "+std::to_string(c.ma),
+			current?"Active":"Change",!current});
+		if ((page==2 && current && !known) || (page==4 && known))
+			rows.push_back({school.perk,school.title,school.effect,known?(u.job.passive==school.perk?"Active":"Equip"):"20 JP   Passive",known || u.job.jp>=20});
+		if (page==2 && current)
+		{
+			auto ids=c.spells;
+			ids.insert(ids.end(),school.links,school.links+3);
+			for (const auto& id:ids)
+			{
+				int cost=b.LearnCost(u,id), rank=b.SpellLv(u,id);
+				const bool link=Mastery(id), ready=b.Prerequisite(u,id);
+				std::string name=id, detail="Master both linked skills at rank II. Refund 2 MP per linked cast.";
+				if (!link)
+				{
+					const auto& a=Abilities().at(id);
+					name=a.name;
+					if (a.levels.size()>1) name+="   "+std::to_string(rank+(cost?1:0));
+					const auto& level=a.levels.at(cost?rank:rank-1);
+					detail=std::to_string(level.mp)+" MP   "+level.desc;
+				}
+				else
+				{
+					name[0]=char(name[0]-'a'+'A');
+					int pair=id==school.links[0]?0:id==school.links[1]?1:2;
+					detail=Abilities().at(c.spells[pair]).name+" II + "+Abilities().at(c.spells[(pair+1)%3]).name+" II. Refund 2 MP per linked cast.";
+				}
+				if (!ready && !link) detail=id=="trinity"?"Requires Prismatic Execution or Judgment for this job.":"Requires "+Abilities().at(ElementFX(id)).name+" III or II with a link.";
+				rows.push_back({id,name,detail,!cost?"Learned":!ready?"Locked":std::to_string(cost)+" JP",cost>0 && ready && u.job.jp>=cost});
+			}
+		}
+		if (page==3 && !current)
+			for (const auto& id:c.spells)
+			{
+				const auto& a=Abilities().at(id);
+				if (!u.job.learned.count(id) || Ultimate(id) || Battlefield(id) || FocusCost(id)) continue;
+				rows.push_back({id,a.name,std::string(school.name)+"   "+a.levels.at(b.SpellLv(u,id)-1).desc,u.job.secondary==id?"Active":"Equip",true});
+			}
+	}
+	return rows;
+}
+
+bool Train(Battle& b,Unit& u,PartyGear& gear,int page,int row)
+{
+	const auto rows=Training(b,u,page);
+	if (row<0 || row>=int(rows.size()) || !rows[row].enabled) return false;
+	const auto& id=rows[row].id;
+	if (page==1)
+	{
+		u.cls=u.job.primary=id;
+		const auto& list=Classes().at(id).spells;
+		if (std::find(list.begin(),list.end(),u.job.secondary)!=list.end()) u.job.secondary.clear();
+		for (auto& slot:u.gear)
+			if (auto item=FindItem(slot); item && !Battle::CanEquip(u,*item)) { gear.bag.push_back(slot); slot.clear(); }
+	}
+	else if (page==2)
+	{
+		if (id!="steadfast" && id!="deepwell" && id!="dawnstep") return b.Learn(u,id);
+		u.job.jp-=20;
+		u.job.learned[id]=1;
+	}
+	else if (page==3) u.job.secondary=id;
+	else if (page==4) u.job.passive=id;
+	ApplyJob(u);
+	return true;
 }
 
 int Battle::LearnCost(const Unit& u, const std::string& id) const
@@ -1226,11 +1348,30 @@ std::vector<Step> Battle::AoeTiles(const Resolved& ab, int tx, int tz) const
 		}
 		return out;
 	}
+	if (ab.id == "fireball")
+	{
+		for (int z = tz - 1; z <= tz + 1; ++z)
+			for (int x = tx - 1; x <= tx + 1; ++x)
+				if (InBounds(x, z)) out.push_back({x, z});
+		return out;
+	}
 	if (ab.aoe <= 0) { out.push_back({tx, tz}); return out; }
 	for (int z = 0; z < D; ++z)
 		for (int x = 0; x < W; ++x)
 			if (Manh(x, z, tx, tz) <= ab.aoe) out.push_back({x, z});
 	return out;
+}
+
+bool Battle::ReactsToFire(const Resolved& ab, const Unit& caster, const Unit& target) const
+{
+	if (FieldAt(target.x,target.z) != Field::Fire) return false;
+	return ab.id == "sunlance" || (caster.team == target.team && (ab.id == "renewal" || ab.id == "sunthread"));
+}
+
+int Battle::ChainReach(int x, int z) const
+{
+	const Tile* t = TileAt(x,z);
+	return t && (t->bridge || t->field == Field::Ice) ? 5 : 3;
 }
 
 std::vector<int> Battle::Affected(const Resolved& ab, const Unit& caster, int tx, int tz) const
@@ -1263,13 +1404,14 @@ std::vector<int> Battle::Affected(const Resolved& ab, const Unit& caster, int tx
 		for (int i = 0; i < ab.chain; ++i)
 		{
 			const Unit& last = units[list.back()];
+			const int reach = ab.id == "chain" ? ChainReach(last.x, last.z) : 3;
 			const Unit* best = nullptr;
 			int bestD = 1 << 20;
 			for (const Unit& o : units)
 			{
 				if (!o.alive || o.team != primary->team || has(o.id)) continue;
 				const int d = Manh(o.x, o.z, last.x, last.z);
-				if (d <= 3 && d < bestD) { bestD = d; best = &o; }
+				if (d <= reach && d < bestD) { bestD = d; best = &o; }
 			}
 			if (!best) break;
 			list.push_back(best->id);
@@ -1281,6 +1423,12 @@ std::vector<int> Battle::Affected(const Resolved& ab, const Unit& caster, int tx
 		const int n = Manh(caster.x, caster.z, tx, tz);
 		for (int k = 1; k <= n; ++k)
 			if (const Unit* o = UnitAt(caster.x + dx * k, caster.z + dz * k)) list.push_back(o->id);
+	}
+	else if (ab.id == "frost")
+	{
+		if (!primary && !CanCastOnGround(ab,caster,tx,tz)) return list;
+		for (const Step& cell : FieldFootprint(ab,caster,tx,tz))
+			if (const Unit* o = UnitAt(cell.x,cell.z)) list.push_back(o->id);
 	}
 	else if (ab.pierce > 0)
 	{
@@ -1311,7 +1459,7 @@ std::vector<int> Battle::Affected(const Resolved& ab, const Unit& caster, int tx
 		list.erase(std::remove_if(list.begin(),list.end(),[&](int i) {
 			return (units[i].team == caster.team) == (ab.id == "judgment");
 		}),list.end());
-	if ((caster.cls=="knight" || caster.cls=="cleric") && ElementFX(ab.id)!=ab.id &&
+	if ((ab.id=="sunthread" || ab.id=="anchorfall" || ab.id=="stormdebt" || caster.cls=="knight" || caster.cls=="cleric") && ElementFX(ab.id)!=ab.id &&
 		ab.id!="radiance" && ab.id!="trinity" && !Ultimate(ab.id))
 	{
 		const bool aid=ab.kind==Kind::Heal || ab.kind==Kind::Buff;
@@ -1340,7 +1488,7 @@ std::vector<int> Battle::Affected(const Resolved& ab, const Unit& caster, int tx
 bool Battle::ValidTarget(const Resolved& ab, const Unit& caster, int tx, int tz) const
 {
 	if (!ab.lv || !InBounds(tx,tz) || !ReadyFocus(caster,ab.id)) return false;
-	if (ElementFX(ab.id)!=ab.id && (caster.cls=="knight" || caster.cls=="cleric"))
+	if (ElementFX(ab.id)!=ab.id && (ab.id=="sunthread" || ab.id=="anchorfall" || ab.id=="stormdebt" || caster.cls=="knight" || caster.cls=="cleric"))
 	{
 		const int distance=Manh(tx,tz,caster.x,caster.z);
 		if (distance<ab.minRange || distance>ab.range || (ab.line && tx!=caster.x && tz!=caster.z)) return false;
@@ -1412,6 +1560,17 @@ Calc Battle::CalcHit(const Resolved& ab, const Unit& a, const Unit& t, int fromX
 	return r;
 }
 
+bool Battle::ShouldCutIn(const Resolved& ab, const Unit& caster, int tx, int tz) const
+{
+	if (Ultimate(ab.id)) return true;
+	// Preview the same rolls without consuming the live generator or applying the action.
+	Battle preview = *this;
+	Unit& actor = preview.units[caster.id];
+	preview.FaceToward(actor, tx, tz);
+	const auto hits = preview.Resolve(ab, actor, tx, tz);
+	return hits.size() == 1 && hits.front().critical;
+}
+
 std::vector<Hit> Battle::Resolve(const Resolved& ab, const Unit& caster, int tx, int tz)
 {
 	std::vector<Hit> hits;
@@ -1425,7 +1584,11 @@ std::vector<Hit> Battle::Resolve(const Resolved& ab, const Unit& caster, int tx,
 		h.buff = c.buff;
 		h.dir = c.dir;
 		h.miss = Rand(0.f, 100.f) >= static_cast<float>(c.hit);
-		h.amount = c.buff ? 0 : std::max(1, RoundI(c.amount * Rand(.92f, 1.08f)));
+		const float roll = c.buff ? 1.f : Rand(.92f, 1.08f);
+		h.amount = c.buff ? 0 : std::max(1, RoundI(c.amount * roll));
+		// Label the top 5% of existing damage rolls. No bonus damage or extra RNG.
+		h.critical = aff.size() == 1 && !h.miss && !c.buff && !c.heal &&
+			units[h.unit].team != caster.team && roll >= 1.072f;
 		if (ab.id=="rebirth") h.amount=c.amount;
 		hits.push_back(h);
 	}
@@ -1486,7 +1649,9 @@ ActionResult Battle::Perform(Unit& caster, const Resolved& ab, int tx, int tz)
 	{
 		res.combo=id=="fireball"?"sacred":"cathedral";
 		for (Unit& ally : units)
-			if (ally.alive && ally.team==caster.team && Manh(tx,tz,ally.x,ally.z)<=1)
+			if (ally.alive && ally.team==caster.team && (id=="fireball"
+				? std::max(std::abs(tx-ally.x),std::abs(tz-ally.z))<=1
+				: Manh(tx,tz,ally.x,ally.z)<=1))
 			{
 				if (id=="fireball") ally.st.burn=ally.st.burnDmg=ally.st.slow=ally.st.prison=0;
 				else ally.st.barrier=std::max(ally.st.barrier,12);
@@ -1519,6 +1684,18 @@ ActionResult Battle::Perform(Unit& caster, const Resolved& ab, int tx, int tz)
 	{
 		Unit& u = units[h.unit];
 		if (h.miss) continue;
+		const bool fireReaction = ReactsToFire(ab,caster,u);
+		if (fireReaction)
+		{
+			FieldChange change;
+			const bool bless = id == "sunlance";
+			if (Paint(u.x,u.z,bless ? Field::Holy : Field::None,bless ? HOLY_TURNS : 0,
+				bless ? std::max(3,RoundI(caster.ma*.35f)) : 0,caster.team,&change))
+			{
+				if (bless) tiles[u.z][u.x].freshCaster = caster.id;
+				res.fields.push_back(change);
+			}
+		}
 		if (h.buff)
 		{
 			if (id=="iron") u.st.iron=3;
@@ -1543,6 +1720,11 @@ ActionResult Battle::Perform(Unit& caster, const Resolved& ab, int tx, int tz)
 		{
 			if (id=="rebirth") { u.alive=true; u.ct=0; u.st=Status{}; }
 			if (u.team==caster.team && (u.hp<u.hpMax || u.st.burn || u.st.prison || u.st.slow || u.st.broken)) earned=true;
+			if (id=="sunthread")
+			{
+				u.st.barrier=std::max(u.st.barrier,(u.st.burn || fireReaction) ? 8 : 4);
+				u.st.burn=u.st.burnDmg=0;
+			}
 			if (id=="seraph") u.st.protect=3;
 			if (id=="purify" || id=="seraph") u.st.broken=u.st.charged=u.st.burn=u.st.burnDmg=u.st.slow=u.st.prison=0;
 			if (ab.id == "daybreak") u.st.burn = u.st.burnDmg = u.st.slow = u.st.prison = 0;
@@ -1551,6 +1733,20 @@ ActionResult Battle::Perform(Unit& caster, const Resolved& ab, int tx, int tz)
 			u.hp = std::min(u.hpMax, u.hp + h.amount);
 			if (ab.regen > 0) { u.st.regen = ab.regen; u.st.regenAmt = RoundI(caster.ma * .5f); }
 			continue;
+		}
+		if (id=="anchorfall")
+		{
+			const float stolen=std::min(20.f,std::max(0.f,u.ct));
+			u.ct-=stolen;
+			caster.ct+=stolen;
+			if (u.st.broken) caster.st.barrier=std::max(6,caster.st.barrier);
+		}
+		if (id=="stormdebt" && u.st.charged)
+		{
+			u.st.charged=0;
+			u.st.slow=std::max(2,u.st.slow);
+			res.mpReturned=std::min(5,caster.mpMax-caster.mp);
+			caster.mp+=res.mpReturned;
 		}
 		if (id=="breakarmor" || id=="wrath") u.st.broken=3;
 		if (id=="judgment" && u.st.broken) res.combo="execution";
@@ -1630,7 +1826,15 @@ ActionResult Battle::Perform(Unit& caster, const Resolved& ab, int tx, int tz)
 	{
 		auto paint = [&](int x, int z, Field f, int turns, int power) {
 			FieldChange c;
-			if (Paint(x, z, f, turns, power, caster.team, &c)) res.fields.push_back(c);
+			if (!Paint(x, z, f, turns, power, caster.team, &c)) return;
+			if (ab.id == "frost" && c.after == Field::Ice && tiles[z][x].fieldTurns == ICE_TURNS)
+				tiles[z][x].freshCaster = caster.id;
+			if (ab.id == "fireball" && c.after == Field::Fire)
+			{
+				tiles[z][x].fireball = true;
+				tiles[z][x].freshCaster = caster.id;
+			}
+			res.fields.push_back(c);
 		};
 		if (ab.id == "sunfall")
 		{
@@ -1639,7 +1843,7 @@ ActionResult Battle::Perform(Unit& caster, const Resolved& ab, int tx, int tz)
 		else if (ab.id == "tempest" || ab.id == "winterhold")
 			for (const Step& s : AoeTiles(ab, tx, tz)) paint(s.x, s.z, Field::Ice, ICE_TURNS, 0);
 		else if (ElementFX(ab.id) == "fireball")
-			for (const Step& s : FieldFootprint(ab, caster, tx, tz)) paint(s.x, s.z, Field::Fire, FIRE_TURNS, std::max(2, RoundI(caster.ma * .25f)));
+			for (const Step& s : FieldFootprint(ab, caster, tx, tz)) paint(s.x, s.z, Field::Fire, ab.id == "fireball" ? FIREBALL_TURNS : FIRE_TURNS, std::max(2, RoundI(caster.ma * .25f)));
 		else if (ab.id == "bomb")
 			paint(tx, tz, Field::Fire, BOMB_FIRE_TURNS, std::max(2, RoundI(caster.pa * .25f)));
 		else if (id=="hallow" || id=="celestial" || ab.id == "sanctuary" || ab.id == "haven")
@@ -1743,7 +1947,7 @@ std::vector<Hit> Battle::EndTurn(Unit& u, bool moved, bool acted)
 	if (u.alive) FaceNearestFoe(u);
 	u.ct -= (moved && acted) ? 100.f : (moved || acted) ? 80.f : 60.f;
 	u.ct = std::min(u.ct, 60.f);
-	AgeFields();
+	AgeFields(u.id);
 	if (u.st.prison) --u.st.prison;
 	std::vector<Hit> bolts;
 	for (int z = 0; z < D; ++z)

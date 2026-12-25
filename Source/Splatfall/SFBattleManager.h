@@ -21,7 +21,8 @@ class APostProcessVolume;
 UENUM(BlueprintType)
 enum class ESFState : uint8
 {
-	Title,   // title screen over the first board
+	Title,
+	StageSelect,
 	Story,   // a story beat before or after a battle
 	Results, // the score after a battle (or the ending)
 	Prepare, // the party screen before a battle: check and change equipment
@@ -96,6 +97,7 @@ struct FSFResults
 struct FSFStatusScreen
 {
 	bool bOpen = false;
+	int32 Academy = 0, Row = 0, Armed = -1;
 	bool bEdit = false; // before a battle: equipment can be changed
 	int32 Unit = 0;
 	int32 Sel = 0;
@@ -186,10 +188,11 @@ public:
 	void ToggleMusic();
 
 	// ---- campaign flow: title, story beats, results
-	bool InScene() const { return State == ESFState::Title || State == ESFState::Story || State == ESFState::Results; }
+	bool InScene() const { return State == ESFState::Title || State == ESFState::StageSelect || State == ESFState::Story || State == ESFState::Results; }
 	void Advance();   // click / Enter on a scene
 	void SkipScene(); // Esc: skip the rest of a story beat
 	const sf::Stage& GetStage() const;
+	int32 SelectedStage = 0;
 	int32 GetStageIndex() const { return StageIndex; }
 	int32 GetStageCount() const;
 	bool StoryIsOutro() const { return bOutro; }
@@ -215,6 +218,10 @@ public:
 	FVector TileTop(int32 X, int32 Z) const;
 
 	// ---- read by ASFHUD
+	TArray<FVector3f> WhiteTiles;
+	FLinearColor WhiteColor = FLinearColor::White;
+	TArray<FIntPoint> StormRoute;
+	bool bIceRoute = false;
 	const sf::Battle& GetBattle() const { return Battle; }
 	ESFState GetState() const { return State; }
 	int32 GetActive() const { return Active; }
@@ -227,6 +234,7 @@ public:
 	const FSFStatusScreen& GetStatus() const { return Status; }
 	const sf::PartyGear& GetGear() const { return Gear; }
 	int32 StatusRows() const;
+	void TrainingPage(int32 Page);
 	void StatusMove(int32 Delta);     // up and down the rows (or the item list)
 	void StatusTurn(int32 Delta);     // previous / next unit
 	void StatusShow(int32 UnitIdx);
@@ -253,6 +261,7 @@ public:
 	FString CutInUnit;
 	FString ReactionIcon, ReactionName;
 	float ReactionAge=99.f;
+	static constexpr float CutInDuration = .55f;
 	float CutInAge = 99.f;
 	float GetBannerAge() const { return BannerAge; }
 	const TArray<FString>& GetLog() const { return LogLines; }
@@ -289,6 +298,7 @@ private:
 	void BeginTarget(const std::string& AbilityId, int32 Rank = 1);
 	void UpdateTargetHint();
 	void Execute(int32 CasterIdx, const sf::Resolved& Ab, int32 Tx, int32 Tz);
+	void ExecuteAttack(int32 CasterIdx, const sf::Resolved& Ab, int32 Tx, int32 Tz);
 	void AfterPlayerAction();
 	void EnemyAct();
 	void FinishTurn();
@@ -314,6 +324,22 @@ private:
 	void FieldBurst(int32 X, int32 Z, int32 Layer, bool bSteam);
 
 	sf::Battle Battle;
+
+	// One instance per cell for targeting, landing and residual fire.
+	TWeakObjectPtr<UInstancedStaticMeshComponent> FireTiles;
+	TSet<int32> FireArea, FireNotches;
+	bool bFireCasting = false;
+	float FirePeak = 0.f;
+	void PreviewFire(const sf::Battle& Board, const std::vector<sf::Step>& Area);
+	void DrawFire();
+	void LandFire();
+#if !UE_BUILD_SHIPPING
+	TSharedPtr<sf::Battle> LabFireBoard;
+	int32 LabFireAge = 0;
+	void TestCombatWhite();
+	void TestCombatStorm();
+	void TestCombatFireball();
+#endif
 	ESFState State = ESFState::Intro;
 	int32 Active = -1;
 	bool bMoved = false, bActed = false;

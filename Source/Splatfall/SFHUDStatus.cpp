@@ -183,6 +183,53 @@ void ASFHUD::DrawStatus(ASFBattleManager* M)
 	StatusTabs(M, Xp(1860.f), 36.f * s);
 	Hair(Xp(64.f), 136.f * s, 1796.f * s, .75f, .12f, PanelEdge);
 
+	if (St.bEdit && bAlly && !St.bPicker)
+	{
+		const TCHAR* Tabs[]={TEXT("Gear"),TEXT("Jobs"),TEXT("Learn"),TEXT("Secondary"),TEXT("Passive")};
+		for (int32 I=0;I<5;++I)
+		{
+			const float X=Xp(590+I*170);
+			DrawRect(WithA(Gold,I==St.Academy?.19f:.05f),X,44*s,162*s,52*s);
+			TxtCenter(Tabs[I],X+81*s,53*s,Sf,26*s,I==St.Academy?Gold:Parch);
+			HitBox(400+I,X,44*s,162*s,52*s);
+		}
+		Txt(TEXT("J   Cycle tabs"),Xp(592),102*s,Sans(),18*s,Gold);
+	}
+	if (St.Academy)
+	{
+		const auto Rows=sf::Training(B,U,St.Academy);
+		const int32 Count=int32(Rows.size()), First=FMath::Clamp(St.Row-4,0,FMath::Max(0,Count-8));
+		Txt(FString::Printf(TEXT("%d JP    /    %d HP    %d MP    %d ATK    %d MAG"),U.job.jp,U.hpMax,U.mpMax,U.pa,U.ma),Xp(660),166*s,Sf,32*s,Gold);
+		const FString Second=U.job.secondary.empty()?FString(TEXT("None")):ToStr(sf::Abilities().at(U.job.secondary).name);
+		Txt(FString(TEXT("Secondary   "))+Second+TEXT("       Passive   ")+(U.job.passive.empty()?FString(TEXT("None")):ToStr(U.job.passive)),Xp(660),218*s,Sans(),23*s,Parch);
+		for (int32 I=First;I<FMath::Min(Count,First+8);++I)
+		{
+			const auto& R=Rows[I];
+			const float Y=(274+(I-First)*70)*s;
+			const bool Pick=I==St.Row;
+			const auto RowInk=St.Academy==1?ClassColor(R.id):Cc;
+			DrawRect(WithA(RowInk,Pick?.31f:.085f),Xp(650),Y,1190*s,63*s);
+			if (Pick) DrawRect(WithA(Gold,.75f+.2f*FMath::Sin(HudTime*4)),Xp(650),Y,5*s,63*s);
+			const std::string Symbol=St.Academy==1?(R.id=="knight"?"guard":R.id=="mage"?"fireball":"renewal"):sf::ElementFX(R.id);
+			if (UTexture2D* Icon=AbilityIcon(ToStr(Symbol),1)) Tex(Icon,Xp(671),Y+6*s,50*s,50*s,FLinearColor::White);
+			else Diamond(Xp(696),Y+31*s,10*s,Pick?Gold:RowInk);
+			Txt(ToStr(R.label),Xp(745),Y+11*s,Sf,31*s,Pick?Gold:Parch);
+			TxtRight(ToStr(R.state),Xp(1808),Y+14*s,Sans(),24*s,R.enabled?Gold:Grey);
+			HitBox(500+I,Xp(650),Y,1190*s,63*s);
+		}
+		if (St.Row>=0 && St.Row<Count)
+		{
+			const auto& R=Rows[St.Row];
+			Txt(ToStr(R.detail),Xp(655),862*s,Sans(),21*s,Parch);
+			const TCHAR* Help=St.Armed>=0?TEXT("Confirm again to commit     /     Esc cancels"):
+				St.Academy==1?TEXT("Incompatible gear returns to the bag. Check Gear before battle."):
+				St.Academy==3?TEXT("Buy a skill in another job first. Field arts and finishers stay with their job."):
+				St.Academy==4?TEXT("Buy a passive in Learn, then equip it on any job."):TEXT("Spend JP earned by using skills. Purchased ranks remain selectable.");
+			Txt(Help,Xp(655),909*s,Sans(),23*s,Gold);
+		}
+		Txt(FString::Printf(TEXT("%d / %d     Wheel  Browse      Q / E  Hero      Enter  Select      Esc  Back"),St.Row+1,Count),Xp(655),1004*s,Sans(),22*s,Parch);
+		return;
+	}
 	StatusStats(M, Xp(640.f), 166.f * s, 520.f * s);
 	StatusGear(M, Xp(1230.f), 166.f * s, 630.f * s);
 	StatusSkills(M, Xp(1230.f), 526.f * s, 630.f * s);
@@ -223,7 +270,7 @@ void ASFHUD::StatusTabs(ASFBattleManager* M, float RightX, float Y)
 {
 	const sf::Battle& B = M->GetBattle();
 	const FSFStatusScreen& St = M->GetStatus();
-	const float s = UIScale, Sz = 74.f * s, Gap = 10.f * s;
+	const float s = UIScale, Sz = (St.bEdit ? 42.f : 74.f) * s, Gap = (St.bEdit ? 4.f : 10.f) * s;
 	const int32 N = static_cast<int32>(B.units.size());
 	float X = RightX - N * Sz - (N - 1) * Gap - 26.f * s; // a wider gap between the sides
 	for (int32 i = 0; i < N; ++i)
@@ -507,8 +554,8 @@ void ASFHUD::StatusDetail(ASFBattleManager* M, float X, float Y, float W, float 
 	if (Cost > 0 && Known < static_cast<int32>(R.base->levels.size()))
 	{
 		const FString Next = Known > 0 ? FString::Printf(TEXT("Rank %d: %s"), Known + 1, *ToStr(R.base->levels[Known].desc))
-			: sf::Ultimate(Id) ? FString::Printf(TEXT("Unlock it in battle from the Skill Tree, for %d JP"), Cost)
-			: FString::Printf(TEXT("Learn it in battle from the Act menu, for %d JP"), Cost);
+			: sf::Ultimate(Id) ? FString::Printf(TEXT("Unlock in Prepare > Learn, for %d JP"), Cost)
+			: FString::Printf(TEXT("Learn in Prepare > Learn, for %d JP"), Cost);
 		if (Bx + Measure(Next, Sf, 24.f * s).X < X + W - 190.f * s) Txt(Next, Bx, Y + 102.f * s, Sf, 24.f * s, ParchDim);
 	}
 

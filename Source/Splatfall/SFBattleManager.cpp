@@ -1,5 +1,6 @@
 #include "SFBattleManager.h"
 #include "SFVariation.h"
+#include "SFArt.h"
 #include "Engine/Texture2D.h"
 #include "SFArt.h"
 #include "NiagaraSystem.h"
@@ -160,6 +161,48 @@ void ASFBattleManager::BeginPlay()
 	{
 		OpenLab();
 		if (Lab.Active) return;
+	}
+	if (FParse::Param(FCommandLine::Get(), TEXT("WhiteCombatTest"))) { TestCombatWhite(); return; }
+	if (FParse::Param(FCommandLine::Get(), TEXT("StormCombatTest"))) { TestCombatStorm(); return; }
+	if (FParse::Param(FCommandLine::Get(), TEXT("FireballCombatTest")))
+	{
+		TestCombatFireball();
+		return;
+	}
+	// Exercise the real preparation controls without entering combat or saving to disk.
+	if (FParse::Param(FCommandLine::Get(), TEXT("JobPreview")))
+	{
+		OpenPrepare();
+		auto& Hero = Battle.units[Status.Unit];
+		Hero.job.jp = 100;
+		auto Choose = [this,&Hero](int32 Tab, const char* Key)
+		{
+			StatusClick(400+Tab);
+			const auto Rows = sf::Training(Battle,Hero,Tab);
+			for (int32 I=0; I<int32(Rows.size()); ++I)
+			{
+				if (Rows[I].id!=Key) continue;
+				StatusClick(500+I);
+				if (Tab<=2) StatusConfirm();
+				return;
+			}
+		};
+		Choose(2,"anchorfall");
+		Choose(2,"steadfast");
+		Choose(4,"steadfast");
+		Choose(1,"mage");
+		Choose(2,"stormdebt");
+		Choose(1,"cleric");
+		Choose(2,"sunthread");
+		Choose(3,"anchorfall");
+		const bool Passed = Hero.job.jp==20 && Hero.cls=="cleric" && Hero.sureFooted &&
+			Hero.job.secondary=="anchorfall" && Battle.SpellLv(Hero,"sunthread")==1 &&
+			Battle.SpellLv(Hero,"stormdebt")==1 && Hero.spells.back()=="anchorfall";
+		UE_LOG(LogTemp,Display,TEXT("JobPreview loadout=%d balance=%d"),int32(Passed),Hero.job.jp);
+		TrainingPage(2);
+		After(1.5f, [] { FScreenshotRequest::RequestScreenshot(TEXT("JobTraining.png"),false,true); });
+		After(3.f, [Passed] { FPlatformMisc::RequestExitWithStatus(false,Passed?0:1); });
+		return;
 	}
 	// Isolated menu smoke test. No writes to the campaign or live combat.
 	const bool KnightPreview = FParse::Param(FCommandLine::Get(), TEXT("KnightMasteryPreview"));
@@ -343,9 +386,20 @@ void ASFBattleManager::Advance()
 	if (State == ESFState::Title)
 	{
 		if (SceneAge < .6f) return;
-		if (GI) GI->bShowTitle = false;
+		SelectedStage = StageIndex;
+		State = ESFState::StageSelect;
+		SceneAge = 0.f;
 		Sfx(TEXT("menu_open"));
-		StartStory(false);
+	}
+	else if (State == ESFState::StageSelect)
+	{
+		if (GI)
+		{
+			GI->bShowTitle = false;
+			GI->StageIndex = SelectedStage;
+		}
+		if (GI && SelectedStage != StageIndex) ReloadForNextBattle();
+		else StartStory(false);
 	}
 	else if (State == ESFState::Story)
 	{
@@ -402,8 +456,25 @@ int32 ASFBattleManager::StatusRows() const
 	return sf::SLOTS + static_cast<int32>(Battle.units[Status.Unit].spells.size()) + (Status.bEdit ? 1 : 0);
 }
 
+void ASFBattleManager::TrainingPage(int32 Page)
+{
+	if (State!=ESFState::Prepare || !Status.bEdit || Status.bPicker || Page<0 || Page>4 ||
+		Battle.units[Status.Unit].team!=sf::Team::Player) return;
+	Status.Academy=Page;
+	Status.Row=Status.Sel=0;
+	Status.Armed=-1;
+	Sfx(TEXT("menu_open"));
+}
+
 void ASFBattleManager::StatusMove(int32 Delta)
 {
+	if (Status.Academy)
+	{
+		const int32 Count=int32(sf::Training(Battle,Battle.units[Status.Unit],Status.Academy).size());
+		if (Count) Status.Row=(Status.Row+Delta+Count)%Count;
+		Status.Armed=-1;
+		return;
+	}
 	const int32 N = Status.bPicker ? Status.Picks.Num() : StatusRows();
 	if (N <= 0) return;
 	int32& S = Status.bPicker ? Status.PickSel : Status.Sel;
@@ -416,6 +487,9 @@ void ASFBattleManager::StatusShow(int32 UnitIdx)
 	const int32 N = static_cast<int32>(Battle.units.size());
 	if (UnitIdx < 0 || UnitIdx >= N || UnitIdx == Status.Unit) return;
 	const bool bOnBegin = Status.bEdit && Status.Sel == StatusRows() - 1;
+	if (Status.Academy && Battle.units[UnitIdx].team!=sf::Team::Player) return;
+	Status.Row=0;
+	Status.Armed=-1;
 	Status.Unit = UnitIdx;
 	Status.bPicker = false;
 	Status.UnitAge = 0.f;
@@ -430,13 +504,19 @@ void ASFBattleManager::StatusTurn(int32 Delta)
 	for (int32 k = 0; k < N; ++k)
 	{
 		i = (i + Delta + N) % N;
-		if (Battle.units[i].alive) break;
+		if (Battle.units[i].alive && (!Status.Academy || Battle.units[i].team==sf::Team::Player)) break;
 	}
 	StatusShow(i);
 }
 
 void ASFBattleManager::StatusHover(int32 Code)
 {
+	if (Status.Academy)
+	{
+		if (Code>=500 && Code-500!=Status.Row) { Status.Row=Code-500; Status.Armed=-1; }
+		return;
+	}
+	if (Code>=400) return;
 	if (Code >= 200)
 	{
 		if (Status.bPicker && Status.Picks.IsValidIndex(Code - 200) && Status.PickSel != Code - 200) { Status.PickSel = Code - 200; Sfx(TEXT("menu_move")); }
@@ -446,6 +526,9 @@ void ASFBattleManager::StatusHover(int32 Code)
 
 void ASFBattleManager::StatusClick(int32 Code)
 {
+	if (Code>=400 && Code<=404) { TrainingPage(Code-400); return; }
+	if (Status.Academy && Code>=500) { StatusHover(Code); StatusConfirm(); return; }
+	if (Status.Academy && (Code<100 || Code>=200)) return;
 	if (Code >= 200) { StatusHover(Code); StatusConfirm(); }
 	else if (Code >= 100) StatusShow(Code - 100);
 	else if (Status.bPicker) { Status.bPicker = false; Sfx(TEXT("menu_cancel")); }
@@ -454,6 +537,21 @@ void ASFBattleManager::StatusClick(int32 Code)
 
 void ASFBattleManager::StatusConfirm()
 {
+	if (Status.Academy && State==ESFState::Prepare && Status.bEdit)
+	{
+		auto& Hero=Battle.units[Status.Unit];
+		const auto Rows=sf::Training(Battle,Hero,Status.Academy);
+		if (Status.Row<0 || Status.Row>=int32(Rows.size()) || !Rows[Status.Row].enabled) { Sfx(TEXT("menu_denied")); return; }
+		if (Status.Academy<=2 && Status.Armed!=Status.Row) { Status.Armed=Status.Row; return; }
+		Status.Armed=-1;
+		if (sf::Train(Battle,Hero,Gear,Status.Academy,Status.Row))
+		{
+			SaveGear();
+			if (auto* GI=Campaign()) GI->PartyXpAtStart=GI->PartyXp=Battle.CollectXP();
+			Sfx(TEXT("levelup"));
+		}
+		return;
+	}
 	if (Status.bPicker) { ApplyPick(); return; }
 	if (!Status.bEdit) return; // in battle it's a page to read; Esc closes it
 	if (Status.Sel == StatusRows() - 1)
@@ -468,6 +566,7 @@ void ASFBattleManager::StatusConfirm()
 
 void ASFBattleManager::StatusCancel()
 {
+	if (Status.Academy) { if (Status.Armed>=0) Status.Armed=-1; else TrainingPage(0); return; }
 	if (Status.bPicker) { Status.bPicker = false; Sfx(TEXT("menu_cancel")); return; }
 	if (Status.bEdit) { Status.Sel = StatusRows() - 1; Sfx(TEXT("menu_move")); return; } // Esc goes to Begin, it doesn't press it
 	Status.bOpen = false;
@@ -577,6 +676,13 @@ void ASFBattleManager::RunTour()
 
 void ASFBattleManager::SkipScene()
 {
+	if (bReloading) return;
+	if (State == ESFState::StageSelect)
+	{
+		State = ESFState::Title;
+		SceneAge = 0.f;
+		return;
+	}
 	if (State != ESFState::Story) return;
 	const std::vector<sf::StoryLine>& Lines = bOutro ? GetStage().outro : GetStage().intro;
 	StoryIdx = FMath::Max(0, static_cast<int32>(Lines.size()) - 1);
@@ -960,8 +1066,77 @@ void ASFBattleManager::BuildFieldLayers()
 	}
 }
 
+void ASFBattleManager::PreviewFire(const sf::Battle& Board, const std::vector<sf::Step>& Area)
+{
+	FireArea.Reset();
+	FireNotches.Reset();
+	for (const auto& Cell : Area)
+	{
+		const int32 Key = sf::Battle::Key(Cell.x, Cell.z);
+		FireArea.Add(Key);
+		if (Board.CanPaint(Cell.x, Cell.z, sf::Field::Fire) && Board.FieldAt(Cell.x, Cell.z) != sf::Field::Ice && Board.FieldAt(Cell.x, Cell.z) != sf::Field::Wet)
+			FireNotches.Add(Key);
+	}
+	DrawFire();
+}
+
+void ASFBattleManager::LandFire()
+{
+	bFireCasting = false;
+	FirePeak = .3f;
+	DrawFire();
+}
+
+void ASFBattleManager::DrawFire()
+{
+	const sf::Battle* Board = &Battle;
+#if !UE_BUILD_SHIPPING
+	if (LabFireBoard) Board = LabFireBoard.Get();
+#endif
+	TSet<int32> Visible = FireArea;
+	for (int32 Z = 0; Z < sf::D; ++Z)
+		for (int32 X = 0; X < sf::W; ++X)
+			if (Board->tiles[Z][X].fireball && Board->FieldAt(X,Z) == sf::Field::Fire)
+				Visible.Add(sf::Battle::Key(X,Z));
+
+	auto* Mesh = FireTiles.Get();
+	if (!Mesh && Visible.Num())
+	{
+		auto* Mat = LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Splatfall/VFX/Fireball/M_VFX_FireballTile1.M_VFX_FireballTile1"));
+		if (!Mat) return;
+		Mesh = NewObject<UInstancedStaticMeshComponent>(this);
+		Mesh->SetStaticMesh(LoadObject<UStaticMesh>(nullptr,TEXT("/Engine/BasicShapes/Plane.Plane")));
+		Mesh->SetMaterial(0,Mat);
+		Mesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		Mesh->SetCastShadow(false);
+		Mesh->SetNumCustomDataFloats(4);
+		Mesh->RegisterComponent();
+		FireTiles = Mesh;
+	}
+	if (!Mesh) return;
+	const bool Reuse = Mesh->GetInstanceCount() == Visible.Num();
+	if (!Reuse) Mesh->ClearInstances();
+	int32 Index = 0;
+	for (int32 Key : Visible)
+	{
+		const int32 X = Key % sf::W, Z = Key / sf::W;
+		const auto& Tile = Board->tiles[Z][X];
+		const bool Area = FireArea.Contains(Key);
+		const FTransform Pose(FRotator::ZeroRotator,TileTop(X,Z)+FVector(0,0,1),FVector(.98f*TileSize/100.f));
+		const int32 I = Index++;
+		if (Reuse) Mesh->UpdateInstanceTransform(I,Pose,true,false,true);
+		else Mesh->AddInstance(Pose,true);
+		Mesh->SetCustomDataValue(I,0,Area && FirePeak <= 0.f ? 1.f : 0.f);
+		Mesh->SetCustomDataValue(I,1,FireNotches.Contains(Key) ? 1.f : 0.f);
+		Mesh->SetCustomDataValue(I,2,Tile.fireball ? float(Tile.fieldTurns) : 0.f);
+		Mesh->SetCustomDataValue(I,3,Area ? FirePeak/.3f : 0.f);
+	}
+	Mesh->MarkRenderStateDirty();
+}
+
 void ASFBattleManager::SyncFields(bool bFromSpell, int32 HitX, int32 HitZ)
 {
+	DrawFire();
 	bRidgeDirty = true;
 	RefreshScore(Audio.Get(), Battle);
 	if (FieldTarget.Num() != 3 * sf::W * sf::D) return;
@@ -971,7 +1146,7 @@ void ASFBattleManager::SyncFields(bool bFromSpell, int32 HitX, int32 HitZ)
 		{
 			const sf::Tile& T = Battle.tiles[Z][X];
 			const int32 K = sf::Battle::Key(X, Z);
-			const int32 Want = FieldLayer(T.field);
+			const int32 Want = T.fireball ? -1 : FieldLayer(T.field);
 			// fields thin out over their last couple of turns, so you can see one is about to wear off
 			const float Str = T.fieldTurns >= 3 ? 1.f : .5f + .17f * T.fieldTurns;
 			for (int32 L = 0; L < 3; ++L)
@@ -1530,14 +1705,10 @@ void ASFBattleManager::OpenAct()
 	for (const auto& Id : U.spells)
 		if (!sf::Ultimate(Id) && !sf::Battlefield(Id) && sf::ElementFX(Id) != Id && Battle.SpellLv(U, Id)) { Menu.Add({TEXT("Variants"), TEXT(""), TEXT("variants"), !bActed}); break; }
 	for (const auto& Id : U.spells)
-		if ((!sf::Ultimate(Id) || sf::FocusCost(Id)==3) && !sf::Battlefield(Id) && Battle.LearnCost(U, Id)) { Menu.Add({TEXT("Learn"), TEXT(""), TEXT("learn"), !bActed}); break; }
-	for (const auto& Id : U.spells)
 		if (sf::Battlefield(Id) && Battle.SpellLv(U, Id)) { Menu.Add({TEXT("Field Arts"), TEXT(""), TEXT("arts"), !bActed}); break; }
-	for (const auto& Id : U.spells)
-		if (sf::Battlefield(Id) && Battle.LearnCost(U, Id)) { Menu.Add({TEXT("Learn Arts"), TEXT(""), TEXT("learnarts"), !bActed}); break; }
 	if (U.cls == "mage" || U.cls == "cleric" || U.cls == "knight")
 	{
-		Menu.Add({TEXT("Skill Tree"), TEXT(""), TEXT("tree"), !bActed});
+
 		for (const auto& Id : U.spells)
 			if (sf::Ultimate(Id) && Battle.SpellLv(U,Id)) { Menu.Add({TEXT("Ultimates"), TEXT(""), TEXT("ultimate"), !bActed}); break; }
 	}
@@ -1736,12 +1907,13 @@ void ASFBattleManager::BeginTarget(const std::string& AbilityId, int32 Rank)
 	AoeSet.Reset();
 	for (const sf::Step& St : Battle.RangeTiles(Targeting, U.x, U.z))
 		if (AbilityId!="rebirth" || Battle.ValidTarget(Targeting,U,St.x,St.z)) RangeSet.Add(sf::Battle::Key(St.x, St.z));
-	Hint = FString::Printf(TEXT("%s: %s"), *ToF(Targeting.name), *ToF(Targeting.desc));
+	UpdateTargetHint();
 	RefreshHighlights();
 }
 
 void ASFBattleManager::UpdateTargetHint()
 {
+	if (State == ESFState::SelectTarget) { StormRoute.Reset(); WhiteTiles.Reset(); }
 	AoeSet.Reset();
 	Preview = FSFPreview();
 	if (State != ESFState::SelectTarget) return;
@@ -1766,7 +1938,13 @@ void ASFBattleManager::UpdateTargetHint()
 		for (const sf::Step& St : Battle.AoeTiles(Targeting, HoverX, HoverZ)) AoeSet.Add(sf::Battle::Key(St.x, St.z));
 	if (Targeting.id == "frost")
 		for (const sf::Step& Cell : Battle.FieldFootprint(Targeting, U, HoverX, HoverZ))
+		{
 			AoeSet.Add(sf::Battle::Key(Cell.x, Cell.z));
+			StormRoute.Add(FIntPoint(Cell.x,Cell.z));
+		}
+	bIceRoute = Targeting.id == "frost";
+	if (Targeting.id == "chain")
+		for (int Id : Aff) StormRoute.Add(FIntPoint(Battle.units[Id].x,Battle.units[Id].z));
 	if (!Aff.empty())
 	{
 		// preview the unit under the cursor if it's caught, else the first one hit
@@ -1794,6 +1972,25 @@ void ASFBattleManager::UpdateTargetHint()
 		else Line += FString::Printf(TEXT("  %s %s%d%s"), *ToF(T.name), C.heal ? TEXT("+") : TEXT(""), C.amount,
 			C.hit < 100 ? *FString::Printf(TEXT(" (%d%% %s)"), C.hit, *ToF(C.dir)) : TEXT(""));
 	}
+	int32 Reactions = 0;
+	for (int Id : Aff)
+		if (Battle.ReactsToFire(Targeting,U,Battle.units[Id])) ++Reactions;
+	if (Reactions) Line += Targeting.id=="sunlance" ? FString::Printf(TEXT("  consecrates %d"),Reactions) : FString::Printf(TEXT("  quenches %d"),Reactions);
+	FSFFxCast Aim;
+	Aim.Id = Targeting.id=="sunthread" ? TEXT("sunthread") : ToF(sf::ElementFX(Targeting.id));
+	if (Aim.WhiteMagic() && Battle.ValidTarget(Targeting,U,HoverX,HoverZ))
+	{
+		WhiteColor = Aim.WhiteTint();
+		if (Battle.PaintsField(Targeting))
+		{
+			for (auto Cell : Battle.AoeTiles(Targeting,HoverX,HoverZ))
+				if (Battle.CanPaint(Cell.x,Cell.z,sf::Field::Holy)) WhiteTiles.Add(FVector3f(TileTop(Cell.x,Cell.z)/100.));
+		}
+		for (int Id : Aff)
+			WhiteTiles.AddUnique(FVector3f(TileTop(Battle.units[Id].x,Battle.units[Id].z)/100.));
+	}
+	if (Targeting.id=="sunthread" && !Aff.empty())
+		Line += (Reactions || Battle.units[Aff.front()].st.burn) ? TEXT("  Ward 8") : TEXT("  Ward 4");
 	if (Aff.empty() && sf::Battlefield(Targeting.id)) Line = ToF(Targeting.desc);
 	else if (Aff.empty()) Line += Targeting.leap ? TEXT("  leap here") : TEXT("  no one there");
 	if (Battle.PaintsField(Targeting))
@@ -1812,6 +2009,7 @@ void ASFBattleManager::UpdateTargetHint()
 			else if (bIce && Ground.water) ++Crossings;
 			else ++Painted;
 		}
+		if (Painted && Targeting.id == "fireball") Line += TEXT("  3x3 / 2 unit turns");
 		if (Painted) Line += FString::Printf(TEXT("  %s %d"), bFire ? TEXT("ignites") : bIce ? TEXT("freezes") : TEXT("blesses"), Painted);
 		if (Crossings) Line += FString::Printf(TEXT("  freezes %d water"), Crossings);
 		if (Dries) Line += FString::Printf(TEXT("  dries %d"), Dries);
@@ -1866,6 +2064,27 @@ void ASFBattleManager::ToggleMusic()
 
 void ASFBattleManager::Execute(int32 CasterIdx, const sf::Resolved& Ab, int32 Tx, int32 Tz)
 {
+	const sf::Unit& C = Battle.units[CasterIdx];
+	if (Battle.ShouldCutIn(Ab, C, Tx, Tz))
+	{
+		CutInUnit = sf::FocusCost(Ab.id) == 3 && Ab.id != "trinity" ? ToF(Ab.id) : ToF(C.name);
+		if (SFArt::Panel(TEXT("CutIns/") + CutInUnit))
+		{
+			State = ESFState::Animating;
+			CutInAge = 0.f;
+			After(CutInDuration, [this, CasterIdx, Ab, Tx, Tz]()
+			{
+				CutInAge = 99.f;
+				ExecuteAttack(CasterIdx, Ab, Tx, Tz);
+			});
+			return;
+		}
+	}
+	ExecuteAttack(CasterIdx, Ab, Tx, Tz);
+}
+
+void ASFBattleManager::ExecuteAttack(int32 CasterIdx, const sf::Resolved& Ab, int32 Tx, int32 Tz)
+{
 	sf::Unit& C = Battle.units[CasterIdx];
 	ASFUnitActor* CA = UnitActors[CasterIdx];
 	const FVector Target = TileTop(Tx, Tz);
@@ -1873,17 +2092,11 @@ void ASFBattleManager::Execute(int32 CasterIdx, const sf::Resolved& Ab, int32 Tx
 	// the spell's view of the board, taken before the rules move anyone (Skybreaker relocates the caster)
 	FSFFxCast Fx;
 	Fx.Id = ToF(sf::ElementFX(Ab.id));
-	if (sf::Battlefield(Ab.id) || sf::Ultimate(Ab.id)) Fx.Art = ToF(Ab.id);
+	if (Ab.id=="anchorfall" || Ab.id=="stormdebt" || Ab.id=="sunthread") Fx.Id=ToF(Ab.id);
+	if (Fx.WhiteMagic() || sf::Battlefield(Ab.id) || sf::Ultimate(Ab.id)) Fx.Art = ToF(Ab.id);
 	Fx.Lv = sf::Ultimate(Ab.id) ? 3 : Ab.lv;
 	Fx.Aoe = Ab.aoe;
 	Fx.CasterClass = ToF(C.cls);
-	// No extra turn delay. Reserve the overlay for finishers and signature moves.
-	if (Fx.Lv >= 3 || Ab.id == "leap" || Ab.id == "chain" || Ab.id == "sanctuary" ||
-		Ab.id == "bomb" || Ab.id == "slam" || Ab.id == "hex")
-	{
-		CutInUnit = sf::FocusCost(Ab.id)==3 && Ab.id!="trinity" ? ToF(Ab.id) : ToF(C.name);
-		CutInAge = 0.f;
-	}
 	Fx.CasterFeet = FVector3f(CA->GetActorLocation() / 100.f);
 	Fx.CasterH = CA->GetHeight() / 100.f;
 	Fx.Cx = C.x;
@@ -1901,7 +2114,7 @@ void ASFBattleManager::Execute(int32 CasterIdx, const sf::Resolved& Ab, int32 Tx
 				if (M > 0 && M <= AoeR) Fx.AoeTiles.Add(FVector3f(TileTop(X, Z) / 100.f));
 			}
 	}
-	if (!Fx.Art.IsEmpty())
+	if (Ab.id == "fireball" || !Fx.Art.IsEmpty())
 	{
 		Fx.AoeTiles.Reset();
 		for (const sf::Step& Cell : Battle.AoeTiles(Ab,Tx,Tz))
@@ -1931,6 +2144,21 @@ void ASFBattleManager::Execute(int32 CasterIdx, const sf::Resolved& Ab, int32 Tx
 
 	if (Fx.Id==TEXT("runeblade"))
 		Fx.Art = Ab.burn ? TEXT("flameedge") : Ab.slow ? TEXT("frostedge") : TEXT("edge");
+	const bool Storm = Ab.id == "frost" || Ab.id == "chain";
+	StormRoute.Reset();
+	bIceRoute = Ab.id == "frost";
+	if (bIceRoute)
+		for (const auto& Cell : Battle.FieldFootprint(Ab,C,Tx,Tz))
+		{
+			Fx.LineTiles.Add(FVector3f(TileTop(Cell.x,Cell.z)/100.));
+			Fx.LineCoords.Add(FIntPoint(Cell.x,Cell.z));
+		}
+	const bool Fireball = Ab.id == "fireball";
+	if (Fireball)
+	{
+		bFireCasting = true;
+		PreviewFire(Battle, Battle.AoeTiles(Ab,Tx,Tz));
+	}
 	const sf::ActionResult R = Battle.Perform(C, Ab, Tx, Tz);
 	if (!R.combo.empty())
 	{
@@ -1961,6 +2189,7 @@ void ASFBattleManager::Execute(int32 CasterIdx, const sf::Resolved& Ab, int32 Tx
 			Fh.Tx -= FMath::Sign(Tx-C.x);
 			Fh.Tz -= FMath::Sign(Tz-C.z);
 		}
+		Fh.bHeal = H.heal;
 		Fh.bMiss = H.miss;
 		Fx.Hits.Add(Fh);
 	}
@@ -2010,7 +2239,7 @@ void ASFBattleManager::Execute(int32 CasterIdx, const sf::Resolved& Ab, int32 Tx
 		else if (H.heal) { AddFloater(H.unit, FString::Printf(TEXT("+%d"), H.amount), HealColor); Sfx(TEXT("heal")); }
 		else
 		{
-			AddFloater(H.unit, FString::FromInt(H.amount), DmgColor, H.dir == "front" || H.dir.empty() ? FString() : ToF(H.dir).ToUpper());
+			AddFloater(H.unit, FString::FromInt(H.amount), DmgColor, H.critical ? FString(TEXT("CRITICAL")) : H.dir == "front" || H.dir.empty() ? FString() : ToF(H.dir).ToUpper());
 			UnitActors[H.unit]->Flash();
 			const sf::Unit& Struck = Battle.units[H.unit];
 			if (std::find(Pushed.begin(),Pushed.end(),H.unit)!=Pushed.end())
@@ -2021,12 +2250,43 @@ void ASFBattleManager::Execute(int32 CasterIdx, const sf::Resolved& Ab, int32 Tx
 		}
 		if (Deaths.Contains(H.unit)) After(.12f, [this, U = H.unit]() { DissolveUnit(U); });
 	};
-	const float Duration = SpellFX.Play(Fx, Land);
-	if (Fx.Lv >= 3)
+	const bool White = Fx.WhiteMagic();
+	if (White)
+	{
+		WhiteColor = Fx.WhiteTint();
+		WhiteTiles.Reset();
+		for (const auto& Cell : R.fields) WhiteTiles.AddUnique(FVector3f(TileTop(Cell.x,Cell.z)/100.));
+		for (const auto& H : Fx.Hits) WhiteTiles.AddUnique(FVector3f(TileTop(H.Tx,H.Tz)/100.));
+		Fx.AoeTiles = WhiteTiles;
+	}
+	const float Duration = Fireball ? SpellFX.SquareFire(Fx, TileSize, Land,
+		[this, Tx, Tz, Impact, GroundOnly = Hits.IsEmpty(), Changes = R.fields] {
+			LandFire();
+			const bool Changed = !Changes.empty();
+			for (const auto& Change : Changes)
+				if (Change.before==sf::Field::Wet && Change.after==sf::Field::None) FieldBurst(Change.x,Change.z,0,true);
+			if (Changed) SyncFields(true, Tx, Tz);
+			if (Changed) Sfx(TEXT("terrain"), GroundOnly ? .85f : .44f);
+			if (GroundOnly) Sfx(Impact, .78f);
+			return true;
+		}) : Storm ? SpellFX.Storm(Fx,TileSize,Land,[this,Tx,Tz,Changed=!R.fields.empty()] {
+			StormRoute.Reset();
+			if (Changed) SyncFields(true,Tx,Tz);
+		}) : White ? SpellFX.White(Fx,TileSize,Land,[this,Tx,Tz,Changed=!R.fields.empty()] {
+			WhiteTiles.Reset();
+			if (Changed) SyncFields(true,Tx,Tz);
+		}) : SpellFX.Play(Fx, Land);
+	if (Storm)
+	{
+		StormRoute = Fx.LineCoords;
+		if (!bIceRoute)
+			for (const auto& H : Fx.Hits) StormRoute.Add(FIntPoint(H.Tx,H.Tz));
+	}
+	if (!White && !Storm && !Fireball && Fx.Lv >= 3)
 		if (ASFCameraPawn* Cam = CameraPawn())
 			Cam->FrameSkill(FVector(Fx.CasterChest()) * 100., FVector(Fx.Target) * 100. + FVector(0,0,55), Duration);
 	// the ground takes the paint as the spell lands
-	if (!R.fields.empty()) After(Duration * .5f, [this, Impact, Tx, Tz, Changes = R.fields, bGroundOnly = Hits.IsEmpty()]() {
+	if (!White && !Storm && !Fireball && !R.fields.empty()) After(Duration * .5f, [this, Impact, Tx, Tz, Changes = R.fields, bGroundOnly = Hits.IsEmpty()]() {
 		SyncFields(true, Tx, Tz);
 		for (const auto& Change : Changes)
 			if (Change.before==sf::Field::Wet && Change.after==sf::Field::None)
@@ -2267,6 +2527,8 @@ void ASFBattleManager::Cancel()
 	if (State == ESFState::SelectMove) OpenMenu();
 	else if (State == ESFState::SelectTarget)
 	{
+		StormRoute.Reset();
+		WhiteTiles.Reset();
 		if (Targeting.id == "attack") OpenAct();
 		else OpenMagic(false, sf::ElementFX(Targeting.id) != Targeting.id, sf::Battlefield(Targeting.id), sf::Ultimate(Targeting.id));
 	}
@@ -2287,7 +2549,14 @@ void ASFBattleManager::RefreshHighlights()
 	};
 	for (int32 K : MoveSet) Slab(0, K, 2.f);
 	for (int32 K : RangeSet) if (!AoeSet.Contains(K)) Slab(1, K, 2.f);
-	for (int32 K : AoeSet) Slab(2, K, 2.5f);
+	const bool AimFire = State == ESFState::SelectTarget && Targeting.id == "fireball" && !AoeSet.IsEmpty();
+	if (!bFireCasting && FirePeak <= 0.f)
+	{
+		if (AimFire) PreviewFire(Battle, Battle.AoeTiles(Targeting,HoverX,HoverZ));
+		else if (!FireArea.IsEmpty()) PreviewFire(Battle, {});
+	}
+	if (!AimFire || !FireTiles.IsValid())
+		for (int32 K : AoeSet) Slab(2, K, 2.5f);
 	if (sf::Battle::InBounds(HoverX, HoverZ) && State != ESFState::Animating) Slab(3, sf::Battle::Key(HoverX, HoverZ), 3.f);
 	auto Dot = [this](int32 Layer, int32 K) {
 		const FVector Top = TileTop(K % sf::W, K / sf::W);
@@ -2304,6 +2573,12 @@ void ASFBattleManager::Tick(float DeltaSeconds)
 	ReactionAge += DeltaSeconds;
 	CutInAge += DeltaSeconds;
 	BannerAge += DeltaSeconds;
+	if (FirePeak > 0.f)
+	{
+		FirePeak = FMath::Max(0.f, FirePeak - DeltaSeconds);
+		if (FirePeak == 0.f) { FireArea.Reset(); FireNotches.Reset(); }
+		DrawFire();
+	}
 	SpellFX.Tick(DeltaSeconds);
 	TickFields(DeltaSeconds);
 	SceneAge += DeltaSeconds;

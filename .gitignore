@@ -26,6 +26,9 @@ Tests/sftests*
 # Local agent/tool state
 .claude/*
 !.claude/settings.json
+!/.claude/skills/
+/.claude/skills/*
+!/.claude/skills/tactics-spell-vfx/
 .claude-flow/
 .swarm/
 

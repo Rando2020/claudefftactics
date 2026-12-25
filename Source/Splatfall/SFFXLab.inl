@@ -43,6 +43,16 @@ void ASFBattleManager::OpenLab()
 
 void ASFBattleManager::TickLab(float Dt)
 {
+	if (LabFireBoard && !bFireCasting && LabFireAge < sf::FIREBALL_TURNS)
+	{
+		auto* PC = GetWorld()->GetFirstPlayerController();
+		if ((PC && PC->WasInputKeyJustPressed(EKeys::N)) || (Lab.Record && Lab.Clock >= 2.f + LabFireAge * .55f))
+		{
+			LabFireBoard->AgeFields();
+			++LabFireAge;
+			DrawFire();
+		}
+	}
 	if (Lab.Playing)
 	{
 		Lab.Clock += Dt;
@@ -94,6 +104,7 @@ void ASFBattleManager::TickLab(float Dt)
 			UnitActors[I]->SetShown(false);
 		}
 		if (auto* Cam = CameraPawn()) Cam->FocusOn(FVector::ZeroVector);
+		LabFireBoard.Reset();
 		SyncFields(false);
 		FieldStr = FieldTarget;
 		bFieldsDirty = true;
@@ -115,9 +126,9 @@ void ASFBattleManager::CastLab()
 	const auto& Ability = sf::Abilities().find(TCHAR_TO_UTF8(*Id))->second;
 	const auto& Level = Ability.levels[Lab.Rank - 1];
 	const FString School = ToF(sf::ElementFX(TCHAR_TO_UTF8(*Id)));
-	const bool Knight = School==TEXT("guard") || School==TEXT("runeblade");
+	const bool Knight = Id==TEXT("anchorfall") || School==TEXT("guard") || School==TEXT("runeblade");
 	const bool Friendly = School==TEXT("guard") || School == TEXT("renewal") || School == TEXT("sanctuary");
-	const bool Close = School==TEXT("runeblade") || Id == TEXT("attack") || Id == TEXT("slam");
+	const bool Close = Id==TEXT("anchorfall") || School==TEXT("runeblade") || Id == TEXT("attack") || Id == TEXT("slam");
 	const bool Enemy = Id == TEXT("hex") || Id == TEXT("voidbolt") || Id == TEXT("bomb") || Id == TEXT("slam");
 	const FString Job = Knight ? TEXT("knight") : Id == TEXT("slam") ? TEXT("brute") : Id == TEXT("bomb") ? TEXT("goblin")
 		: Enemy ? TEXT("hexer") : Friendly || School == TEXT("sunlance") ? TEXT("cleric")
@@ -129,8 +140,8 @@ void ASFBattleManager::CastLab()
 		if (ToF(Battle.units[I].cls) == Job) Source = I;
 	}
 	FSFFxCast Fx;
-	Fx.Id = ToF(sf::ElementFX(TCHAR_TO_UTF8(*Id)));
-	if (sf::Battlefield(TCHAR_TO_UTF8(*Id))) Fx.Art = Id;
+	Fx.Id = (Id==TEXT("anchorfall") || Id==TEXT("stormdebt") || Id==TEXT("sunthread")) ? Id : School;
+	if (Fx.WhiteMagic() || sf::Battlefield(TCHAR_TO_UTF8(*Id))) Fx.Art = Id;
 	const bool Grand = sf::Ultimate(TCHAR_TO_UTF8(*Id));
 	if (Grand) Fx.Art = Id;
 	if (School==TEXT("runeblade")) Fx.Art = Lab.Rank==2 ? TEXT("frostedge") : TEXT("flameedge");
@@ -165,6 +176,7 @@ void ASFBattleManager::CastLab()
 			Fx.LineCoords.Add(FIntPoint(X, Fx.Tz));
 			Fx.LineTiles.Add(FVector3f(TileTop(X,Fx.Tz) / 100.));
 		}
+	LabFireBoard.Reset();
 	SyncFields(false);
 	const int32 Cells = sf::W * sf::D;
 	if (Lab.Surface && FieldTarget.Num() == 3 * Cells)
@@ -173,6 +185,31 @@ void ASFBattleManager::CastLab()
 			for (int32 X = Fx.Tx - 2; X <= Fx.Tx + 2; ++X)
 				for (int32 Layer = 0; Layer < 3; ++Layer)
 					FieldTarget[Layer * Cells + sf::Battle::Key(X,Z)] = Layer + 1 == Lab.Surface ? 1.f : 0.f;
+	}
+	StormRoute.Reset();
+	bIceRoute = Id == TEXT("frost");
+	if (bIceRoute)
+		for (int32 J=0; J<=Level.pierce && Fx.Tx+J<sf::W; ++J)
+		{
+			Fx.LineCoords.Add(FIntPoint(Fx.Tx+J,Fx.Tz));
+			Fx.LineTiles.Add(FVector3f(TileTop(Fx.Tx+J,Fx.Tz)/100.));
+		}
+	const bool Fireball = Id == TEXT("fireball");
+	if (Fireball)
+	{
+		LabFireBoard = MakeShared<sf::Battle>(Battle);
+		LabFireBoard->units.clear();
+		LabFireAge = 0;
+		const auto Spell = Battle.AbFor(Battle.units[Source], "fireball");
+		const auto Area = Battle.AoeTiles(Spell,Fx.Tx,Fx.Tz);
+		for (const auto& Cell : Area)
+		{
+			auto& Tile = LabFireBoard->tiles[Cell.z][Cell.x];
+			if (Lab.Surface) Tile.field = Lab.Surface == 1 ? sf::Field::Fire : Lab.Surface == 2 ? sf::Field::Ice : sf::Field::Holy;
+		}
+		for (float& Strength : FieldTarget) Strength = 0.f;
+		bFireCasting = true;
+		PreviewFire(*LabFireBoard,Area);
 	}
 	FieldStr = FieldTarget;
 	bFieldsDirty = true;
@@ -199,6 +236,7 @@ void ASFBattleManager::CastLab()
 			if (!sf::Battle::InBounds(X,Z)) continue;
 			auto& H = Fx.Hits.AddDefaulted_GetRef();
 			H.Unit = I;
+			H.bHeal = School==TEXT("renewal") || ((Id==TEXT("radiance") || Id==TEXT("trinity")) && IsParty);
 			H.Tx = X;
 			H.Tz = Z;
 			H.Feet = FVector3f(TileTop(X,Z) / 100.);
@@ -234,7 +272,7 @@ void ASFBattleManager::CastLab()
 		const FString File = FString::Printf(TEXT("Lab_%s_R%d_"), *Id, Lab.Rank);
 		After(.6f,[File]{ FScreenshotRequest::RequestScreenshot(File + TEXT(".png"),false,true); });
 	}
-	const float Length = SpellFX.Play(Fx, [this](int32 Index)
+	auto OnHit = [this](int32 Index)
 	{
 		if (Index < 0 || Index >= Lab.Expected || Lab.Landed.Contains(Index)) ++Lab.Failures;
 		Lab.Landed.Add(Index);
@@ -244,16 +282,268 @@ void ASFBattleManager::CastLab()
 			const FString File = FString::Printf(TEXT("Lab_%s_R%d_"), *Lab.Ids[Lab.Pick], Lab.Rank);
 			After(.16f, [File] { FScreenshotRequest::RequestScreenshot(File + TEXT(".png"), false, true); });
 		}
-	});
+	};
+	const bool Storm = bIceRoute || Id == TEXT("chain");
+	StormRoute = bIceRoute ? Fx.LineCoords : TArray<FIntPoint>();
+	if (Id == TEXT("chain"))
+		for (const auto& H : Fx.Hits) StormRoute.Add(FIntPoint(H.Tx,H.Tz));
+	WhiteTiles.Reset();
+	if (Fx.WhiteMagic())
+	{
+		WhiteColor = Fx.WhiteTint();
+		if (Id==TEXT("sanctuary") || Id==TEXT("hallow") || Id==TEXT("haven") || Id==TEXT("celestial"))
+			WhiteTiles = Fx.AoeTiles;
+		else
+		{
+			for (const auto& H : Fx.Hits) WhiteTiles.Add(H.Feet);
+			Fx.AoeTiles = WhiteTiles;
+		}
+	}
+	const float Length = Fireball ? SpellFX.SquareFire(Fx,TileSize,OnHit,[this] {
+		for (int32 Key : FireArea)
+		{
+			const int32 X = Key % sf::W, Z = Key / sf::W;
+			LabFireBoard->Paint(X,Z,sf::Field::Fire,sf::FIREBALL_TURNS,2,sf::Team::Player);
+			LabFireBoard->tiles[Z][X].fireball = LabFireBoard->FieldAt(X,Z) == sf::Field::Fire;
+		}
+		LandFire();
+		return true;
+	}) : Storm ? SpellFX.Storm(Fx,TileSize,OnHit,[this] {
+		if (bIceRoute)
+			for (auto Cell : StormRoute)
+			{
+				const int32 K = sf::Battle::Key(Cell.X,Cell.Y);
+				if (FieldTarget.IsValidIndex(sf::W*sf::D+K))
+					FieldTarget[sf::W*sf::D+K] = 1.f;
+			}
+		StormRoute.Reset();
+		bFieldsDirty = true;
+	}) : Fx.WhiteMagic() ? SpellFX.White(Fx,TileSize,OnHit,[this,Id] {
+		const bool Bless = Id==TEXT("sanctuary") || Id==TEXT("hallow") || Id==TEXT("haven") || Id==TEXT("celestial");
+		const bool Quench = Id==TEXT("renewal") || Id==TEXT("sunthread");
+		const int32 N = sf::W*sf::D;
+		if (FieldTarget.Num()==3*N && (Bless || Quench || Id==TEXT("sunlance")))
+			for (int32 Z=0; Z<sf::D; ++Z)
+				for (int32 X=0; X<sf::W; ++X)
+				{
+					const int32 K = sf::Battle::Key(X,Z);
+					if (!Bless && FieldTarget[K]<=0.f) continue;
+					if (!WhiteTiles.Contains(FVector3f(TileTop(X,Z)/100.))) continue;
+					FieldTarget[K] = FieldTarget[N+K] = 0.f;
+					FieldTarget[2*N+K] = Quench ? 0.f : 1.f;
+					bFieldsDirty = true;
+				}
+		WhiteTiles.Reset();
+	}) : SpellFX.Play(Fx,OnHit);
 	Lab.Peak = Lab.Frames = Lab.StageFrame = 0;
 	Lab.MaxMs = Lab.SumMs = 0.;
 	Lab.LastFrame = FPlatformTime::Seconds();
 	Lab.Clock = 0.f;
-	Lab.Duration = Length;
+	Lab.Duration = Fireball ? 2.55f : Length;
 	Lab.Hold = Length + 1.6f;
 	if (auto* Cam = CameraPawn())
 	{
 		Cam->FocusOn((Origin + Aim) * .5);
-		if (Lab.Cinema && Fx.Lv == 3) Cam->FrameSkill(Origin + FVector(0,0,65), Aim + FVector(0,0,55), Length);
+		if (!Fireball && Lab.Cinema && Fx.Lv == 3) Cam->FrameSkill(Origin + FVector(0,0,65), Aim + FVector(0,0,55), Length);
 	}
+}
+
+// Development-only fixture. Use normal targeting and combat resolution without saving a campaign.
+void ASFBattleManager::TestCombatWhite()
+{
+	Battle.rng.seed(42);
+	State = ESFState::Animating; // Keep the turn scheduler idle until the first test input.
+	Active = 2;
+	const int32 Xs[] = {4,5,2,6,6,6}, Zs[] = {9,9,9,9,8,10};
+	for (int I=0; I<6; ++I)
+	{
+		auto& U = Battle.units[I];
+		U.x = Xs[I];
+		U.z = Zs[I];
+		U.hpMax = 150;
+		U.hp = I<3 ? 30 : 150;
+		UnitActors[I]->SetActorLocation(TileTop(U.x,U.z));
+		UnitActors[I]->SetFacing(I<3 ? 1 : -1,0);
+		UnitActors[I]->SetShown(true);
+	}
+	auto& Lys = Battle.units[Active];
+	Lys.mp = Lys.mpMax = 120;
+	if (auto* Cam = CameraPawn()) Cam->FocusOn(TileTop(4,9));
+	const auto Passed = MakeShared<bool>(true);
+	auto Shot = [](FString Name) {
+		if (FParse::Param(FCommandLine::Get(),TEXT("FXCapture")))
+			FScreenshotRequest::RequestScreenshot(Name+TEXT(".png"),false,false);
+	};
+	const char* Ids[] = {"renewal","sunthread","sunlance","sanctuary"};
+	for (int I=0; I<4; ++I)
+	{
+		const std::string Id = Ids[I];
+		const int Rank = I==1 ? 1 : 3, X = I==2 ? 6 : 4;
+		Lys.job.learned[Id] = Rank;
+		const FString Name = TEXT("White_")+ToF(Id);
+		After(.6f+I*2.8f,[=,this] {
+			bActed = false;
+			if (I!=3) *Passed &= Battle.Paint(X,9,sf::Field::Fire,2,3,sf::Team::Enemy);
+			SyncFields(false);
+			BeginTarget(Id,Rank);
+			HoverTile(X,9);
+			*Passed &= WhiteTiles.Num()>0;
+			Shot(Name+TEXT("_Aim"));
+		});
+		After(1.2f+I*2.8f,[=,this] {
+			HoverTile(X,9);
+			ClickTile(X,9);
+			After(.54f,[=] { Shot(Name+TEXT("_Cast")); });
+			After(.74f,[=] { Shot(Name+TEXT("_Hit")); });
+			After(1.13f,[=,this] {
+				const auto& A = Battle.units[0];
+				const auto Field = Battle.FieldAt(X,9);
+				const bool OK = WhiteTiles.IsEmpty() && (I==0 ? A.hp>30 && A.st.regen && Field==sf::Field::None :
+					I==1 ? A.st.barrier==8 && Field==sf::Field::None :
+					I==2 ? Battle.units[3].hp<150 && Field==sf::Field::Holy :
+					A.st.protect==3 && Field==sf::Field::Holy);
+				*Passed &= OK;
+				Shot(Name+TEXT("_Result"));
+				UE_LOG(LogTemp,Display,TEXT("WhiteCombat %s ok=%d field=%d floaters=%d"),*Name,OK,int32(Field),Floaters.Num());
+			});
+		});
+	}
+	After(11.6f,[this,Passed] {
+		for (int I=0; I<sf::HOLY_TURNS; ++I) Battle.AgeFields();
+		SyncFields(false);
+		*Passed &= Battle.FieldAt(4,9)==sf::Field::None && Battle.FieldAt(6,9)==sf::Field::None;
+		UE_LOG(LogTemp,Display,TEXT("WhiteCombat passed=%d"),*Passed);
+		FPlatformMisc::RequestExitWithStatus(false,*Passed ? 0 : 1);
+	});
+}
+
+void ASFBattleManager::TestCombatStorm()
+{
+	const bool Water = FParse::Param(FCommandLine::Get(),TEXT("StormWater"));
+	Battle.rng.seed(42);
+	Active = 1;
+	auto Place = [this](int32 I,int32 X,int32 Z) {
+		auto& U = Battle.units[I];
+		U.x = X;
+		U.z = Z;
+		U.hp = U.hpMax = 150;
+		UnitActors[I]->SetActorLocation(TileTop(X,Z));
+		UnitActors[I]->SetFacing(I==Active ? 1 : -1,0);
+	};
+	const int32 X = Water ? 7 : 4, Z = Water ? 3 : 9;
+	Place(Active,X-2,Z);
+	Place(3,5,9);
+	Place(4,9,9);
+	Place(5,9,7);
+	for (auto& A : UnitActors) A->SetShown(true);
+	if (auto* Cam = CameraPawn()) Cam->FocusOn(TileTop(X,Z));
+	Battle.units[Active].job.learned["frost"] = 3;
+	BeginTarget("frost",3);
+	auto Shot = [](const TCHAR* File) {
+		if (FParse::Param(FCommandLine::Get(),TEXT("FXCapture")))
+			FScreenshotRequest::RequestScreenshot(FString(File),false,false);
+	};
+	After(.85f,[=,this] { HoverTile(X,Z); Shot(Water ? TEXT("WaterAim.png") : TEXT("FrostAim.png")); });
+	After(1.2f,[=,this] {
+		HoverTile(X,Z);
+		const bool Aim = StormRoute.Num()==3 && (Water ? !Preview.bValid : Preview.Target==3);
+		ClickTile(X,Z);
+		After(.56f,[=] { Shot(Water ? TEXT("WaterFlight.png") : TEXT("FrostFlight.png")); });
+		After(.86f,[=] { Shot(Water ? TEXT("WaterBurst.png") : TEXT("FrostBurst.png")); });
+		After(1.65f,[=,this] {
+			auto& Mage = Battle.units[Active];
+			Battle.EndTurn(Mage,false,true);
+			bool Frozen = Aim && StormRoute.IsEmpty();
+			for (int32 J=0; J<3; ++J)
+				Frozen &= Battle.tiles[Z][X+J].fieldTurns==sf::ICE_TURNS && Battle.FieldAt(X+J,Z)==sf::Field::Ice && !Battle.tiles[Z][X+J].blocked;
+			if (Water)
+			{
+				Shot(TEXT("WaterCrossing.png"));
+				After(.4f,[=,this] {
+					for (int32 I=0; I<sf::ICE_TURNS; ++I) Battle.AgeFields();
+					SyncFields(false);
+					const bool Pass = Frozen && Battle.tiles[Z][X].blocked && Battle.tiles[Z][X+2].blocked;
+					UE_LOG(LogTemp,Display,TEXT("StormCombat water aim=%d frozen=%d passed=%d"),Aim,Frozen,Pass);
+					After(.4f,[Pass] { FPlatformMisc::RequestExitWithStatus(false,Pass ? 0 : 1); });
+				});
+				return;
+			}
+			bActed = false;
+			BeginTarget("chain",1);
+			HoverTile(5,9);
+			const bool Relay = StormRoute == TArray<FIntPoint>{{5,9},{9,9},{9,7}};
+			Shot(TEXT("ChainAim.png"));
+			After(.8f,[=,this] {
+				HoverTile(5,9);
+				ClickTile(5,9);
+				After(.52f,[Shot] { Shot(TEXT("ChainFirst.png")); });
+				After(.76f,[Shot] { Shot(TEXT("ChainRelay.png")); });
+				After(1.45f,[=,this] {
+					Shot(TEXT("ChainCharged.png"));
+					bool Pass = Frozen && Relay && StormRoute.IsEmpty();
+					for (int I=3; I<=5; ++I) Pass &= Battle.units[I].st.charged==2 && Battle.units[I].hp<150;
+					UE_LOG(LogTemp,Display,TEXT("StormCombat aim=%d frozen=%d relay=%d charged=%d/%d/%d passed=%d"),
+						Aim,Frozen,Relay,Battle.units[3].st.charged,Battle.units[4].st.charged,Battle.units[5].st.charged,Pass);
+					After(.3f,[Pass] { FPlatformMisc::RequestExitWithStatus(false,Pass ? 0 : 1); });
+				});
+			});
+		});
+	});
+}
+
+void ASFBattleManager::TestCombatFireball()
+{
+	Battle.rng.seed(42);
+	Active = 1;
+	auto Place = [this](int32 Index, int32 X, int32 Z) {
+		auto& Unit = Battle.units[Index];
+		Unit.x = X;
+		Unit.z = Z;
+		UnitActors[Index]->SetActorLocation(TileTop(X,Z));
+		UnitActors[Index]->SetFacing(Index == Active ? 1 : -1,0);
+	};
+	Place(Active,2,9);
+	Place(3,4,10);
+	Place(4,6,8);
+	Place(5,5,9);
+	for (auto& ActorRef : UnitActors) ActorRef->SetShown(true);
+	if (auto* Cam = CameraPawn()) Cam->FocusOn(TileTop(4,9));
+	const int32 Before = Battle.units[Active].mp;
+	BeginTarget("fireball",1);
+	HoverTile(5,9);
+	const bool Aim = FireArea.Num() == 9 && FireNotches.Num() == 9 && Preview.Others == 2;
+	auto Shot = [](const TCHAR* File) {
+		if (FParse::Param(FCommandLine::Get(),TEXT("FXCapture")))
+			FScreenshotRequest::RequestScreenshot(FString(File),false,false);
+	};
+	After(.85f,[this,Shot] { HoverTile(5,9); Shot(TEXT("Combat_Aim.png")); });
+	After(1.2f,[this,Before,Aim,Shot] {
+		HoverTile(5,9);
+		ClickTile(5,9);
+		const bool CastOK = Aim && bFireCasting && Battle.units[Active].mp == Before - 10;
+		After(.95f,[Shot] { Shot(TEXT("Combat_Flight.png")); });
+		After(1.20f,[Shot] { Shot(TEXT("Combat_Impact.png")); });
+		const auto Two = MakeShared<bool>(false);
+		After(1.65f,[this,Shot,Two] {
+			Battle.EndTurn(Battle.units[Active],false,true);
+			SyncFields(false);
+			*Two = Battle.tiles[9][5].fieldTurns == 2 && FireTiles.IsValid() && FireTiles->GetInstanceCount() == 9;
+			Shot(TEXT("Combat_Two.png"));
+		});
+		After(2.1f,[this,Shot] {
+			Battle.EndTurn(Battle.units[3],false,false);
+			SyncFields(false);
+			Shot(TEXT("Combat_One.png"));
+		});
+		After(2.6f,[this,Shot,CastOK,Two] {
+			const bool One = Battle.tiles[9][5].fieldTurns == 1 && FireTiles.IsValid() && FireTiles->GetInstanceCount() == 9;
+			Battle.EndTurn(Battle.units[4],false,false);
+			SyncFields(false);
+			Shot(TEXT("Combat_Expired.png"));
+			const bool Pass = CastOK && *Two && One && !bFireCasting && Battle.FieldAt(5,9) == sf::Field::None &&
+				FireTiles->GetInstanceCount() == 0 && Results.Dealt > 0;
+			UE_LOG(LogTemp,Display,TEXT("FireballCombat cast=%d twoTurns=%d oneTurn=%d damage=%d passed=%d"),int32(CastOK),int32(*Two),int32(One),Results.Dealt,int32(Pass));
+			After(.3f,[Pass] { FPlatformMisc::RequestExitWithStatus(false,Pass ? 0 : 1); });
+		});
+	});
 }
