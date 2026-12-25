@@ -29,9 +29,9 @@ const FLinearColor SelRim(1.f, 1.f, 1.f, 1.f);
 const FLinearColor OffFill(.03f, .04f, .1f, .6f);
 const FLinearColor OffRim(.3f, .35f, .5f, .4f);
 const FLinearColor TabFill(.62f, .09f, .14f, .96f);
-const FLinearColor Navy(.04f, .07f, .24f, 1.f);
+const FLinearColor TextNavy(.04f, .07f, .24f, 1.f);
 const FLinearColor TextInk(.94f, .95f, 1.f, 1.f);
-const FLinearColor Dim(.6f, .64f, .78f, 1.f);
+const FLinearColor TextDim(.6f, .64f, .78f, 1.f);
 const FLinearColor TextGold(1.f, .86f, .5f, 1.f);
 const FLinearColor TextAlly(.4f, .95f, .6f, 1.f);
 const FLinearColor TextFoe(1.f, .45f, .4f, 1.f);
@@ -154,7 +154,7 @@ void USFBattleWidget::Build()
 			LS->SetVerticalAlignment(VAlign_Center);
 			LS->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
 
-			UTextBlock* Detail = MakeText(11, Dim, false);
+			UTextBlock* Detail = MakeText(11, TextDim, false);
 			UHorizontalBoxSlot* DS = Row->AddChildToHorizontalBox(Detail);
 			DS->SetVerticalAlignment(VAlign_Center);
 
@@ -205,7 +205,7 @@ void USFBattleWidget::Build()
 
 		UnitName = MakeText(22, TextGold);
 		Col->AddChildToVerticalBox(UnitName);
-		UnitClass = MakeText(11, Dim, false);
+		UnitClass = MakeText(11, TextDim, false);
 		Col->AddChildToVerticalBox(UnitClass)->SetPadding(FMargin(0.f, 0.f, 0.f, 8.f));
 
 		auto GaugeRow = [&](const TCHAR* Tag, const FLinearColor& Fill, UTextBlock*& OutNum, FSFGauge& OutGauge) -> UWidget*
@@ -234,7 +234,7 @@ void USFBattleWidget::Build()
 		UnitHP = HPNum;
 		UnitMP = MPNum;
 
-		UnitStats = MakeText(11, Dim, false);
+		UnitStats = MakeText(11, TextDim, false);
 		Col->AddChildToVerticalBox(UnitStats)->SetPadding(FMargin(0.f, 8.f, 0.f, 0.f));
 	}
 
@@ -261,7 +261,7 @@ void USFBattleWidget::Build()
 
 	// ---- controls line (bottom left, under the menu)
 	{
-		UTextBlock* Help = MakeText(10, Dim, false);
+		UTextBlock* Help = MakeText(10, TextDim, false);
 		Help->SetText(FText::FromString(TEXT("Click tiles to act   Q/E rotate   Wheel zoom   1-9 / arrows + Enter menus   Esc back   T slow-mo")));
 		Place(Root, Help, FVector2D(0.f, 1.f), FVector2D(0.f, 1.f), FVector2D(22.f, -12.f));
 	}
@@ -336,9 +336,9 @@ void USFBattleWidget::UpdateMenu(float Dt)
 			if (Look == 1) SlotFrames[i]->SetBrush(Round(SelFill, 14.f, SelRim, 2.f));
 			else if (Look == 2) SlotFrames[i]->SetBrush(Round(OffFill, 14.f, OffRim, 1.5f));
 			else SlotFrames[i]->SetBrush(Round(PanelFill, 14.f, PanelRim, 1.5f));
-			SlotLabels[i]->SetColorAndOpacity(FSlateColor(Look == 1 ? Navy : (Look == 2 ? FLinearColor(.55f, .58f, .7f, .6f) : TextInk)));
+			SlotLabels[i]->SetColorAndOpacity(FSlateColor(Look == 1 ? TextNavy : (Look == 2 ? FLinearColor(.55f, .58f, .7f, .6f) : TextInk)));
 			SlotLabels[i]->SetShadowColorAndOpacity(FLinearColor(0.f, 0.f, 0.f, Look == 1 ? 0.f : .6f));
-			SlotDetails[i]->SetColorAndOpacity(FSlateColor(Look == 1 ? FLinearColor(.15f, .2f, .45f, 1.f) : (Look == 2 ? FLinearColor(.5f, .52f, .62f, .5f) : Dim)));
+			SlotDetails[i]->SetColorAndOpacity(FSlateColor(Look == 1 ? FLinearColor(.15f, .2f, .45f, 1.f) : (Look == 2 ? FLinearColor(.5f, .52f, .62f, .5f) : TextDim)));
 		}
 		SlotLabels[i]->SetText(FText::FromString(E.Label));
 		SlotDetails[i]->SetText(FText::FromString(E.Detail));

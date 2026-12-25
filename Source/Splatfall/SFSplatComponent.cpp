@@ -1471,14 +1471,14 @@ UMaterialInterface* TileHighlight()
 
 UMaterialInterface* AimRing()
 {
-	static TWeakObjectPtr<UMaterialInterface> Cached;
-	if (Cached.IsValid()) return Cached.Get();
+	static TWeakObjectPtr<UMaterialInterface> CachedAimRing;
+	if (CachedAimRing.IsValid()) return CachedAimRing.Get();
 	UMaterialInterface* M = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Splatfall/Materials/M_AoETargetRing.M_AoETargetRing"), nullptr, LOAD_NoWarn | LOAD_Quiet);
 #if WITH_EDITOR
 	// Built in memory until the saved asset is approved, so a packaged build has no ring yet.
 	if (!M) M = BuildAimRing(GetTransientPackage(), TEXT("M_AoETargetRing_Transient"), RF_Transient);
 #endif
-	Cached = M;
+	CachedAimRing = M;
 	return M;
 }
 

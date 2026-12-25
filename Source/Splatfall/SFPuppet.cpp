@@ -239,10 +239,10 @@ float Smooth(float E0, float E1, float V)
 	const float T = FMath::Clamp((V - E0) / (E1 - E0), 0.f, 1.f);
 	return T * T * (3.f - 2.f * T);
 }
-constexpr float HeadSize = 1.2f, Wide = 1.12f, Pitch = 8.f;
+constexpr float HeadSize = 1.2f, Wide = 1.12f, HeadPitch = 8.f;
 } // namespace
 
-void SFPuppet::Build(const FSFPuppetData& D, const FSFPose& P, float Yaw, float CmPerPx, float Stretch, float Ink, FFrame& Out)
+void SFPuppet::Build(const FSFPuppetData& D, const FSFPose& P, float Yaw, float CmPerPx, float Stretch, float Outline, FFrame& Out)
 {
 	const int32 Nb = D.Verts.Num(), Nt = D.Tool.Num(), N = Nb + Nt;
 	if (Out.Pos.Num() != N * 2)
@@ -273,7 +273,7 @@ void SFPuppet::Build(const FSFPuppetData& D, const FSFPose& P, float Yaw, float 
 	}
 	const FBone SkirtB{Rot(P.Sway, 0.f, 0.f), D.Hips}, HeadB{Rot(P.Head, P.Look, 0.f), D.Neck}, BodyB{Rot(P.Lean, P.Twist, 0.f), D.Hips};
 	const FRot Turn = Rot(0.f, Yaw, 0.f), ToolR = Rot(P.Tilt + P.ArmFwd[0] + P.Fore[0], 0.f, P.Roll);
-	const float Cp = FMath::Cos(FMath::DegreesToRadians(Pitch)), Sp = FMath::Sin(FMath::DegreesToRadians(Pitch));
+	const float Cp = FMath::Cos(FMath::DegreesToRadians(HeadPitch)), Sp = FMath::Sin(FMath::DegreesToRadians(HeadPitch));
 	const float HipY = D.Hips.Y;
 
 	auto Finish = [&](FVector3f Q) {
@@ -348,7 +348,7 @@ void SFPuppet::Build(const FSFPuppetData& D, const FSFPose& P, float Yaw, float 
 		const FVector2D Dir = Flat.GetSafeNormal();
 		const float Edge = FMath::Clamp(static_cast<float>(Flat.Size()) * 1.6f, 0.f, 1.f);
 		const float Sg = i < Nb && Nn.Y < -.15 ? 0.f : 1.f; // the far side doesn't need one
-		Out.Pos[N + i] = Out.Pos[i] + FVector(Dir.X * Ink * Edge * Sg, -3.2, Dir.Y * Ink * Edge * Sg);
+		Out.Pos[N + i] = Out.Pos[i] + FVector(Dir.X * Outline * Edge * Sg, -3.2, Dir.Y * Outline * Edge * Sg);
 		Out.Nrm[N + i] = Nn;
 		Out.Col[N + i] = FColor(6, 3, 3, 0);
 	});

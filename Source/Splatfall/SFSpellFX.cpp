@@ -895,14 +895,14 @@ void PaintImpact(USFSplatComponent& Pool, const FString& Skill, int32 Rank,
 	const float Scale = FMath::Clamp(Hit.H / 1.25f, .8f, 1.35f) * (.9f + .1f * Tier);
 	const FVector3f O = Hit.Chest();
 	auto Ray = [&](float A) { return X * FMath::Cos(A) + Y * FMath::Sin(A); };
-	auto Stroke = [&](FVector3f A, FVector3f B, FLinearColor Ink, float Delay,
+	auto Stroke = [&](FVector3f A, FVector3f B, FLinearColor Tone, float Delay,
 	                  float Width, float Life, FVector3f Drift)
 	{
 		const FVector3f D = (B - A) * Scale;
 		const float W = Width * Scale;
 		Pool.Add(FSplat(O + (A + B) * (.5f * Scale)).Delay(Delay).Lifetime(Life)
 			.Rad(W, W * .64f).Stretch(.36f * D.Size() / W, 2, D.GetSafeNormal())
-			.Color(Ink).Alpha(.88f).Fade(.09f, .48f).Vel(Drift * Scale));
+			.Color(Tone).Alpha(.88f).Fade(.09f, .48f).Vel(Drift * Scale));
 	};
 	const FLinearColor Pearl = L(TEXT("#fff6db"), 3.f);
 	if (Skill == TEXT("fireball") || Skill == TEXT("bomb"))
@@ -1390,9 +1390,9 @@ float FSFSpellFX::Play(const FSFFxCast& C, TFunction<void(int32)> Land)
 			if (Sun)
 			{
 				const FVector High = Chest + FVector(0,0,155);
-				const auto Gold = L(TEXT("#ffcd51"), 2.4f);
-				Piece(TEXT("Cone"), Gold, High, Chest, FRotator(180,0,0), FVector(.17,.17,1.42), 0.f, .66f);
-				Piece(TEXT("Cube"), Gold, High + FVector(0,0,62), Chest + FVector(0,0,62),
+				const auto Gilt = L(TEXT("#ffcd51"), 2.4f);
+				Piece(TEXT("Cone"), Gilt, High, Chest, FRotator(180,0,0), FVector(.17,.17,1.42), 0.f, .66f);
+				Piece(TEXT("Cube"), Gilt, High + FVector(0,0,62), Chest + FVector(0,0,62),
 					FRotator(0,45,0), FVector(.08,.75,.065), 0.f, .66f);
 			}
 			// Residue is relative to the actual tile top, including elevated targets.

@@ -90,7 +90,7 @@ void SFModel::Sample(const FSFModelData& D, ESFClip Clip, float Seconds, bool bL
 	for (int32 i = 0; i < Size; ++i) Out[i] = FMath::Lerp(Fa[i], Fb[i], T);
 }
 
-void SFModel::Build(const FSFModelData& D, const TArray<float>& Bones, float Yaw, float CmPerM, float Stretch, float Ink, bool bGround, SFPuppet::FFrame& Out)
+void SFModel::Build(const FSFModelData& D, const TArray<float>& Bones, float Yaw, float CmPerM, float Stretch, float Outline, bool bGround, SFPuppet::FFrame& Out)
 {
 	const int32 N = D.Verts.Num();
 	if (Out.Pos.Num() != N * 2)
@@ -149,7 +149,7 @@ void SFModel::Build(const FSFModelData& D, const TArray<float>& Bones, float Yaw
 		const FVector2D Flat(Nn.X, Nn.Z);
 		const FVector2D Dir = Flat.GetSafeNormal();
 		const float Edge = Nn.Y < -.3 ? 0.f : FMath::Clamp(static_cast<float>(Flat.Size()) * 1.6f, 0.f, 1.f);
-		Out.Pos[N + i] = Out.Pos[i] + FVector(Dir.X * Ink * Edge, -3.2, Dir.Y * Ink * Edge);
+		Out.Pos[N + i] = Out.Pos[i] + FVector(Dir.X * Outline * Edge, -3.2, Dir.Y * Outline * Edge);
 		Out.Nrm[N + i] = Nn;
 		Out.Col[N + i] = FColor(6, 3, 3, 0);
 	});
