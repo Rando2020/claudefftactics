@@ -1084,7 +1084,7 @@ static UTexture2D* PaintBoard4K(const SFVariation::Atlas& Art, const int* Kinds,
 		auto* Level = new FTexture2DMipMap(Dim, Dim, 1);
 		Levels.Add(Level);
 		Level->BulkData.Lock(LOCK_READ_WRITE);
-		auto* Next = static_cast<uint32*>(Level->BulkData.Realloc(int64(Dim)*Dim*4));
+		auto* Next = reinterpret_cast<uint32*>(Level->BulkData.Realloc(int64(Dim)*Dim*4));
 		ParallelFor(Dim, [=](int32 Y)
 		{
 			const uint32* Row = Prev + 4*Dim*Y;
