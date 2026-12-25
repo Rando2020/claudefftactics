@@ -183,8 +183,8 @@ static void TestStatusesAndTurns()
 	Put(U(d, "Grub"), 4, 2);
 	Put(m, 4, 1);
 	EXPECT(!d.Perform(m, d.AbFor(m,"attack"), 4,2).hits.empty(), "basic attack connects");
-	EXPECT(m.job.jp == 10, "basic attack earns no JP");
-	EXPECT(d.Perform(m,d.AbFor(m,"rime"),4,2).hits.empty() && m.job.jp == 10, "locked cast rejected");
+	EXPECT(m.job.jp == 20, "landed basic attack earns JP");
+	EXPECT(d.Perform(m,d.AbFor(m,"rime"),4,2).hits.empty() && m.job.jp == 20, "locked cast rejected");
 	EXPECT(d.Perform(m,d.AbFor(m,"chain"),0,0).jpEarned == 0, "empty cast earns no JP");
 }
 
@@ -1260,8 +1260,8 @@ static void TestValorGrace()
 	};
 	const int jp=a.job.jp;
 	cast(a,"attack",5,4);
-	EXPECT(a.job.jp==jp && a.focus==0,"attacks do not farm JP or Valor");
-	EXPECT(cast(a,"wrath",5,4).hits.empty() && a.job.jp==jp,"unfunded ultimate rejected");
+	EXPECT(a.job.jp==jp+10 && a.focus==0,"landed attack grants JP and preserves Valor");
+	EXPECT(cast(a,"wrath",5,4).hits.empty() && a.job.jp==jp+10,"unfunded ultimate rejected");
 	cast(a,"breakarmor",5,4);
 	EXPECT(g.st.broken==3 && a.focus==1,"break grants valor");
 	EXPECT(cast(l,"judgment",5,4).combo=="execution","divine execution");

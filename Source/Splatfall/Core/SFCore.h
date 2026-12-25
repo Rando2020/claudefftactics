@@ -137,6 +137,8 @@ const Item* FindItem(const std::string& id); // null for an empty slot
 struct JobProgress
 {
 	int jp = 0;
+ int level = 1, exp = 0;
+ Stats growth;
 	std::string primary, secondary, passive;
 	std::string second; // a whole second class, used alongside the main one
 	std::map<std::string, int> learned;
@@ -196,7 +198,9 @@ struct ActionResult
 	std::vector<int> deaths;
 	std::vector<int> burned, slowed; // units that picked up a status
 	std::vector<FieldChange> fields;  // splat terrain painted, melted or put out
-	int jpEarned = 0, mpReturned = 0;
+	int jpEarned = 0, expEarned = 0, mpReturned = 0;
+ Stats gains;
+ bool leveled = false;
 	std::string combo;
 	int intercepted = -1;
 	std::vector<int> pushed;

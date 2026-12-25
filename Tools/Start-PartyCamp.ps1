@@ -6,7 +6,7 @@ param(
     [string]$EngineRoot = "$HOME\Epic Games\UE_5.9"
 )
 $ErrorActionPreference = 'Stop'
-$project = (Resolve-Path "$PSScriptRoot\..\Splatfall.uproject").Path
+$project = & "$PSScriptRoot/Resolve-PlayProject.ps1" -EngineRoot $EngineRoot
 $arguments = @($project,'/Engine/Maps/Entry','-game',"-SFChapter=$Chapter",'-windowed','-ResX=1600','-ResY=900','-NoLiveCoding','-NoSplash')
 if ($Test) {
     $log = Join-Path (Split-Path $project) 'Saved\Logs\CampTest.log'

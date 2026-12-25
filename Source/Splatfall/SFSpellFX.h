@@ -43,6 +43,7 @@ struct FSFFxCast
 	int32 Aoe = 0;
 	FString Art;
 	FString CasterClass;
+	bool bAuthoredImpact = false;
 	FVector3f CasterFeet = FVector3f::ZeroVector;
 	float CasterH = 1.25f;
 	int32 Cx = 0, Cz = 0;
@@ -75,7 +76,7 @@ public:
 	ESFLook Look = ESFLook::Hybrid;
 	bool UsesPaint() const { return Look==ESFLook::Hybrid || Look==ESFLook::Painted; }
 	bool UsesSystems() const { return Look!=ESFLook::Splat && Look!=ESFLook::Painted; }
-	int32 StudioCast(const FSFFxCast& C, float Size);
+	int32 PrepareCastEffects(FSFFxCast& C, const FString& AbilityId, float Size);
 	void RankSeal(const FSFFxCast& C, const FString& AbilityId);
 	float Play(const FSFFxCast& C, TFunction<void(int32)> Land);
 	float SquareFire(const FSFFxCast& C, float Size, TFunction<void(int32)> Land, TFunction<bool()> Impact);

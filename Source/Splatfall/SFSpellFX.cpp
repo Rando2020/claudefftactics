@@ -1127,19 +1127,22 @@ float FSFSpellFX::White(const FSFFxCast& C, float Size, TFunction<void(int32)> L
 	return 1.12f;
 }
 
-// Optional three-beat branch packages. Never load these in ordinary combat.
-int32 FSFSpellFX::StudioCast(const FSFFxCast& C, float Size)
+// Shared by battle and the lab. Keep the authored beats on the existing combat timeline.
+int32 FSFSpellFX::PrepareCastEffects(FSFFxCast& C, const FString& AbilityId, float Size)
 {
-	const bool Fire = C.Id==TEXT("fireball");
-	if ((!Fire && C.Id!=TEXT("frost")) || FParse::Param(FCommandLine::Get(),TEXT("FXNoParticles"))) return 0;
+	if (Look!=ESFLook::Hybrid && Look!=ESFLook::Studio) return 0;
+	const bool Fire = AbilityId==TEXT("fireball");
+	if ((!Fire && AbilityId!=TEXT("frost")) || FParse::Param(FCommandLine::Get(),TEXT("FXNoParticles"))) return 0;
 	const FString Base = Fire ? TEXT("NS_Spell_Fire_Hybrid") : TEXT("NS_Spell_Ice_Burst");
 	const FString Body = Fire ? TEXT("NS_FireSpell_Hybrid") : TEXT("NS_IceSpell_Burst");
-	const float Contact = Fire ? 1.1f : .62f + .1f*FMath::Max(0,C.LineTiles.Num()-1);
+	const int32 AimIndex = C.LineCoords.IndexOfByKey(FIntPoint(C.Tx,C.Tz));
+	const float Contact = Fire ? 1.1f : .62f + .1f*FMath::Max(0,AimIndex);
 	int32 Count = 0;
 	for (const FString& Key : TArray<FString>{Base+TEXT("Windup"),Body,Base+TEXT("Impact"),Base+TEXT("Aftermath")})
 	{
 		auto* Asset = LoadObject<UNiagaraSystem>(nullptr,*(TEXT("/Game/VFX/Spells/")+Key+TEXT(".")+Key),nullptr,LOAD_NoWarn|LOAD_Quiet);
 		if (!Asset) continue;
+		if (Key.EndsWith(TEXT("Impact"))) C.bAuthoredImpact = true;
 		++Count;
 		const float Delay = Key.EndsWith(TEXT("Windup")) ? FMath::Max(0.f,Contact-.45f) :
 			Contact+(Key.EndsWith(TEXT("Aftermath")) ? .28f : 0.f);
@@ -1219,7 +1222,8 @@ float FSFSpellFX::Storm(const FSFFxCast& C, float Size, TFunction<void(int32)> L
 				if (C.LineCoords[Index] == FIntPoint(C.Hits[J].Tx,C.Hits[J].Tz)) Contacts.Add(J);
 		}
 		else Contacts.Add(Index);
-		At(Time,[this,Land,Ground,Index,Contacts,Particles,Ice,To,Tint,Size] {
+		const bool AuthoredHere = Ice && C.bAuthoredImpact && C.LineCoords[Index] == FIntPoint(C.Tx,C.Tz);
+		At(Time,[this,Land,Ground,Index,Contacts,Particles,Ice,To,Tint,Size,AuthoredHere] {
 			if (Index == 0) Ground();
 			for (int32 J : Contacts) Land(J);
 			if (!Particles) return;
@@ -1238,7 +1242,7 @@ float FSFSpellFX::Storm(const FSFFxCast& C, float Size, TFunction<void(int32)> L
 						.Color(L(TEXT("#bfffff"),2.f)).Alpha(1.f).Fade(.04f,.5f));
 				}
 			}
-			SpellBurst(Ice ? TEXT("Storm/NS_Spell_Ice_FrostLance") : TEXT("Storm/NS_Spell_Lightning_ChainLightning"),To,Size);
+			if (!AuthoredHere) SpellBurst(Ice ? TEXT("Storm/NS_Spell_Ice_FrostLance") : TEXT("Storm/NS_Spell_Lightning_ChainLightning"),To,Size);
 		});
 		From = To;
 		if (!Ice) Time += .20f;
@@ -1252,8 +1256,8 @@ float FSFSpellFX::SquareFire(const FSFFxCast& C, float Size, TFunction<void(int3
 	ChargeSeconds = .8f;
 	const FVector Start = FVector(C.Hand(C.Target))*100. + FVector(0,0,10);
 	const FVector End = FVector(C.Target)*100.+FVector(0,0,24);
-	auto Spawn = [this,Size](bool Windup,FVector Pos) -> UNiagaraComponent* {
-		if (!UsesSystems() || Look==ESFLook::Studio) return nullptr;
+	auto Spawn = [this,Size,AuthoredImpact=C.bAuthoredImpact](bool Windup,FVector Pos) -> UNiagaraComponent* {
+		if (!UsesSystems() || Look==ESFLook::Studio || (!Windup && AuthoredImpact)) return nullptr;
 		const FString Name = Windup ? TEXT("NS_Spell_Fire_FireballWindup") : TEXT("NS_Spell_Fire_Fireball");
 		auto* Sys = LoadObject<UNiagaraSystem>(nullptr,*(TEXT("/Game/Splatfall/VFX/Fireball/")+Name+TEXT(".")+Name));
 		if (!Sys || FParse::Param(FCommandLine::Get(),TEXT("FXNoParticles"))) return nullptr;

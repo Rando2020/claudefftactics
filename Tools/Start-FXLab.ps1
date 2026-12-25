@@ -19,10 +19,9 @@ if ($AllLooks) {
 if ($Record -and ($Suite -or $Capture)) { throw 'Record one cast at a time, without -Suite or -Capture.' }
 if (($Capture -or $Record) -and $Headless) { throw 'Screenshots require a rendering device. Omit -Headless.' }
 $root = Split-Path -Parent $PSScriptRoot
-$project = Join-Path $root 'Splatfall.uproject'
+$project = & "$PSScriptRoot/Resolve-PlayProject.ps1" -EngineRoot $EngineRoot
 $exe = Join-Path $EngineRoot 'Engine\Binaries\Win64\UnrealEditor.exe'
 if (!(Test-Path $exe)) { throw 'Pass -EngineRoot with the path to UE_5.9.' }
-if (!(Test-Path "$root\Binaries\Win64\UnrealEditor-Splatfall.dll")) { throw 'Build SplatfallEditor Development first.' }
 $logs = New-Item -ItemType Directory -Force -Path "$root\Saved\Logs"
 $log = Join-Path $logs.FullName ("FXLab-" + [guid]::NewGuid().ToString('N') + ".log")
 $options = @(('"'+$project+'"'), '/Engine/Maps/Entry', '-game', '-FXLab', "-FXSkill=$Skill", "-FXRank=$Rank", '-windowed', '-ResX=1600', '-ResY=900', ('-abslog="' + $log + '"'))

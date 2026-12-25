@@ -27,7 +27,7 @@ void ASFBattleManager::BuildRidge(UMaterialInterface* Mat)
 		UE_LOG(LogTemp,Warning,TEXT("Ember Ridge sprite sheets unavailable, using base fields"));
 		return;
 	}
-	RidgeRain.Initialize(DetailSeed);
+	ShowerCells.Reset();
 	RidgeCards=NewObject<UProceduralMeshComponent>(this);
 	RidgeCards->SetupAttachment(RootComponent);
 	RidgeCards->SetCollisionEnabled(ECollisionEnabled::NoCollision);
@@ -35,8 +35,8 @@ void ASFBattleManager::BuildRidge(UMaterialInterface* Mat)
 	RidgeCards->SetCastShadow(false);
 	RidgeCards->SetTranslucentSortPriority(2);
 	// Draw puddles under the animated flames, glints and ripples.
-	constexpr int32 Kinds[] = {5,9,6,7,8};
-	for (int32 I=0; I<5; ++I)
+	constexpr int32 Kinds[] = {5,9,6,7,8,12};
+	for (int32 I=0; I<6; ++I)
 	{
 		auto* M=UMaterialInstanceDynamic::Create(Mat,this);
 		M->SetScalarParameterValue(TEXT("Kind"),float(Kinds[I]));
@@ -67,22 +67,48 @@ void ASFBattleManager::RidgeBurst(int32 X,int32 Z,bool bSteam)
 void ASFBattleManager::TickRidge(float Dt)
 {
 	BurstBudget=4;
-	ShowerTimer-=Dt;
-	if (Splats && ShowerTimer<=0)
-	{
-		ShowerTimer=.042f;
-		for (int32 Z=0; Z<sf::D; ++Z) for (int32 X=0; X<sf::W; ++X)
-		{
-			if (Battle.tiles[Z][X].field!=sf::Field::Wet) continue;
-			const float DX=RidgeRain.FRandRange(-.38f,.38f);
-			const float DY=RidgeRain.FRandRange(-.38f,.38f);
-			FVector3f P(TileTop(X,Z)/100.f);
-			Splats->Add(FSplat(P+FVector3f(DX-.09f,DY,1.74f)).Vel(FVector3f(.3f,0,-5.6f))
-				.Lifetime(.30f).Rad(.013f,.006f).Stretch(5.f,1).Color(FLinearColor(.6f,.85f,1.f)).Alpha(.6f).Fade(.03f,.15f));
-		}
-	}
 	auto* Cam=UGameplayStatics::GetPlayerCameraManager(this,0);
 	const float Yaw=Cam ? Cam->GetCameraRotation().Yaw : 0.f;
+	const FVector Side=FRotator(0,Yaw+90,0).Vector();
+	// A streak, its crown and the expanding wave share a single landing point.
+	// Only the storm moves each frame. Wet ground persists on the turn clock.
+	if (!ShowerCells.IsEmpty())
+	{
+		ShowerAge+=Dt;
+		SFRidge::FBatch Rain;
+		FRandomStream Dice(DetailSeed);
+		const int32 Count=FMath::Clamp(128/ShowerCells.Num(),1,24);
+		for (const FVector3f& Cell : ShowerCells)
+		{
+			for (int32 I=0; I<Count; ++I)
+			{
+				const FVector Hit=FVector(Cell)*100.+FVector(Dice.FRandRange(-38,38),Dice.FRandRange(-38,38),2);
+				const float Arrival=Dice.FRandRange(.34f,.98f);
+				const float Speed=Dice.FRandRange(560,850);
+				const float Width=Dice.FRandRange(.55f,1.25f);
+				const float Age=ShowerAge-Arrival;
+				const FVector Wind(64+28*FMath::Sin(Arrival*9),-22,-Speed);
+				if (Age<0 && Age>-.33f)
+				{
+					const FVector Half=Wind*FMath::Min(.019f*Width,-Age*.5f);
+					const float Fade=FMath::Clamp((Age+.33f)*12,0.f,1.f);
+					Rain.Card(Hit+Wind*Age,Side*Width,Half,FColor(0,0,0,uint8(220*Fade)));
+				}
+				else if (Age>=0 && Age<.29f)
+				{
+					const float U=Age/.29f, Radius=2+10*U;
+					Rain.Card(Hit,FVector(Radius,0,0),FVector(0,Radius,0),FColor(255,0,0,uint8(210*(1-U))));
+					if (U<.5f)
+						Rain.Card(Hit+FVector(0,0,4),Side*8,FVector(0,0,5),FColor(128,uint8(510*U),0,uint8(235*(1-2*U))));
+				}
+			}
+		}
+		if (Rain.Points.IsEmpty()) RidgeCards->ClearMeshSection(5);
+		else if (const auto* Old=RidgeCards->GetProcMeshSection(5); Old && Old->ProcVertexBuffer.Num()==Rain.Points.Num())
+			RidgeCards->UpdateMeshSection(5,Rain.Points,TArray<FVector>(),Rain.UV,Rain.Colors,TArray<FProcMeshTangent>());
+		else RidgeCards->CreateMeshSection(5,Rain.Points,Rain.Tri,TArray<FVector>(),Rain.UV,Rain.Colors,TArray<FProcMeshTangent>(),false);
+		if (ShowerAge>=1.27f) ShowerCells.Reset();
+	}
 	if (!bRidgeDirty && FMath::Abs(Yaw-RidgeYaw)<.5f) return;
 	RidgeYaw=Yaw;
 	bRidgeDirty=false;

@@ -248,7 +248,7 @@ void ASFHUD::DrawStatus(ASFBattleManager* M)
 		Quad(Bx, By, Bw, Bh, WithA(GoldDeep, .25f * Pulse), WithA(Gold, .95f * Pulse), WithA(GoldDeep, .95f * Pulse), WithA(GoldDeep, .2f * Pulse));
 		Hair(Bx, By, Bw, 0.f, 1.f, Gold);
 		Hair(Bx, By + Bh, Bw, 0.f, 1.f, Gold);
-		TxtRight(M->AtCamp() ? TEXT("Party roster") : TEXT("Begin battle"), Bx + Bw - 26.f * s, By + 9.f * s, Sf, 36.f * s, bSel ? FLinearColor(1.f, .97f, .88f) : Parch);
+		TxtRight(M->AtCamp() ? TEXT("Party roster") : TEXT("Continue to story"), Bx + Bw - 26.f * s, By + 9.f * s, Sf, 36.f * s, bSel ? FLinearColor(1.f, .97f, .88f) : Parch);
 		HitBox(Code, Bx, By, Bw, Bh);
 	}
 
@@ -273,13 +273,16 @@ void ASFHUD::StatusTabs(ASFBattleManager* M, float RightX, float Y)
 	const sf::Battle& B = M->GetBattle();
 	const FSFStatusScreen& St = M->GetStatus();
 	const float s = UIScale, Sz = (St.bEdit ? 42.f : 74.f) * s, Gap = (St.bEdit ? 4.f : 10.f) * s;
-	const int32 N = static_cast<int32>(B.units.size());
-	float X = RightX - N * Sz - (N - 1) * Gap - 26.f * s; // a wider gap between the sides
+	const int32 N = M->AtCamp() ? M->Camp.Allies.Num() : static_cast<int32>(B.units.size());
+	float X = RightX - N * Sz - (N - 1) * Gap;
+	if (!M->AtCamp())
+		for (int32 i = 1; i < N; ++i)
+			if (B.units[i].team != B.units[i-1].team) X -= 26.f * s;
 	for (int32 Tab = 0; Tab < N; ++Tab)
 	{
 		const int32 i = M->AtCamp() ? M->Camp.Allies[Tab] : Tab;
 		const sf::Unit& U = B.units[i];
-		if (i > 0 && U.team != B.units[i - 1].team) X += 26.f * s;
+		if (!M->AtCamp() && i > 0 && U.team != B.units[i - 1].team) X += 26.f * s;
 		const bool bSel = i == St.Unit;
 		const FLinearColor Team = U.team == sf::Team::Player ? Ally : Foe;
 		const float Yy = bSel ? Y - 4.f * s : Y;
@@ -420,7 +423,7 @@ void ASFHUD::StatusSkills(ASFBattleManager* M, float X, float Y, float W)
 	const int32 Shown = bLong ? 5 : N;
 	const float Rh = (bLong ? 46.f : 78.f) * s, Step = Rh + (bLong ? 4.f : 6.f) * s, List = W - (bLong ? 16.f * s : 0.f);
 	UFont* Sf = Serif();
-	const FString Jp = FString::Printf(TEXT("%d JP"), U.job.jp);
+	const FString Jp = FString::Printf(TEXT("Lv %d   %d/100 EXP   %d JP"), U.job.level, U.job.exp, U.job.jp);
 	const float JpW = bAlly ? Measure(Jp, Sf, 28.f * s).X + 14.f * s : 0.f;
 	Head(M->SkillsetName(U.cls), X, Y, W - JpW);
 	if (bAlly) TxtRight(Jp, X + W, Y, Sf, 28.f * s, Gold);

@@ -11,7 +11,7 @@ In a development build, press **F8 on the title screen**. For standalone playbac
 .\Tools\Start-FXLab.ps1 -Suite -Capture
 ```
 
-Hybrid uses the normal combat presentation. Splat isolates the splat effects. Painted adds the illustrated casting and impact layers where available. Unreal keeps the splat timing and emphasizes Niagara and mesh effects. Fireball and Frost Lance also offer Studio. Its counter shows how many optional systems loaded from /Game/VFX/Spells out of four (windup, body, impact and aftermath). With none installed the cast uses Hybrid.
+Hybrid uses the normal combat presentation. Splat isolates the splat effects. Painted adds the illustrated casting and impact layers where available. Unreal keeps the splat timing and emphasizes Niagara and mesh effects. Fireball and Frost Lance also offer Studio. Hybrid in both combat and the lab also loads the authored systems. The Studio counter shows how many systems loaded from /Game/VFX/Spells out of four (windup, body, impact and aftermath). With none installed the cast uses Hybrid.
 
 Use -Look to start in one style. -AllLooks runs the whole suite across applicable styles. The CSV includes the effective look and Studio package count. Headless checks callbacks only. Use rendered playback to judge the image and sound.
 

@@ -517,7 +517,27 @@ void ASFHUD::DrawHUD()
 	if (Other >= 0) DrawUnitPanel(M, Other, GX + PW + Gap, PY, true);
 	if (M->GetPreview().bValid) DrawChevron(M, GX + PW, GX + PW + Gap, PY, PH);
 
-	DrawCommandMenu(M);
+	const FSFPreview& Earn = M->GetPreview();
+ if (Earn.ExpEarned > 0 && ActiveIdx >= 0)
+ {
+  const float X = GX + 176*s, Y = PY - 105*s, W = PW-176*s;
+  const auto& Job = B.units[ActiveIdx].job;
+  const bool Up = !Earn.LevelGains.IsEmpty() && Earn.RewardAge >= .6f;
+  const float Progress = FMath::SmoothStep(0.f,.55f,Earn.RewardAge);
+  const int32 Amount = Up ? Job.exp : Earn.PreviousExp + FMath::RoundToInt(Progress*Earn.ExpEarned);
+  DrawRect(WithA(Ink,.95f),X,Y,W,64*s);
+  Hair(X,Y,W,.35f,.95f,Gold);
+  Txt(FString::Printf(TEXT("Lv %d"),Up ? Job.level : Earn.PreviousLevel),X+12*s,Y+6*s,Serif(),28*s,Gold);
+  Txt(FString::Printf(TEXT("%d/100 EXP"),Amount),X+95*s,Y+7*s,Serif(),25*s,Parch);
+  TxtRight(FString::Printf(TEXT("+%d EXP    +%d JP"),Earn.ExpEarned,Earn.JpEarned),X+W-12*s,Y+7*s,Serif(),25*s,Gold);
+  Bar(X+13*s,Y+44*s,W-26*s,10*s,Amount/100.f,GoldDeep,Gold);
+  if (Up)
+  {
+   DrawRect(WithA(Ink,.96f),X,Y-61*s,W,61*s);
+   TxtCenter(TEXT("Level up!    ")+Earn.LevelGains,X+W*.5f,Y-49*s,Serif(),29*s,Gold);
+  }
+ }
+ DrawCommandMenu(M);
 
 	// prompt, top centre, on a band that fades out at both ends
 	const FString& Hint = M->GetHint();
@@ -647,10 +667,18 @@ void ASFHUD::DrawWorldOverlays(ASFBattleManager* M)
 		if (P.Z <= 0.f) continue;
 		const FLinearColor Team = U.team == sf::Team::Player ? Ally : Foe;
 		const FLinearColor TeamDeep = U.team == sf::Team::Player ? FLinearColor(.1f, .3f, .7f) : FLinearColor(.6f, .1f, .08f);
-		const float BarW = 64.f * s, BarX = P.X - BarW * .35f, BarY = P.Y;
-		if (const int32* Num = OrderNumber.Find(i))
-			TxtRight(FString::FromInt(*Num), BarX - 4.f * s, BarY - 15.f * s, Sans(), 26.f * s, Team);
-		Bar(BarX, BarY, BarW, 7.f * s, static_cast<float>(U.hp) / FMath::Max(1, U.hpMax), TeamDeep, Team);
+		const int32* Num = OrderNumber.Find(i);
+		const bool bCurrent = i == M->GetActive();
+		const float BarW = 66.f * s, BarX = P.X - (Num ? 16.f : 33.f)*s, BarY = P.Y - 8.f*s;
+		const float MidY = BarY + 4.f*s;
+		const FLinearColor Trim = bCurrent ? Gold : GoldDeep;
+		const FSFRecipient* HitInfo = M->GetPreview().Recipients.FindByPredicate([i](const FSFRecipient& R){ return R.Unit == i; });
+		const float Hp = HitInfo ? HitInfo->DisplayHp(U.hp) : static_cast<float>(U.hp);
+		DrawRect(Trim, BarX-2*s, BarY-2*s, BarW+4*s, 12*s);
+		Bar(BarX, BarY, BarW, 8.f*s, Hp / FMath::Max(1, U.hpMax), TeamDeep, Team);
+		Diamond(BarX+BarW+3*s, MidY, 6*s, Ink);
+		Diamond(BarX+BarW+3*s, MidY, 4*s, Trim);
+		if (Num) TurnBadge(*Num, U.team == sf::Team::Player, bCurrent, BarX - 13.f*s, MidY, s);
 		FString StatusTags;
 		if (U.st.shell) StatusTags+=TEXT("Shell ");
 		if (U.st.barrier) StatusTags+=FString::Printf(TEXT("Veil %d "),U.st.barrier);
@@ -748,7 +776,7 @@ void ASFHUD::DrawWorldOverlays(ASFBattleManager* M)
 void ASFHUD::DrawBubble(ASFBattleManager* M)
 {
 	const FSFPreview& Pv = M->GetPreview();
-	if (!Pv.bValid || Pv.Ability.IsEmpty()) return;
+	if (!Pv.bValid || Pv.bCommitted || Pv.Ability.IsEmpty()) return;
 	const FVector P = Project(M->UnitHead(Pv.Target) + FVector(0, 0, 70));
 	if (P.Z <= 0.f) return;
 	const float s = UIScale;
@@ -762,30 +790,80 @@ void ASFHUD::DrawBubble(ASFBattleManager* M)
 }
 
 // ------------------------------------------------------------------ turn timeline, down the left edge
+void ASFHUD::TurnBadge(int32 Rank, bool bAlly, bool bCurrent, float X, float Y, float Scale)
+{
+	const float R = (bCurrent ? 23.f : 21.f)*Scale;
+	const FLinearColor Enamel = bAlly ? FLinearColor(.026f,.064f,.16f) : FLinearColor(.17f,.033f,.028f);
+	Diamond(X, Y, R+2*Scale, Ink);
+	Diamond(X, Y, R, bCurrent ? Parch : Gold);
+	Diamond(X, Y, R-2.5f*Scale, bCurrent ? Gold : Enamel);
+	const FString Digit = FString::FromInt(Rank);
+	const float Size = 26.f*Scale;
+	TxtCenter(Digit, X, Y - Measure(Digit, Serif(), Size).Y*.5f, Serif(), Size, bCurrent ? Ink : Parch, false);
+}
+
 void ASFHUD::DrawTimeline(ASFBattleManager* M, int32 Highlight)
 {
 	const sf::Battle& B = M->GetBattle();
 	const int32 ActiveIdx = M->GetActive();
 	if (ActiveIdx < 0 || M->GetState() == ESFState::Intro) return;
 	const std::vector<int> Order = B.PredictOrder(ActiveIdx, 8);
-	const float s = UIScale, RowH = 86.f * s, PW = 66.f * s, PH = 74.f * s;
-	const float Bottom = Canvas->ClipY - 362.f * s;
-	for (size_t k = 0; k < Order.size(); ++k)
+	if (Order.empty()) return;
+	// Project a protected region for each visible figure and its overhead badge.
+	// Reflow from the bottom up so the active turn stays closest to the commands.
+	const float s = UIScale;
+	TArray<FBox2D> KeepClear;
+	for (int32 Index = 0; Index < static_cast<int32>(B.units.size()); ++Index)
+	{
+		if (!B.units[Index].alive || !M->UnitVisible(Index)) continue;
+		const FVector Head = Project(M->UnitHead(Index) + FVector(0,0,18));
+		const FVector Feet = Project(M->UnitWorld(Index));
+		if (Head.Z <= 0 || Feet.Z <= 0) continue;
+		const double Tall = FMath::Abs(Feet.Y-Head.Y);
+		const double Margin = FMath::Max(62.0*s, Tall*.55);
+		KeepClear.Emplace(FVector2D(FMath::Min(Head.X,Feet.X)-Margin,Head.Y-55*s),
+			FVector2D(FMath::Max(Head.X,Feet.X)+Margin,Feet.Y+22*s));
+	}
+	TArray<float> Centers;
+	float Scale = s;
+	for (const float Factor : {1.f, .88f, .76f, .65f, .54f})
+	{
+		Scale = s*Factor;
+		Centers.Reset();
+		float Bottom = Canvas->ClipY-282*s;
+		for (size_t k = 0; k < Order.size(); ++k)
+		{
+			// Restart the scan after each jump in case two protected regions overlap.
+			bool bMoved;
+			do
+			{
+				bMoved = false;
+				const FBox2D Row(FVector2D(10*s,Bottom-82*Scale), FVector2D(10*s+126*Scale,Bottom));
+				for (const FBox2D& Zone : KeepClear)
+				{
+					if (!Zone.Intersect(Row)) continue;
+					Bottom = static_cast<float>(Zone.Min.Y)-4*s;
+					bMoved = true;
+					break;
+				}
+			} while (bMoved);
+			if (Bottom-82*Scale < 12*s) break;
+			Centers.Add(Bottom-41*Scale);
+			Bottom -= 87*Scale;
+		}
+		if (Centers.Num() == static_cast<int32>(Order.size())) break;
+	}
+	for (int32 k = 0; k < Centers.Num(); ++k)
 	{
 		const int32 Idx = Order[k];
-		const sf::Unit& U = B.units[Idx];
-		const float Y = Bottom - k * RowH, X = 34.f * s;
-		const FLinearColor Team = U.team == sf::Team::Player ? Ally : Foe;
-		if (Idx == Highlight || k == 0)
-		{
-			// gold glow behind the row, strongest for the unit you're looking at
-			const float A = Idx == Highlight ? .75f : .35f;
-			DrawRect(WithA(Gold, A * .8f), X - 6 * s, Y - 4 * s, 40 * s, PH + 8 * s);
-			FadeH(X + 34 * s, Y - 4 * s, 260 * s, PH + 8 * s, Gold, A * .4f, 0.f);
-		}
-		TxtCenter(FString::FromInt(static_cast<int32>(k) + 1), X + 14 * s, Y + 6 * s, Sans(), 34.f * s, Idx == Highlight ? FLinearColor(1.f, .96f, .85f) : Team);
-		Portrait(Idx, X + 44 * s, Y, PW, PH);
-		DrawRect(Team * .8f, X + 44 * s, Y + PH - 5 * s, PW, 5 * s);
+		const bool bAlly = B.units[Idx].team == sf::Team::Player;
+		const float X = 10*s+53*Scale, Y = Centers[k]-36*Scale;
+		const bool bLit = Idx == Highlight || k == 0;
+		DrawRect(Ink,X-4*Scale,Y-4*Scale,72*Scale,80*Scale);
+		DrawRect(bLit ? Gold : GoldDeep,X-2*Scale,Y-2*Scale,68*Scale,76*Scale);
+		Portrait(Idx,X,Y,64*Scale,72*Scale);
+		DrawRect(bAlly ? Ally : Foe,X,Y+68*Scale,64*Scale,4*Scale);
+		TurnBadge(k+1,bAlly,k==0,X-23*Scale,Centers[k],1.14f*Scale);
 	}
 }
 
@@ -877,7 +955,10 @@ void ASFHUD::DrawUnitPanel(ASFBattleManager* M, int32 UnitIdx, float X, float Y,
 		TxtRight(FString::Printf(TEXT("%d/%d"), Cur, Max), Sx + Col, Y + 60.f * s, Sf, 36.f * s, Parch);
 		Bar(Sx, Y + 104.f * s, Col, 10.f * s, Max > 0 ? static_cast<float>(Cur) / Max : 0.f, A, Bc);
 	};
-	Stat(TEXT("HP"), U.hp, U.hpMax, CX, HpA, HpB);
+	const FSFRecipient* Receiving = M->GetPreview().Recipients.FindByPredicate([UnitIdx](const FSFRecipient& P){return P.Unit == UnitIdx;});
+ const int32 ShownHp = Receiving ? FMath::RoundToInt(Receiving->DisplayHp(U.hp)) : U.hp;
+ Stat(TEXT("HP"), ShownHp, U.hpMax, CX, HpA, HpB);
+	
 	if (U.mpMax > 0) Stat(TEXT("MP"), U.mp, U.mpMax, CX + Col + 20.f * s, MpA, MpB);
 
 	// CT, then a small inset of the stats that decide fights
@@ -912,9 +993,52 @@ void ASFHUD::DrawChevron(ASFBattleManager* M, float X0, float X1, float Y, float
 
 	const float Cx = (X0 + X1) * .5f + 6.f * s;
 	UFont* Sf = Serif();
-	if (Pv.bBuff)
-	{
-		TxtCenter(TEXT("Protect"), Cx, Y + 70.f * s, Sf, 48.f * s, Parch);
+	const auto& Units = M->GetBattle().units;
+ auto ResultText = [](const FSFRecipient& P) -> FString {
+  if (P.bMiss) return TEXT("Miss");
+  if (P.bBuff) return P.bLanded ? TEXT("Applied") : TEXT("Buff");
+  return FString::Printf(TEXT("%s%d"), P.bHeal ? TEXT("+") : TEXT("-"), P.Amount);
+ };
+ const FSFRecipient* Main = nullptr;
+ int32 SlotIndex = 0;
+ const float Step = FMath::Min(107.f, 645.f/FMath::Max(1,Pv.Others))*s;
+ for (const auto& P : Pv.Recipients)
+ {
+  if (P.Unit == Pv.Target) { Main = &P; continue; }
+  const float PX = X1+665*s-Step*(++SlotIndex), PY = Y-186*s;
+  const FLinearColor Rim = P.bLanded ? Gold : Units[P.Unit].team == sf::Team::Player ? HpB : Foe;
+  DrawRect(Rim,PX,PY,Step-6*s,137*s);
+  DrawRect(Ink,PX+2*s,PY+2*s,Step-10*s,133*s);
+  Portrait(P.Unit,PX+4*s,PY+4*s,Step-14*s,78*s);
+  const auto& Recipient = Units[P.Unit];
+  const float MaxHp = FMath::Max(1,Recipient.hpMax);
+  const float Fraction = FMath::Clamp(P.DisplayHp(Recipient.hp)/MaxHp,0.f,1.f);
+  const float GaugeX = PX+7*s, GaugeY = PY+87*s, GaugeW = Step-20*s;
+  Bar(GaugeX,GaugeY,GaugeW,10*s,Fraction,HpA,HpB);
+  if (P.bLanded && P.HpBefore > Recipient.hp)
+  {
+   // Briefly mark the amount lost, then let the trail catch the draining bar.
+   const float Trail = FMath::Lerp(P.HpBefore/MaxHp,Recipient.hp/MaxHp,FMath::SmoothStep(.15f,.59f,P.ImpactAge));
+   if (Trail > Fraction)
+    DrawRect(Foe,GaugeX+GaugeW*Fraction,GaugeY,GaugeW*(Trail-Fraction),10*s);
+  }
+  const FString Value = Pv.bCommitted && !P.bLanded ? TEXT("...") : ResultText(P);
+  TxtCenter(Value,PX+(Step-6*s)*.5f,PY+102*s,Sf,26*s,P.bHeal ? HpB : Parch);
+ }
+ const float LabelSize = FMath::Min(31.f*s,31.f*s*222.f*s/FMath::Max(1.f,static_cast<float>(Measure(Pv.Ability,Sf,31*s).X)));
+ if (Pv.bCommitted && Main)
+ {
+  TxtCenter(Pv.Ability,Cx,Y+18*s,Sf,LabelSize,Gold);
+  const FString Value = Main->bLanded ? ResultText(*Main) : TEXT("...");
+  TxtCenter(Value,Cx,Y+58*s,Sf,Main->bBuff ? 46*s : 67*s,Main->bHeal ? HpB : Parch);
+  const FString Detail = !Main->bLanded ? TEXT("Targeting") : Main->bMiss ? TEXT("Evaded") :
+    Main->bCritical ? TEXT("Critical") : Main->bBuff ? TEXT("Effect") : Main->bHeal ? TEXT("Restored") : TEXT("Damage");
+  TxtCenter(Detail,Cx,Y+147*s,Sf,29*s,ParchDim);
+  return;
+ }
+ if (Pv.bBuff)
+ {
+  TxtCenter(Pv.Ability, Cx, Y + 70.f * s, Sf, LabelSize, Parch);
 		return;
 	}
 	// hit chance, with a little reticle
@@ -1153,35 +1277,58 @@ int32 ASFHUD::StageHitAt(const FVector2D& ScreenPos) const
 
 void ASFHUD::DrawStageSelect(ASFBattleManager* M)
 {
-	const float SW = Canvas->ClipX, SH = Canvas->ClipY;
-	const float K = FMath::Min(SW / 1600.f, SH / 900.f);
-	const int32 Count = M->GetStageCount();
-	const float Gap = 24.f * K, W = (1480.f * K - Gap * (Count - 1)) / Count;
-	const float H = W * .56f, Y = SH * .5f - 185.f * K;
-	DrawRect(Ink, 0, 0, SW, SH);
-	TxtCenter(TEXT("Choose a stage"), SW * .5f, Y - 158*K, Serif(), 68*K, Gold);
-	TxtCenter(TEXT("Start with a fresh party and continue through the remaining chapters."), SW * .5f, Y - 68*K, Sans(), 23*K, ParchDim);
-	for (int32 I = 0; I < Count; ++I)
-	{
-		const sf::Stage& St = sf::Stages()[I];
-		const bool Chosen = I == M->SelectedStage;
-		const float X = SW * .5f - 740*K + I * (W + Gap), FullH = H + 110*K;
-		const float Edge = Chosen ? 4*K : K;
-		StageRects.Emplace(FVector2D(X,Y), FVector2D(X+W,Y+FullH));
-		DrawRect(Chosen ? Gold : Grey, X-Edge, Y-Edge, W+2*Edge, FullH+2*Edge);
-		DrawRect(FLinearColor(.013f,.016f,.025f), X, Y, W, FullH);
-		if (UTexture2D* Vista = Panel(TEXT("Backdrops/") + FString(UTF8_TO_TCHAR(St.id))))
-		{
-			const float Ratio = W * Vista->GetSizeY() / (H * Vista->GetSizeX());
-			const float U = FMath::Min(1.f, Ratio), V = FMath::Min(1.f, 1.f / Ratio);
-			DrawTexture(Vista, X, Y, W, H, (1-U)*.5f, (1-V)*.5f, U, V);
-			if (!Chosen) DrawRect(WithA(Ink,.28f), X,Y,W,H);
-		}
-		TxtCenter(UTF8_TO_TCHAR(St.chapter), X+W*.5f, Y+H+15*K, Sans(), 21*K, Chosen ? Gold : ParchDim);
-		TxtCenter(UTF8_TO_TCHAR(St.title), X+W*.5f, Y+H+45*K, Serif(), 38*K, Parch);
-	}
-	TxtCenter(UTF8_TO_TCHAR(sf::Stages()[M->SelectedStage].goal), SW*.5f, Y+H+166*K, Sans(), 26*K, Parch);
-	TxtCenter(TEXT("Click a stage to begin     /     Arrows to select     /     Enter to begin     /     Esc to return"), SW*.5f, Y+H+262*K, Sans(), 21*K, Gold);
+ const float SW = Canvas->ClipX, SH = Canvas->ClipY;
+ const float K = FMath::Min(SW/1600.f,SH/900.f);
+ const float X0=(SW-1600*K)*.5f,Y0=(SH-900*K)*.5f;
+ const FLinearColor Night(.008f,.014f,.034f);
+ DrawRect(Night,0,0,SW,SH);
+ Tex(Panel(TEXT("Backdrops/World")),X0,Y0,1600*K,900*K);
+ FadeH(X0,Y0,590*K,145*K,Night,.94f,0.f);
+ Txt(TEXT("World Map"),X0+56*K,Y0+23*K,Serif(),66*K,Parch);
+ Hair(X0+52*K,Y0+109*K,325*K,.95f,0.f,Gold);
+ const FVector2D Pins[] = {{260,405},{825,224},{1325,412}};
+ const int32 Count = M->GetStageCount();
+ for (int32 I=0; I<Count; ++I)
+ {
+  const auto& St = sf::Stages()[I];
+  const bool Chosen=I==M->SelectedStage;
+  const float X=X0+Pins[I%3].X*K,Y=Y0+Pins[I%3].Y*K;
+  const FLinearColor Rim=Chosen ? Gold : ParchDim;
+  StageRects.Emplace(FVector2D(X-173*K,Y-144*K),FVector2D(X+173*K,Y+133*K));
+  DrawRect(Night,X-163*K,Y+38*K,326*K,83*K);
+  Hair(X-163*K,Y+38*K,326*K,.9f,.9f,Rim);
+  Hair(X-163*K,Y+120*K,326*K,.9f,.9f,Rim);
+  TxtCenter(UTF8_TO_TCHAR(St.chapter),X,Y+46*K,Sans(),21*K,Rim);
+  TxtCenter(UTF8_TO_TCHAR(St.title),X,Y+69*K,Serif(),38*K,Chosen ? Gold : Parch);
+  if (Chosen) Diamond(X,Y,39*K,WithA(Gold,.35f));
+  Diamond(X,Y,30*K,Night);
+  Diamond(X,Y,26*K,Rim);
+  Diamond(X,Y,21*K,Chosen ? Gold : Night);
+  TxtCenter(FString::FromInt(I+1),X,Y-16*K,Serif(),30*K,Chosen ? Night : Parch,false);
+ }
+ const float Base=Y0+694*K;
+ FadeV(X0,Base-67*K,1600*K,68*K,WithA(Night,0.f),WithA(Night,.94f));
+ DrawRect(WithA(Night,.94f),X0,Base,1600*K,206*K);
+ const auto& TargetStage=sf::Stages()[M->SelectedStage];
+ Txt(UTF8_TO_TCHAR(TargetStage.title),X0+56*K,Base+9*K,Serif(),49*K,Gold);
+ float LineY=Base+76*K;
+ for (const auto& Line : Wrap(UTF8_TO_TCHAR(TargetStage.goal),Sans(),24*K,925*K))
+ {
+  Txt(Line,X0+56*K,LineY,Sans(),24*K,Parch);
+  LineY += 30*K;
+ }
+ Txt(TEXT("Choose a destination with the mouse or arrow keys"),X0+56*K,Base+157*K,Sans(),20*K,ParchDim);
+ auto Button=[&](float At,const TCHAR* Name,const TCHAR* Key,bool Primary)
+ {
+  const float X=X0+At*K,Y=Base+48*K;
+  StageRects.Emplace(FVector2D(X,Y),FVector2D(X+224*K,Y+76*K));
+  DrawRect(Gold,X,Y,224*K,76*K);
+  DrawRect(Primary ? Gold : Night,X+2*K,Y+2*K,220*K,72*K);
+  TxtCenter(Name,X+112*K,Y+14*K,Serif(),38*K,Primary?Night:Parch,false);
+  TxtCenter(Key,X+112*K,Y+88*K,Sans(),20*K,ParchDim);
+ };
+ Button(1318,TEXT("Select"),TEXT("Enter"),true);
+ Button(1064,TEXT("Party Camp"),TEXT("Esc"),false);
 }
 
 void ASFHUD::DrawStory(ASFBattleManager* M)
@@ -1318,14 +1465,12 @@ void ASFHUD::DrawResults(ASFBattleManager* M)
 	if (R.bEnding)
 	{
 		Y += 20.f * s;
-		TxtCenter(TEXT("Thanks for playing the Splatfall demo."), CX, Y, Sf, 32.f * s, WithA(Parch, A));
+		TxtCenter(TEXT("The campaign is complete. Your party can revisit any chapter."), CX, Y, Sf, 32.f * s, WithA(Parch, A));
 	}
 	if (M->GetSceneAge() > .8f)
 	{
-		const FString Next = R.bEnding ? TEXT("Click or press Enter to return to the title")
-			: R.bVictory ? FString::Printf(TEXT("Click or press Enter for %s"), UTF8_TO_TCHAR(sf::Stages()[FMath::Min(M->GetStageIndex() + 1, M->GetStageCount() - 1)].chapter))
-						 : TEXT("Click or press Enter to try again");
-		const float Blink = .55f + .45f * FMath::Sin(HudTime * 3.f);
+		const FString Next = R.bVictory ? TEXT("Continue to Party Camp") : TEXT("Prepare to retry");
+  const float Blink = .55f + .45f * FMath::Sin(HudTime * 3.f);
 		TxtCenter(Next, CX, SH - 120.f * s, Sf, 30.f * s, WithA(Parch, Blink));
 	}
 }

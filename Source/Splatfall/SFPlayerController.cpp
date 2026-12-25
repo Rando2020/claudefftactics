@@ -190,7 +190,9 @@ void ASFPlayerController::PlayerTick(float DeltaTime)
 			if (const ASFHUD* Hud = Cast<ASFHUD>(GetHUD()))
 			{
 				const int32 Idx = GetMousePosition(MX, MY) ? Hud->StageHitAt(FVector2D(MX, MY)) : -1;
-				if (Idx >= 0 && Idx < Count) { M->SelectedStage = Idx; M->Advance(); }
+				if (Idx >= 0 && Idx < Count) M->SelectedStage = Idx;
+    else if (Idx == Count) M->Advance();
+    else if (Idx == Count+1) M->VisitCamp();
 			}
 		}
 		if (WasInputKeyJustPressed(EKeys::M)) M->ToggleMusic();

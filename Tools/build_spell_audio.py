@@ -25,7 +25,7 @@ GROUPS = {
 }
 
 
-def render(group, hz, beats, rank, seed):
+def render(group, hz, beats, rank, seed, spell=None):
     rng = np.random.default_rng(seed)
     cast = rank == 0
     soft = group in ("life", "light", "ward")
@@ -68,6 +68,8 @@ def render(group, hz, beats, rank, seed):
     else:
         # Dry leading edge, then a delayed pressure wave with speaker harmonics.
         weight = .37 if soft else 1
+        if rank == 3 and spell == "chain":
+            weight = .47
         air(0, 950, 8500, .009, .24*weight)
         bass = (87, 67, 49)[rank-1] * rng.uniform(.94, 1.06)
         tone(.012, 233, bass, .066+.026*rank, .75*weight, .002, .75)
@@ -121,9 +123,20 @@ def render(group, hz, beats, rank, seed):
                 air(at, 680, 7100, .039, .2*g)
                 for ratio in (1, 2.75, 4.31, 7.16):
                     tone(at, f*ratio*1.18, f*ratio, .106, .29*g, bite=1)
+        if rank == 3 and spell == "fireball":
+            air(.021, 90, 1250, .148, .54, .005)
+            tone(.026, 164, 54, .16, .56, .004, 1.2)
+        if rank == 3 and spell == "chain":
+            for delay, gain in ((0, .84), (.012, .39), (.075, .41), (.135, .34)):
+                air(delay, 1650, 8800, .007, gain, .0004)
+                tone(delay, 2350, 720, .012, gain*.47, .0004, 2.7)
         if group in ("fire", "stone", "ice", "volt"):
             for at in rng.uniform(.06, length*.74, 9+3*rank):
                 air(at, 970, 6400, rng.uniform(.002, .01), .082*(1-at/length))
+    if rank == 3:
+        # Carve a short breath before the aftershock; retain the pitched tail.
+        dip = np.clip((t-.058)/.017, 0, 1) * np.clip((.110-t)/.009, 0, 1)
+        out *= 1 - (.43 if soft else .83)*dip
     # Short diffuse reflections and soft saturation. Preserve level differences.
     dry = np.tanh(out*1.46) * np.clip(t/.001, 0, 1)
     wet = dry.copy()
@@ -151,7 +164,7 @@ def main():
             hz = base * 2**(((index*5)%11-5)/24)
             seed = int.from_bytes(name.encode(), "little")
             for rank, suffix in enumerate(("cast", "hit_1", "hit_2", "hit_3")):
-                bank[name, suffix] = render(group, hz, beats, rank, seed+rank)
+                bank[name, suffix] = render(group, hz, beats, rank, seed+rank, name)
     assert set(styles) == {k[0] for k in bank}
     assert len({s.tobytes() for s in bank.values()}) == len(styles)*4
     for (name, suffix), samples in bank.items():

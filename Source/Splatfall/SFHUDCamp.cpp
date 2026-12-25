@@ -47,7 +47,7 @@ void ASFHUD::DrawCamp(ASFBattleManager* M)
 		if (Img) DrawTexture(Img,L+X*S,T+Y*S,Wid*S,Tall*S,U/1672.f,V/941.f,UW/1672.f,VH/941.f, FLinearColor::White, BLEND_Translucent);
 	};
 	DrawRect(Navy,0,0,W,H);
-	UTexture2D* Backdrop = Panel(M->GetState() != ESFState::Camp ? TEXT("Camp/Glade") : TEXT("Camp/Twilight"));
+	UTexture2D* Backdrop = Panel(M->GetState() != ESFState::Camp ? TEXT("Camp/Glade") : TEXT("Camp/Scouting"));
 	Tex(Backdrop,L,T,1672*S,941*S);
 	UTexture2D* Trim = Panel(TEXT("Camp/Ornaments"));
 	auto IconAt = [&](int32 Cell,float X,float Y,float Size){
@@ -70,7 +70,7 @@ void ASFHUD::DrawCamp(ASFBattleManager* M)
 		Label(TEXT("CHAPTER  ")+Number,225,45,31,Brass,true);
 		Label(TEXT("Party Camp"),232,76,86,Cream,true);
 		IconAt(7,232,191,87);
-		const TCHAR* Rows[] = {TEXT("Party"),TEXT("Learn Abilities"),TEXT("Equipment"),TEXT("Inventory"),TEXT("Journal"),TEXT("Depart for Battle")};
+		const TCHAR* Rows[] = {TEXT("Party"),TEXT("Learn Abilities"),TEXT("Equipment"),TEXT("Inventory"),TEXT("Journal"),TEXT("World Map")};
 		for (int32 i=0;i<Menu::Rows;++i)
 		{
 			const float Y = i==Menu::Depart ? 685 : 262+62*i;
@@ -127,44 +127,44 @@ void ASFHUD::DrawCamp(ASFBattleManager* M)
 		Label(TEXT("Party Roster"),111,-1,70,Cream);
 		Label(FString::Printf(TEXT("%d allies"),C.Allies.Num()),1465,13,40,Cream);
 		Rule(29,70,1614); Rule(29,838,1614);
-		const int32 First = (C.Ally/3)*3, Count = FMath::Min(3,C.Allies.Num()-First);
+		const int32 First = (C.Ally/4)*4, Count = FMath::Min(4,C.Allies.Num()-First);
 		for (int32 i=First;i<First+Count;++i)
 		{
 			const sf::Unit& U = B.units[C.Allies[i]];
-			const float X=836-229*Count+458*(i-First)+22;
+			const float X=836-202*Count+404*(i-First)+10;
 			const bool Focus = i==C.Ally;
 			const FLinearColor Edge = Focus ? Brass : WithA(Brass,.65f);
-			if (Focus) Box(X-6,100,426,706,WithA(Brass,.21f));
-			Box(X,106,414,694,Edge);
-			Box(X+2,108,410,690,WithA(Navy,.98f));
+			if (Focus) Box(X-6,100,396,706,WithA(Brass,.21f));
+			Box(X,106,384,694,Edge);
+			Box(X+2,108,380,690,WithA(Navy,.98f));
 			const int32 Src = U.name=="Aldric" ? 176 : U.name=="Seren" ? 633 : U.name=="Lys" ? 1092 : -1;
-			if (Sheet && Src>=0) Art(Sheet,Src,110,408,433,X+2,108,410,436);
-			else Portrait(U.id,L+(X+2)*S,T+108*S,410*S,436*S);
-			Box(X,544,414,2,Edge);
-			Label(ToStr(U.name),X+207,548,54,Cream,true);
-			Label(ToStr(U.label),X+207,596,36,Cream,true);
-			Rule(X+20,640,374);
+			if (Sheet && Src>=0) Art(Sheet,Src,110,408,433,X+2,108,380,404);
+			else Portrait(U.id,L+(X+2)*S,T+108*S,380*S,404*S);
+			Box(X,512,384,2,Edge);
+			Label(ToStr(U.name),X+192,520,54,Cream,true);
+			Label(ToStr(U.label),X+192,578,36,Cream,true);
+			Rule(X+20,632,344);
 			for (int32 j=0;j<2;++j)
 			{
 				const float Y=650+41*j;
 				const int Value=j ? U.mp : U.hp, MaxValue=j ? U.mpMax : U.hpMax;
-				Label(j ? TEXT("MP") : TEXT("HP"),X+34,Y,33,Cream);
-				Label(FString::Printf(TEXT("%d/%d"),Value,MaxValue),X+137,Y,33,Cream,true);
-				Box(X+197,Y+11,190,19,Cream);
-				Bar(L+(X+199)*S,T+(Y+13)*S,186*S,15*S,float(Value)/FMath::Max(1,MaxValue),j?MpA:HpA,j?MpB:HpB);
+				Label(j ? TEXT("MP") : TEXT("HP"),X+20,Y,33,Cream);
+				Label(FString::Printf(TEXT("%d/%d"),Value,MaxValue),X+119,Y,33,Cream,true);
+				Box(X+175,Y+11,190,19,Cream);
+				Bar(L+(X+177)*S,T+(Y+13)*S,186*S,15*S,float(Value)/FMath::Max(1,MaxValue),j?MpA:HpA,j?MpB:HpB);
 			}
-			if (Focus) Highlight(X+2,741,410,57);
-			else Box(X+2,741,410,1,Edge);
-			Diamond(L+(X+126)*S,T+769*S,11*S,Brass);
-			Label(FString::Printf(TEXT("%d JP"),U.job.jp),X+217,747,38,Cream,true);
-			for (float Corner : {X,X+414}) for (float Y : {106.f,800.f})
+			if (Focus) Highlight(X+2,741,380,57);
+			else Box(X+2,741,380,1,Edge);
+			Label(FString::Printf(TEXT("Lv %d    %d EXP    %d JP"),U.job.level,U.job.exp,U.job.jp),X+192,744,29,Cream,true);
+   Bar(L+(X+32)*S,T+782*S,320*S,7*S,U.job.exp/100.f,GoldDeep,Gold);
+   for (float Corner : {X,X+384}) for (float Y : {106.f,800.f})
 			{
 				Diamond(L+Corner*S,T+Y*S,9*S,Edge);
 				Diamond(L+Corner*S,T+Y*S,4*S,Navy);
 			}
-			Hit(Menu::Card+i,X,106,414,694);
+			Hit(Menu::Card+i,X,106,384,694);
 		}
-		const TCHAR* Commands[] = {TEXT("Status"),TEXT("Equipment"),TEXT("Learn Abilities"),TEXT("Depart")};
+		const TCHAR* Commands[] = {TEXT("Status"),TEXT("Equipment"),TEXT("Learn Abilities"),TEXT("World Map")};
 		const float Edges[] = {38,271,566,928,1190};
 		const int32 Glyph[] = {8,2,1,5};
 		for (int32 i=0;i<Menu::Actions;++i)

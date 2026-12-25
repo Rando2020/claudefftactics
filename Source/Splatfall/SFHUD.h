@@ -48,7 +48,8 @@ private:
 	void Portrait(int32 UnitIdx, float X, float Y, float W, float H);
 
 	// panels
-	void DrawTimeline(ASFBattleManager* M, int32 Highlight);
+	void TurnBadge(int32 Rank, bool bAlly, bool bCurrent, float X, float Y, float Scale);
+ void DrawTimeline(ASFBattleManager* M, int32 Highlight);
 	void DrawUnitPanel(ASFBattleManager* M, int32 UnitIdx, float X, float Y, bool bMirror);
 	void DrawChevron(ASFBattleManager* M, float X0, float X1, float Y, float H);
 	void DrawHeight(ASFBattleManager* M);

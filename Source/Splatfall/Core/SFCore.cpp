@@ -414,6 +414,7 @@ bool Battle::CanEquip(const Unit& u, const Item& it)
 void Battle::RefreshStats(Unit& u)
 {
 	Stats t = u.base;
+ AddStats(t,u.job.growth,1);
 	if (u.job.passive=="steadfast") t.def+=2;
 	if (u.job.passive=="deepwell") { t.mp+=8; t.ma+=1; }
 	if (u.job.passive=="dawnstep") { t.move++; t.mdef++; }
@@ -2051,12 +2052,39 @@ ActionResult Battle::Perform(Unit& caster, const Resolved& ab, int tx, int tz)
 		}
 	}
 	if (ab.leap) FaceNearestFoe(caster);
-	// One reward per committed action, independent of hits, targets or terrain.
+	// A landed action awards one share of experience and JP regardless of target count.
+	const bool connected = std::any_of(res.hits.begin(), res.hits.end(), [](const Hit& hit) { return !hit.miss; });
+	const bool placedTerrain = id == "icewall" || id == "beacon" ||
+		((Battlefield(id) || ElementFX(id) != id) && !res.fields.empty());
+	if (caster.team == Team::Player && (connected || placedTerrain))
+	{
+		res.jpEarned = 10;
+		caster.job.jp += res.jpEarned;
+	}
+	if (caster.team == Team::Player && connected)
+	{
+		auto& job = caster.job;
+		res.expEarned = 10;
+		job.exp += res.expEarned;
+		if (job.exp >= 100)
+		{
+			job.exp -= 100;
+			++job.level;
+			res.leveled = true;
+			res.gains.hp = 3;
+			res.gains.mp = 1;
+			if (caster.cls=="mage" || caster.cls=="cleric" || caster.cls=="hexer") res.gains.ma = 1;
+			else res.gains.pa = 1;
+			AddStats(job.growth,res.gains,1);
+			RefreshStats(caster);
+			if (caster.alive) caster.hp = std::min(caster.hpMax,caster.hp+res.gains.hp);
+			caster.mp = std::min(caster.mpMax,caster.mp+res.gains.mp);
+		}
+	}
 	if (caster.team == Team::Player && ab.id != "attack")
 	{
 		if (!FocusCost(id) && (earned || caster.cls=="mage")) caster.focus=std::min(3,caster.focus+1);
-		res.jpEarned = 10;
-		caster.job.jp += res.jpEarned;
+		
 		if ((caster.cls == "mage" || caster.cls == "cleric" || caster.cls=="knight") && Linked(caster,ElementFX(ab.id)))
 		{
 			res.mpReturned = std::max(0,std::min({2, ab.mp, caster.mpMax - caster.mp}));

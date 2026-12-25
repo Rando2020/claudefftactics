@@ -411,7 +411,7 @@ void ASFBattleManager::CastLab()
 	if (Lab.NextLook==ESFLook::Studio && Id!=TEXT("fireball") && Id!=TEXT("frost"))
 		Lab.NextLook=ESFLook::Hybrid;
 	SpellFX.Look=Lab.Look=Lab.NextLook;
-	Lab.StudioPackages = Lab.Look==ESFLook::Studio ? SpellFX.StudioCast(Fx,TileSize) : 0;
+	Lab.StudioPackages = SpellFX.PrepareCastEffects(Fx,Id,TileSize);
 	if (Lab.Look==ESFLook::Studio && !Lab.StudioPackages) SpellFX.Look=ESFLook::Hybrid;
 	UE_LOG(LogTemp,Display,TEXT("FXLook %s %s %d"),SFLookName(SpellFX.Look),*Id,Fx.Lv);
 	SpellFX.RankSeal(Fx,Id);
@@ -490,7 +490,7 @@ void ASFBattleManager::CastLab()
 					bFieldsDirty = true;
 				}
 		WhiteTiles.Reset();
-	}) : SpellFX.Play(Fx,OnHit);
+	}) : Id == TEXT("downpour") ? RainOver(Fx,OnHit) : SpellFX.Play(Fx,OnHit);
 	if (Audio && !Lab.Auto) Audio->CastCue(Id, Job, Fx.Lv, Ability.leap || Ability.kind == sf::Kind::Phys || Ability.kind == sf::Kind::Thrown,
 		Ability.kind == sf::Kind::Heal || Ability.kind == sf::Kind::Buff, SpellFX.LastChargeSeconds());
 	Lab.Peak = Lab.Frames = Lab.StageFrame = 0;
@@ -627,7 +627,10 @@ void ASFBattleManager::TestCombatStorm()
 				return;
 			}
 			bActed = false;
-			BeginTarget("chain",1);
+			const int32 ChainRank = FParse::Param(FCommandLine::Get(), TEXT("RankThreeCombat")) ? 3 : 1;
+			Mage.job.learned["chain"] = ChainRank;
+			Mage.mp = Mage.mpMax;
+			BeginTarget("chain",ChainRank);
 			HoverTile(5,9);
 			const bool Relay = StormRoute == TArray<FIntPoint>{{5,9},{9,9},{9,7}};
 			Shot(TEXT("ChainAim.png"));
@@ -640,8 +643,8 @@ void ASFBattleManager::TestCombatStorm()
 					Shot(TEXT("ChainCharged.png"));
 					bool Pass = Frozen && Relay && StormRoute.IsEmpty();
 					for (int I=3; I<=5; ++I) Pass &= Battle.units[I].st.charged==2 && Battle.units[I].hp<150;
-					UE_LOG(LogTemp,Display,TEXT("StormCombat aim=%d frozen=%d relay=%d charged=%d/%d/%d passed=%d"),
-						Aim,Frozen,Relay,Battle.units[3].st.charged,Battle.units[4].st.charged,Battle.units[5].st.charged,Pass);
+					UE_LOG(LogTemp,Display,TEXT("StormCombat chainRank=%d aim=%d frozen=%d relay=%d charged=%d/%d/%d passed=%d"),
+						ChainRank,Aim,Frozen,Relay,Battle.units[3].st.charged,Battle.units[4].st.charged,Battle.units[5].st.charged,Pass);
 					After(.3f,[Pass] { FPlatformMisc::RequestExitWithStatus(false,Pass ? 0 : 1); });
 				});
 			});
@@ -753,7 +756,9 @@ void ASFBattleManager::TestCombatFireball()
 	for (auto& ActorRef : UnitActors) ActorRef->SetShown(true);
 	if (auto* Cam = CameraPawn()) Cam->FocusOn(TileTop(4,9));
 	const int32 Before = Battle.units[Active].mp;
-	BeginTarget("fireball",1);
+	const int32 FireRank = FParse::Param(FCommandLine::Get(), TEXT("RankThreeCombat")) ? 3 : 1;
+	Battle.units[Active].job.learned["fireball"] = FireRank;
+	BeginTarget("fireball",FireRank);
 	HoverTile(5,9);
 	const bool Aim = FireArea.Num() == 9 && FireNotches.Num() == 9 && Preview.Others == 2;
 	auto Shot = [](const TCHAR* File) {
@@ -761,10 +766,11 @@ void ASFBattleManager::TestCombatFireball()
 			FScreenshotRequest::RequestScreenshot(FString(File),false,false);
 	};
 	After(.85f,[this,Shot] { HoverTile(5,9); Shot(TEXT("Combat_Aim.png")); });
-	After(1.2f,[this,Before,Aim,Shot] {
+	After(1.2f,[this,Before,Aim,Shot,FireRank] {
 		HoverTile(5,9);
 		ClickTile(5,9);
-		const bool CastOK = Aim && bFireCasting && Battle.units[Active].mp == Before - 10;
+		UE_LOG(LogTemp,Display,TEXT("FireballCombat rank=%d spent=%d"),FireRank,Before-Battle.units[Active].mp);
+		const bool CastOK = Aim && bFireCasting && Battle.units[Active].mp == Before - sf::Abilities().at("fireball").levels[FireRank-1].mp;
 		After(.95f,[Shot] { Shot(TEXT("Combat_Flight.png")); });
 		After(1.20f,[Shot] { Shot(TEXT("Combat_Impact.png")); });
 		const auto Two = MakeShared<bool>(false);

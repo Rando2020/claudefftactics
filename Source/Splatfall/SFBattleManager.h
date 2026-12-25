@@ -47,6 +47,21 @@ struct FSFMenuEntry
 };
 
 // What the HUD shows between attacker and target before you confirm (Final Fantasy Tactics style).
+struct FSFRecipient
+{
+ int32 Unit = -1, Amount = 0, HpBefore = 0;
+ bool bHeal = false, bBuff = false, bMiss = false, bLanded = false, bCritical = false;
+ float ImpactAge = 0.f;
+
+ // The rules apply HP immediately. Let each displayed gauge follow its own hit.
+ float DisplayHp(int32 Current) const
+ {
+  if (!bLanded) return static_cast<float>(HpBefore);
+  return FMath::Lerp(static_cast<float>(HpBefore), static_cast<float>(Current),
+   FMath::SmoothStep(0.f, .42f, ImpactAge));
+ }
+};
+
 struct FSFPreview
 {
 	bool bValid = false;
@@ -56,6 +71,11 @@ struct FSFPreview
 	bool bHeal = false, bBuff = false;
 	int32 Others = 0; // more units caught in the area
 	FString Dir, Ability;
+ TArray<FSFRecipient> Recipients;
+ bool bCommitted = false;
+ int32 ExpEarned = 0, JpEarned = 0, PreviousExp = 0, PreviousLevel = 1;
+ float RewardAge = 0.f;
+ FString LevelGains;
 };
 
 // What walking to the hovered tile will cost: fire on the way, a slide across ice.
@@ -207,6 +227,8 @@ public:
 	void SkipScene(); // Esc: skip the rest of a story beat
 	const sf::Stage& GetStage() const;
 	int32 SelectedStage = 0;
+ void OpenMap();
+ void VisitCamp();
 	int32 GetStageIndex() const { return StageIndex; }
 	int32 GetStageCount() const;
 	bool StoryIsOutro() const { return bOutro; }
@@ -288,7 +310,7 @@ public:
 	void StatusClick(int32 Code);
 	void StatusConfirm();
 	void StatusCancel();
-	const FSFPreview& GetPreview() const { return Preview; }
+	const FSFPreview& GetPreview() const { return Intent.bValid ? Intent : Preview; }
 	const FSFMovePreview& GetMovePreview() const { return MovePreview; }
 	// short description of the splat terrain on a tile ("Burning, 4 turns"), empty if none; Color gets its tint
 	FString FieldLabel(int32 X, int32 Z, FLinearColor& Color) const;
@@ -403,8 +425,10 @@ private:
 	sf::PartyGear Gear;
 	int32 FacingIdx = 0;
 	bool bFacingChosen = false;
-	FSFPreview Preview;
-	FSFMovePreview MovePreview;
+	FSFPreview Preview, Intent;
+ float ImpactReadTime = 0.f;
+ void FillForecast(FSFPreview& Out, const sf::Unit& Caster, const sf::Resolved& Skill, int32 X, int32 Z, const std::vector<int>& Affected);
+		FSFMovePreview MovePreview;
 	int32 StageIndex = 0;
 	bool bOutro = false;
 	int32 StoryIdx = 0;
@@ -419,8 +443,8 @@ private:
 	void BuildRidge(UMaterialInterface* Mat);
 	void TickRidge(float Dt);
 	void RidgeBurst(int32 X, int32 Z, bool bSteam);
-	float RidgeYaw = 999.f, ShowerTimer = 0.f;
-	FRandomStream RidgeRain;
+	float RidgeYaw = 999.f, ShowerAge = 0.f;
+	TArray<FVector3f> ShowerCells;
 	int32 BurstBudget = 4;
 	bool bRidgeDirty = true;
 	TArray<FVector3f> FieldWaves;

@@ -67,7 +67,7 @@ void ASFUnitActor::Setup(const sf::Unit& U, float InHeight)
 
 	// 0) the character in 3D, or its own drawing, rigged
 	const bool bPainted = FParse::Param(FCommandLine::Get(), TEXT("SFPainted")); // everyone as drawings, to compare
-	Solid = bPainted ? nullptr : FSFModelData::Get(U.cls);
+	Solid = bPainted ? nullptr : FSFModelData::Get(U.name=="Grub" && U.cls=="goblin" ? std::string("grub") : U.cls);
 	Rig = Solid ? nullptr : FSFPuppetData::Get(U.cls);
 	if ((Solid || Rig) && Plane)
 	{
@@ -170,8 +170,9 @@ void ASFUnitActor::SetupPuppet(const sf::Unit& U)
 	Phase = U.id * 1.37f;
 	if (Solid)
 	{
-		CmPerPx = ModelCm / FMath::Max(.1f, Solid->Tall); // a metre of the model
-		SpriteTop = ModelCm * CardStretch - 28.f;
+		const float CastCm = U.cls=="goblin" ? 128.f : U.cls=="brute" ? 192.f : ModelCm;
+  CmPerPx = CastCm / FMath::Max(.1f, Solid->Tall); // a metre of the model
+		SpriteTop = CastCm * CardStretch - 28.f;
 		SampleModel(ESFAct::Idle, Phase, Bones);
 	}
 	else

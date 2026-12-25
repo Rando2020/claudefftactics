@@ -362,14 +362,14 @@ namespace SFMaterials
 static const TCHAR* SplatPackage = TEXT("/Game/Splatfall/Materials/M_SpellFacet1");
 static const TCHAR* SplatObject = TEXT("/Game/Splatfall/Materials/M_SpellFacet1.M_SpellFacet1");
 static TWeakObjectPtr<UMaterialInterface> Cached;
-static const TCHAR* TilePackage = TEXT("/Game/Splatfall/Materials/M_PaintedTile6");
-static const TCHAR* TileObject = TEXT("/Game/Splatfall/Materials/M_PaintedTile6.M_PaintedTile6");
+static const TCHAR* TilePackage = TEXT("/Game/Splatfall/Materials/M_PaintedTile7");
+static const TCHAR* TileObject = TEXT("/Game/Splatfall/Materials/M_PaintedTile7.M_PaintedTile7");
 static TWeakObjectPtr<UMaterialInterface> CachedTile;
 static const TCHAR* GlowPackage = TEXT("/Game/Splatfall/Materials/M_TileHighlight2");
 static const TCHAR* GlowObject = TEXT("/Game/Splatfall/Materials/M_TileHighlight2.M_TileHighlight2");
 static TWeakObjectPtr<UMaterialInterface> CachedGlow;
-static const TCHAR* FieldPackage = TEXT("/Game/Splatfall/Materials/M_TileField7");
-static const TCHAR* FieldObject = TEXT("/Game/Splatfall/Materials/M_TileField7.M_TileField7");
+static const TCHAR* FieldPackage = TEXT("/Game/Splatfall/Materials/M_TileField8");
+static const TCHAR* FieldObject = TEXT("/Game/Splatfall/Materials/M_TileField8.M_TileField8");
 static TWeakObjectPtr<UMaterialInterface> CachedField;
 static const TCHAR* PuppetPackage = TEXT("/Game/Splatfall/Materials/M_Puppet3");
 static const TCHAR* PuppetObject = TEXT("/Game/Splatfall/Materials/M_Puppet3.M_Puppet3");
@@ -574,9 +574,30 @@ if (up > 0.5)
 	float3 painted = Texture2DSample(TopTex, TopTexSampler, tileUV).rgb;
 	if (Water > 0.5)
 	{
-		float ripple = P.vn(float2(uv.x * 2.5 + Time * 0.25, uv.y * 7.0 - Time * 0.6)) * 0.6 + P.vn(uv * 5.0 - Time * 0.3) * 0.4;
-		col = lerp(TopDark.rgb, TopLight.rgb, smoothstep(0.35, 0.8, ripple));
-		col = lerp(col, painted * (0.72 + ripple * 0.58), TopTexMix * 0.68);
+		// World-space current crosses tile boundaries. Only solid neighbours generate foam.
+		float4 shore = floor(frac(Banks / float4(2,4,8,16))*2.);
+		float2 localUV = frac(uv + HalfBoard);
+		float4 edgeD = float4(localUV.x,1-localUV.x,localUV.y,1-localUV.y) + 2*(1-shore);
+		float bank = min(min(edgeD.x,edgeD.y),min(edgeD.z,edgeD.w));
+		float2 current = uv + float2(-.10,.055)*Time;
+		float2 drift = float2(P.vn(current*2.2),P.vn(current.yx*3.1+Time*.19))-.5;
+		float2 bent = uv + drift*.24;
+		float shallow = 1-smoothstep(.02,.39,bank+.075*drift.x);
+		float pool = P.vn(bent*1.35+Time*.035);
+		float3 lagoon = lerp(float3(.014,.081,.17),float3(.032,.32,.39),pool);
+		lagoon = lerp(lagoon,float3(.095,.52,.47),shallow*.87);
+		col = lerp(lagoon,painted*.67,TopTexMix*.23);
+		float gap = P.vor(bent*3.2 + drift*.28 + float2(.09,-.12)*Time).y;
+		float lace = 1-smoothstep(.008,.060,gap);
+		col += float3(.065,.205,.16)*lace*(.19+.68*pool+.36*shallow);
+		// Broken sky bands and sharp moving sun catches.
+		float sky=P.vn(bent*float2(3.4,14)+float2(-.55,.73)*Time);
+		float catchLight=smoothstep(.69,.82,sky)*smoothstep(.39,.73,pool);
+		col += float3(.19,.39,.49)*(smoothstep(.48,.69,sky)*.36+catchLight*1.85);
+		float wash=bank+.026*sin(Time*2.7+pool*13)+.045*drift.y;
+		float foam=1-smoothstep(.012,.078,wash);
+		foam+=.57*(1-smoothstep(.0,.026,abs(wash-.115)))*smoothstep(.29,.68,sky);
+		col=lerp(col,float3(.69,1.04,1.05),saturate(foam)*.86);
 		if (OutletMask > 0.5)
 		{
 			float4 dist = HalfBoard + float4(uv.x,-uv.x,uv.y,-uv.y) + (1.0-faces)*10.0;
@@ -585,9 +606,7 @@ if (up > 0.5)
 			float curl = 1.0-smoothstep(0.015,0.05+0.15*froth,lipDist);
 			col = lerp(col,float3(.73,.96,1.0),curl*(.42+.5*froth));
 		}
-		float caustic = abs(P.vn(uv * 3.5 + Time * 0.17) - 0.51);
-		col += float3(0.045, 0.095, 0.085) * (1.0 - smoothstep(0.0, 0.038, caustic));
-		col += smoothstep(0.82, 0.9, P.vn(float2(uv.x * 6.0 - Time * 0.4, uv.y * 14.0 + Time * 0.9))) * 0.25;
+
 	}
 	else
 	{
@@ -722,6 +741,11 @@ static UMaterial* BuildPaintedTile(UObject* Outer, FName Name, EObjectFlags Flag
 			Index->SetIntPropertyValue(Index->ContainerPtrToValuePtr<void>(Outlet), static_cast<int64>(1));
 	}
 	AddIn(TEXT("OutletMask"), Outlet ? Outlet : Scalar(TEXT("OutletFallback"), 0.f));
+	auto* BankData = AddExprOfClass(M, TEXT("/Script/Engine.MaterialExpressionPerInstanceCustomData"));
+	if (BankData)
+		if (auto* Index = CastField<FNumericProperty>(BankData->GetClass()->FindPropertyByName(TEXT("DataIndex"))))
+			Index->SetIntPropertyValue(Index->ContainerPtrToValuePtr<void>(BankData), static_cast<int64>(2));
+	AddIn(TEXT("Banks"), BankData ? BankData : Scalar(TEXT("BankFallback"), 0.f));
 	AddIn(TEXT("HalfBoard"), Scalar(TEXT("HalfBoard"), 6.f));
 	AddIn(TEXT("TopLight"), Vec(TEXT("TopLight"), FLinearColor(.3f, .55f, .12f)));
 	AddIn(TEXT("TopDark"), Vec(TEXT("TopDark"), FLinearColor(.1f, .25f, .05f)));
@@ -837,6 +861,20 @@ static UMaterial* BuildHighlight(UObject* Outer, FName Name, EObjectFlags Flags)
 static const TCHAR* FieldHLSL = TEXT(R"HLSL(
 // UV.y follows free-fall time down a curved curtain. Freeze by
 // removing the moving section, leaving the underlying frozen cliff.
+if (Kind > 11.5)
+{
+	float2 p=RidgeUV*2-1;
+	float ink;
+	if (Facet.r<.25)
+		ink=(1-smoothstep(.06,.93,abs(p.x)))*(1-smoothstep(.16,1.,abs(p.y)));
+	else if (Facet.r<.75)
+	{
+		float2 arc=float2(abs(p.x)-.13-.68*Facet.g,p.y-.66+3.1*Facet.g*(1-Facet.g));
+		ink=1-smoothstep(.05,.35,length(arc*float2(1.6,.8)));
+	}
+	else ink=1-smoothstep(.035,.22,abs(length(p)-.76));
+	return float4(lerp(float3(.29,.76,1.36),float3(1.15,1.82,2.1),ink),ink*Facet.a);
+}
 if (Kind > 10.5)
 {
 	float2 q = RidgeUV;
@@ -851,6 +889,8 @@ if (Kind > 10.5)
 	float3 ink = lerp(float3(.028,.22,.35),float3(.79,1.14,1.3),white);
 	return float4(ink,fringe*density*(.9-.38*broken));
 }
+)HLSL")
+TEXT(R"HLSL(
 // The same material also shades the two procedural detail sections.
 // Their vertex channels hold normalised height and facet illumination.
 // Painted plants and timed sprites are batched into separate mesh sections.
@@ -870,9 +910,14 @@ if (Kind > 4.5)
 	{
 		float2 p=st*2-1;
 		float speckle=sin(WP.x*.13+sin(WP.y*.15))+sin(WP.y*.19);
-		float puddle=1-smoothstep(.64,1.03,length(p)+speckle*.085);
-		float glimmer=pow(saturate(cos(WP.x*.045+WP.y*.19+Time*1.9+speckle)),16.);
-		return float4(float3(.025,.135,.20)+float3(.19,.30,.34)*glimmer,puddle*.69);
+		float rim=length(p)+speckle*.084;
+		float puddle=1-smoothstep(.71,.99,rim);
+		float band=WP.x*.043+WP.y*.21+Time*1.6+speckle;
+		float glimmer=pow(saturate(cos(band)),14.);
+		float glint=glimmer*smoothstep(.24,.87,sin(WP.x*.109-Time));
+		float3 reflection=lerp(float3(.013,.064,.12),float3(.08,.35,.46),.5+.5*sin(band*.36));
+		reflection+=float3(.38,.69,.77)*(glint+.44*smoothstep(.72,.86,rim));
+		return float4(reflection,puddle*.65);
 	}
 	float f=floor(frac(Time*(Kind<6.5 ? .91 : Kind<7.5 ? .66 : 1.21)+seed)*64.);
 	float2 page=(float2(fmod(f,8.),floor(f/8.))+clamp(st,.012,.988))*.125;
@@ -888,17 +933,30 @@ if (Kind > 2.5)
 	float3 marks = Texture2DSample(RidgeSheet,RidgeSheetSampler,cutUV-float2(0,Kind<3.5 ? Time*.38 : 0)).rgb;
 	if (Kind < 3.5)
 	{
-		float3 core = lerp(float3(3.6,1.8,.19),float3(2.7,.29,.015),smoothstep(.02,.55,h));
-		float3 tongue = lerp(core,float3(1.22,.045,.005),smoothstep(.45,1.0,h));
-		float filament = smoothstep(.18,.65,marks.r);
-		return float4(tongue*(.68+.29*faceShade+.5*filament),(.95-.49*h*h)*smoothstep(.02,.28,marks.r+.21*(1-h)));
+		// Two scrolling scales carve a tapered silhouette and glowing inner curls.
+		float t=Time*(4.1+Facet.b*1.9)+Facet.b*39;
+		float x=faceShade*2-1;
+		float wave=sin(8*h-t)+.42*sin(17*h-t*1.67);
+		float curl=x+.23*wave*h+.09*sin(6*x-11*h+t);
+		float fuel=.76-.9*h+.14*sin(7*curl+9*h-t)+.13*(marks.r-.5);
+		float body=fuel-abs(curl)*.94;
+		float soft=smoothstep(-.31,.04,body);
+		float hot=smoothstep(.04,.13,body);
+		float heart=smoothstep(.26,.39,body);
+		float3 fire=lerp(float3(1.65,.055,.008),float3(3.4,.6,.018),hot);
+		fire=lerp(fire,float3(4.1,2.39,.36),heart);
+		float ember=1-smoothstep(.015,.072,length(float2(x-.37*sin(t+h*5),h-frac(t*.21))));
+		float veil=(1-smoothstep(.77,1.,abs(x)))*(1-smoothstep(.81,1.,h));
+		float alpha=.23*soft+.63*smoothstep(-.025,.04,body);
+		return float4(fire+ember*float3(2,1,.08),veil*max(alpha,ember*.93));
 	}
 	float3 shard = lerp(float3(.025,.19,.34),float3(.32,.87,1.04),h*.43+faceShade*.57);
 	float sheen = smoothstep(.81,1.0,h) + .43*pow(faceShade,6.0);
 	float fissure = smoothstep(.45,.84,marks.g);
 	return float4(shard + float3(.64,.97,1.2)*(sheen+.66*fissure),.89);
 }
-#define SFH(p) frac(sin(dot(p, float2(127.1, 311.7))) * 43758.5453)
+)HLSL")
+TEXT(R"HLSL(#define SFH(p) frac(sin(dot(p, float2(127.1, 311.7))) * 43758.5453)
 #define SFN(p) lerp(lerp(SFH(floor(p)), SFH(floor(p) + float2(1, 0)), smoothstep(0.0, 1.0, frac(p).x)), lerp(SFH(floor(p) + float2(0, 1)), SFH(floor(p) + float2(1, 1)), smoothstep(0.0, 1.0, frac(p).x)), smoothstep(0.0, 1.0, frac(p).y))
 float2 w = WP.xy / 100.0;
 float2 l = (w - float2(CX, CY)) / TileM + 0.5;
@@ -1642,7 +1700,7 @@ void EnsureAssets()
 	{
 		UPackage* Pkg = CreatePackage(TilePackage);
 		Pkg->FullyLoad();
-		UMaterial* M = BuildPaintedTile(Pkg, TEXT("M_PaintedTile6"), RF_Public | RF_Standalone);
+		UMaterial* M = BuildPaintedTile(Pkg, TEXT("M_PaintedTile7"), RF_Public | RF_Standalone);
 		SaveAsset(Pkg, M);
 	}
 	if (!LoadObject<UMaterialInterface>(nullptr, GlowObject, nullptr, LOAD_NoWarn | LOAD_Quiet))
@@ -1656,7 +1714,7 @@ void EnsureAssets()
 	{
 		UPackage* Pkg = CreatePackage(FieldPackage);
 		Pkg->FullyLoad();
-		UMaterial* M = BuildField(Pkg, TEXT("M_TileField7"), RF_Public | RF_Standalone);
+		UMaterial* M = BuildField(Pkg, TEXT("M_TileField8"), RF_Public | RF_Standalone);
 		SaveAsset(Pkg, M);
 	}
 	if (!LoadObject<UMaterialInterface>(nullptr, PuppetObject, nullptr, LOAD_NoWarn | LOAD_Quiet))
