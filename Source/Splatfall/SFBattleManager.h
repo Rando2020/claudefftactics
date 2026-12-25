@@ -16,7 +16,7 @@ class UPointLightComponent;
 class UProceduralMeshComponent;
 class USFSplatComponent;
 class USFAudioComponent;
-class USpellTrajectoryComponent;
+class UTacticalTrajectoryComponent;
 class APostProcessVolume;
 
 UENUM(BlueprintType)
@@ -200,7 +200,7 @@ public:
 
 	// Draws the flight of the spell being aimed. Only Fireball has a path so far.
 	UPROPERTY(VisibleAnywhere, Category = "Splatfall|FX")
-	TObjectPtr<USpellTrajectoryComponent> Aim;
+	TObjectPtr<UTacticalTrajectoryComponent> Aim;
 
 	void ToggleMusic();
 

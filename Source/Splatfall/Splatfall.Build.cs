@@ -5,7 +5,8 @@ public class Splatfall : ModuleRules
 	public Splatfall(ReadOnlyTargetRules Target) : base(Target)
 	{
 		PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
-		PublicDependencyModuleNames.AddRange(new string[] { "Core", "CoreUObject", "Engine", "InputCore", "RenderCore", "RHI", "AssetRegistry", "UMG", "Slate", "SlateCore", "Niagara", "ImageCore", "ProceduralMeshComponent" });
+		PublicDependencyModuleNames.AddRange(new string[] { "Core", "CoreUObject", "Engine", "InputCore", "RenderCore", "RHI", "AssetRegistry", "UMG", "Slate", "SlateCore", "Niagara", "ImageCore", "ProceduralMeshComponent",
+			"GameplayAbilities", "GameplayTags", "GameplayTasks", "MetasoundEngine", "AIModule", "NavigationSystem" });
 		// The rules in Core/ are plain C++17 and are also built by Tests/ outside the engine.
 		PublicIncludePaths.Add(ModuleDirectory);
 		foreach (string Folder in new [] { "Flora", "Camp", "CutIns", "Backdrops", "Portraits", "Portraits_full", "Icons", "Figures", "Puppets", "Models", "Fonts", "Concepts" })

@@ -3,11 +3,10 @@
 #include "CoreMinimal.h"
 #include "Components/SceneComponent.h"
 #include "Core/SFTrajectory.h"
-#include "SpellTrajectoryComponent.generated.h"
+#include "TacticalTrajectoryComponent.generated.h"
 
 class UInstancedStaticMeshComponent;
 class UMaterialInstanceDynamic;
-class USoundBase;
 class USplineComponent;
 class UStaticMesh;
 class UStaticMeshComponent;
@@ -96,17 +95,21 @@ struct FSpellImpact
 };
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FSpellLanded, const FSpellImpact&, Impact);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FSpellAimed, const FSpellImpact&, Impact, float, PathLength);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE(FSpellAimCleared);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FSpellLaunched, FVector, From);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FSpellBounced, FVector, Location, int32, BounceNumber);
 
 // Aims a spell: solves its path once, draws it with a ring on the tiles it will hit, and replays that same path on launch.
 // It needs only a board description, so it works in any level. It decides nothing about damage; listen to OnLanded.
+// Sounds and Niagara effects belong to USpellFXComponent, which listens to these events.
 UCLASS(ClassGroup = (Splatfall), meta = (BlueprintSpawnableComponent))
-class SPLATFALL_API USpellTrajectoryComponent : public USceneComponent
+class SPLATFALL_API UTacticalTrajectoryComponent : public USceneComponent
 {
 	GENERATED_BODY()
 
 public:
-	USpellTrajectoryComponent();
+	UTacticalTrajectoryComponent();
 	virtual void EndPlay(const EEndPlayReason::Type Reason) override;
 	virtual void TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction) override;
 
@@ -134,6 +137,21 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Splatfall|Spell")
 	USplineComponent* GetSpline() const { return Spline; }
 
+	UFUNCTION(BlueprintPure, Category = "Splatfall|Spell")
+	TArray<FVector> GetPathPoints() const;
+	// From the centre to the outer edge of the blast, in cm.
+	UFUNCTION(BlueprintPure, Category = "Splatfall|Spell")
+	float BlastRadiusCm() const { return (FMath::Max(BlastRadius, 0) + .5f) * Board.TileSize; }
+	// Hides the plain dots until the next aim, for a caller that draws the path itself.
+	UFUNCTION(BlueprintCallable, Category = "Splatfall|Spell")
+	void ShowDots(bool bShow);
+
+	UPROPERTY(BlueprintAssignable, Category = "Splatfall|Spell")
+	FSpellAimed OnAimed;
+	UPROPERTY(BlueprintAssignable, Category = "Splatfall|Spell")
+	FSpellAimCleared OnCleared;
+	UPROPERTY(BlueprintAssignable, Category = "Splatfall|Spell")
+	FSpellLaunched OnLaunched;
 	UPROPERTY(BlueprintAssignable, Category = "Splatfall|Spell")
 	FSpellLanded OnLanded;
 	UPROPERTY(BlueprintAssignable, Category = "Splatfall|Spell")
@@ -170,20 +188,6 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Look", meta = (ClampMin = "1"))
 	float DotSize = 9.f;
 
-	// Optional sounds. A MetaSound with matching inputs receives ElementIndex, ImpactForce and ChargePitch.
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Sound")
-	TObjectPtr<USoundBase> LaunchSound;
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Sound")
-	TObjectPtr<USoundBase> BounceSound;
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Sound")
-	TObjectPtr<USoundBase> ImpactSound;
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Sound")
-	int32 ElementIndex = 0;
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Sound", meta = (ClampMin = "0"))
-	float ImpactForce = 1.f;
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Sound", meta = (ClampMin = "0.1"))
-	float ChargePitch = 1.f;
-
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Debug")
 	bool bShowDebug = false;
 
@@ -195,7 +199,6 @@ private:
 	void DrawPath();
 	void DrawRing();
 	void DrawDebug() const;
-	void PlayCue(USoundBase* Sound, const FVector& Where) const;
 
 	FSpellBoard Board;
 	TArray<FSpellBody> Bodies;

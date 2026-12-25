@@ -19,6 +19,14 @@
 			"Enabled": true
 		},
 		{
+			"Name": "GameplayAbilities",
+			"Enabled": true
+		},
+		{
+			"Name": "Metasound",
+			"Enabled": true
+		},
+		{
 			"Name": "Interchange",
 			"Enabled": true,
 			"SupportedTargetPlatforms": [

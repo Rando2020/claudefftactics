@@ -1,6 +1,5 @@
-#include "SpellTrajectoryComponent.h"
+#include "TacticalTrajectoryComponent.h"
 
-#include "Components/AudioComponent.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Components/SplineComponent.h"
 #include "Components/StaticMeshComponent.h"
@@ -8,13 +7,11 @@
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
 #include "GameFramework/Actor.h"
-#include "Kismet/GameplayStatics.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "SFSplatComponent.h"
-#include "Sound/SoundBase.h"
 #include "UObject/ConstructorHelpers.h"
 
-USpellTrajectoryComponent::USpellTrajectoryComponent()
+UTacticalTrajectoryComponent::UTacticalTrajectoryComponent()
 {
 	PrimaryComponentTick.bCanEverTick = true;
 	static ConstructorHelpers::FObjectFinder<UStaticMesh> SphereF(TEXT("/Engine/BasicShapes/Sphere.Sphere"));
@@ -23,7 +20,7 @@ USpellTrajectoryComponent::USpellTrajectoryComponent()
 	PlaneMesh = PlaneF.Object;
 }
 
-void USpellTrajectoryComponent::EndPlay(const EEndPlayReason::Type Reason)
+void UTacticalTrajectoryComponent::EndPlay(const EEndPlayReason::Type Reason)
 {
 	bFlying = false;
 	Clear();
@@ -31,7 +28,7 @@ void USpellTrajectoryComponent::EndPlay(const EEndPlayReason::Type Reason)
 }
 
 // ------------------------------------------------------------------ board
-sf::ShotGrid USpellTrajectoryComponent::Grid() const
+sf::ShotGrid UTacticalTrajectoryComponent::Grid() const
 {
 	sf::ShotGrid G;
 	if (!Board.IsUsable()) return G;
@@ -45,15 +42,15 @@ sf::ShotGrid USpellTrajectoryComponent::Grid() const
 	return G;
 }
 
-sf::V3 USpellTrajectoryComponent::ToBoard(const FVector& World) const
+sf::V3 UTacticalTrajectoryComponent::ToBoard(const FVector& World) const
 {
 	const FVector P = World - Board.Origin;
 	return {P.X, P.Y, P.Z};
 }
 
-FVector USpellTrajectoryComponent::ToWorld(const sf::V3& P) const { return Board.Origin + FVector(P.x, P.y, P.z); }
+FVector UTacticalTrajectoryComponent::ToWorld(const sf::V3& P) const { return Board.Origin + FVector(P.x, P.y, P.z); }
 
-void USpellTrajectoryComponent::SetBoard(const FSpellBoard& InBoard)
+void UTacticalTrajectoryComponent::SetBoard(const FSpellBoard& InBoard)
 {
 	if (bFlying) return;
 	Clear();
@@ -61,10 +58,10 @@ void USpellTrajectoryComponent::SetBoard(const FSpellBoard& InBoard)
 	if (!Board.IsUsable()) Board = FSpellBoard();
 }
 
-void USpellTrajectoryComponent::SetBodies(const TArray<FSpellBody>& InBodies) { Bodies = InBodies; }
+void UTacticalTrajectoryComponent::SetBodies(const TArray<FSpellBody>& InBodies) { Bodies = InBodies; }
 
 // ------------------------------------------------------------------ aiming
-bool USpellTrajectoryComponent::AimAt(FVector From, FVector To)
+bool UTacticalTrajectoryComponent::AimAt(FVector From, FVector To)
 {
 	if (bFlying) return false;
 	Clear();
@@ -92,10 +89,14 @@ bool USpellTrajectoryComponent::AimAt(FVector From, FVector To)
 		DrawPath();
 		DrawRing();
 	}
+	double Length = 0.;
+	for (size_t I = 1; I < Solved.points.size(); ++I) Length += FVector::Dist(ToWorld(Solved.points[I - 1]), ToWorld(Solved.points[I]));
+	const FSpellImpact Aimed = Impact;
+	OnAimed.Broadcast(Aimed, float(Length));
 	return true;
 }
 
-void USpellTrajectoryComponent::ShowArc(FVector From, FVector To, float Rise, float Seconds)
+void UTacticalTrajectoryComponent::ShowArc(FVector From, FVector To, float Rise, float Seconds)
 {
 	if (bFlying || (bArcShown && ArcFrom.Equals(From, .1) && ArcTo.Equals(To, .1))) return;
 	Clear();
@@ -114,9 +115,10 @@ void USpellTrajectoryComponent::ShowArc(FVector From, FVector To, float Rise, fl
 	if (EnsureVisuals()) DrawPath();
 }
 
-void USpellTrajectoryComponent::Clear()
+void UTacticalTrajectoryComponent::Clear()
 {
 	if (bFlying) return;
+	const bool bHadPath = Solved.Valid();
 	Solved = sf::ShotPath();
 	Impact = FSpellImpact();
 	bArcShown = false;
@@ -124,9 +126,23 @@ void USpellTrajectoryComponent::Clear()
 	if (IsValid(Ring)) Ring->ClearInstances();
 	if (IsValid(Spline)) Spline->ClearSplinePoints(true);
 	if (IsValid(Projectile)) Projectile->SetVisibility(false);
+	if (bHadPath) OnCleared.Broadcast();
 }
 
-bool USpellTrajectoryComponent::Launch()
+TArray<FVector> UTacticalTrajectoryComponent::GetPathPoints() const
+{
+	TArray<FVector> Points;
+	Points.Reserve(int32(Solved.points.size()));
+	for (const sf::V3& P : Solved.points) Points.Add(ToWorld(P));
+	return Points;
+}
+
+void UTacticalTrajectoryComponent::ShowDots(bool bShow)
+{
+	if (IsValid(Dots)) Dots->SetVisibility(bShow);
+}
+
+bool UTacticalTrajectoryComponent::Launch()
 {
 	if (bFlying || bArcShown || !Solved.Valid()) return false;
 	Playback = sf::ShotPlayback();
@@ -137,12 +153,12 @@ bool USpellTrajectoryComponent::Launch()
 		Projectile->SetWorldLocation(Start);
 		Projectile->SetVisibility(true);
 	}
-	PlayCue(LaunchSound, Start);
+	OnLaunched.Broadcast(Start);
 	return true;
 }
 
 // ------------------------------------------------------------------ drawing
-bool USpellTrajectoryComponent::EnsureVisuals()
+bool UTacticalTrajectoryComponent::EnsureVisuals()
 {
 	if (IsValid(Dots) && IsValid(Ring) && IsValid(Spline) && IsValid(Projectile)) return true;
 	AActor* Holder = GetOwner();
@@ -180,12 +196,10 @@ bool USpellTrajectoryComponent::EnsureVisuals()
 	return true;
 }
 
-void USpellTrajectoryComponent::DrawPath()
+void UTacticalTrajectoryComponent::DrawPath()
 {
-	TArray<FVector> Points;
 	// Bounces must stay sharp, so the spline is made of straight segments between the solved points.
-	Points.Reserve(int32(Solved.points.size()));
-	for (const sf::V3& P : Solved.points) Points.Add(ToWorld(P));
+	const TArray<FVector> Points = GetPathPoints();
 	Spline->SetSplinePoints(Points, ESplineCoordinateSpace::World, false);
 	for (int32 I = 0; I < Points.Num(); ++I) Spline->SetSplinePointType(I, ESplinePointType::Linear, false);
 	Spline->UpdateSpline();
@@ -207,6 +221,7 @@ void USpellTrajectoryComponent::DrawPath()
 	for (int32 B : Solved.bounces)
 		if (Points.IsValidIndex(B)) Marks.Emplace(FQuat::Identity, Points[B], Scale * 2.2);
 	Dots->AddInstances(Marks, false, true);
+	ShowDots(true);
 	if (DotLook)
 	{
 		DotLook->SetVectorParameterValue(TEXT("PrimaryColor"), SecondaryColor);
@@ -214,7 +229,7 @@ void USpellTrajectoryComponent::DrawPath()
 	}
 }
 
-void USpellTrajectoryComponent::DrawRing()
+void UTacticalTrajectoryComponent::DrawRing()
 {
 	const sf::ShotGrid G = Grid();
 	if (!G.top || !G.Has(Impact.Tile.X, Impact.Tile.Y)) return;
@@ -227,10 +242,10 @@ void USpellTrajectoryComponent::DrawRing()
 	RingLook->SetVectorParameterValue(TEXT("SecondaryColor"), SecondaryColor);
 	RingLook->SetVectorParameterValue(TEXT("RingCenter"),
 		FLinearColor(ToWorld({G.MidX(Impact.Tile.X), G.MidY(Impact.Tile.Y), 0.})));
-	RingLook->SetScalarParameterValue(TEXT("RingRadius"), (FMath::Max(BlastRadius, 0) + .5f) * Board.TileSize);
+	RingLook->SetScalarParameterValue(TEXT("BlastRadius"), BlastRadiusCm());
 }
 
-void USpellTrajectoryComponent::DrawDebug() const
+void UTacticalTrajectoryComponent::DrawDebug() const
 {
 #if ENABLE_DRAW_DEBUG
 	const UWorld* World = GetWorld();
@@ -250,18 +265,8 @@ void USpellTrajectoryComponent::DrawDebug() const
 #endif
 }
 
-void USpellTrajectoryComponent::PlayCue(USoundBase* Sound, const FVector& Where) const
-{
-	if (!IsValid(Sound)) return;
-	UAudioComponent* Voice = UGameplayStatics::SpawnSoundAtLocation(this, Sound, Where);
-	if (!IsValid(Voice)) return;
-	Voice->SetIntParameter(TEXT("ElementIndex"), ElementIndex);
-	Voice->SetFloatParameter(TEXT("ImpactForce"), ImpactForce);
-	Voice->SetFloatParameter(TEXT("ChargePitch"), ChargePitch);
-}
-
 // ------------------------------------------------------------------ flight
-void USpellTrajectoryComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction)
+void UTacticalTrajectoryComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction)
 {
 	Super::TickComponent(DeltaTime, TickType, ThisTickFunction);
 	// Real time, so the ring keeps moving during a tactical pause.
@@ -277,13 +282,11 @@ void USpellTrajectoryComponent::TickComponent(float DeltaTime, ELevelTick TickTy
 	for (int32 I = 0; I < Hits.Num(); ++I)
 	{
 		const FVector Where = ToWorld(Solved.points[size_t(Hits[I])]);
-		PlayCue(BounceSound, Where);
 		OnBounced.Broadcast(Where, Before + I + 1);
 	}
 	if (!bDone) return;
 	const FSpellImpact Landed = Impact; // listeners may aim again straight away
 	bFlying = false;
 	Clear();
-	PlayCue(ImpactSound, Landed.Location);
 	OnLanded.Broadcast(Landed);
 }

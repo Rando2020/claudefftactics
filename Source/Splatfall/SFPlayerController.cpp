@@ -10,19 +10,9 @@
 
 ASFPlayerController::ASFPlayerController()
 {
-	bShowMouseCursor = true;
 	bEnableClickEvents = true;
 	bEnableMouseOverEvents = true;
-	Time = CreateDefaultSubobject<UTacticalTimeComponent>(TEXT("Time"));
-}
-
-void ASFPlayerController::BeginPlay()
-{
-	Super::BeginPlay();
-	FInputModeGameAndUI Mode;
-	Mode.SetHideCursorDuringCapture(false);
-	Mode.SetLockMouseToViewportBehavior(EMouseLockMode::DoNotLock);
-	SetInputMode(Mode);
+	bPollSharedKeys = false;
 }
 
 ASFBattleManager* ASFPlayerController::Manager()
@@ -227,7 +217,7 @@ void ASFPlayerController::PlayerTick(float DeltaTime)
 	if (const ASFHUD* Hud = Cast<ASFHUD>(GetHUD()))
 		if (GetMousePosition(Mx, My)) Row = Hud->MenuRowAt(FVector2D(Mx, My));
 	if (Row >= 0) M->MenuHover(Row);
-	if (WasInputKeyJustPressed(EKeys::P)) Time->TogglePaused();
+	ReadTimeKeys();
 	// Giving the order starts time again. Menus, aiming and the camera are free while paused.
 	const ESFState Asking = M->GetState();
 	const bool bPicked = WasInputKeyJustPressed(EKeys::LeftMouseButton) && Row < 0 && X >= 0 &&
@@ -271,6 +261,4 @@ void ASFPlayerController::PlayerTick(float DeltaTime)
 		if (WasInputKeyJustPressed(EKeys::MouseScrollDown)) Cam->Zoom(1.1f);
 	}
 	if (WasInputKeyJustPressed(EKeys::M)) M->ToggleMusic();
-	if (WasInputKeyJustPressed(EKeys::T))
-		Time->ToggleSlow();
 }

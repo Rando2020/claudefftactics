@@ -33,7 +33,7 @@
 #include "Materials/MaterialInterface.h"
 #include "Misc/ScopeExit.h"
 #include "SFAudio.h"
-#include "SpellTrajectoryComponent.h"
+#include "TacticalTrajectoryComponent.h"
 #include "SFSpellStyle.h"
 #include "SFCameraPawn.h"
 #include "SFGameInstance.h"
@@ -62,7 +62,7 @@ ASFBattleManager::ASFBattleManager()
 	Splats = CreateDefaultSubobject<USFSplatComponent>(TEXT("Splats"));
 	Splats->SetupAttachment(RootComponent);
 	Audio = CreateDefaultSubobject<USFAudioComponent>(TEXT("Audio"));
-	Aim = CreateDefaultSubobject<USpellTrajectoryComponent>(TEXT("Aim"));
+	Aim = CreateDefaultSubobject<UTacticalTrajectoryComponent>(TEXT("Aim"));
 	Aim->SetupAttachment(RootComponent);
 	static ConstructorHelpers::FObjectFinder<UStaticMesh> CubeF(TEXT("/Engine/BasicShapes/Cube.Cube"));
 	static ConstructorHelpers::FObjectFinder<UStaticMesh> SphereF(TEXT("/Engine/BasicShapes/Sphere.Sphere"));

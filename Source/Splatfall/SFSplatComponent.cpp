@@ -19,6 +19,7 @@
 #include "AssetRegistry/AssetRegistryModule.h"
 #include "Materials/MaterialExpressionAppendVector.h"
 #include "Materials/MaterialExpressionParticleColor.h"
+#include "Materials/MaterialExpressionCameraVectorWS.h"
 #include "Materials/MaterialExpressionComponentMask.h"
 #include "Materials/MaterialExpressionCustom.h"
 #include "Materials/MaterialExpressionDivide.h"
@@ -832,7 +833,7 @@ static UMaterial* BuildHighlight(UObject* Outer, FName Name, EObjectFlags Flags)
 }
 
 // One ring drawn across every tile it covers, whatever their heights: each tile's quad draws its own piece from world position.
-// Broken arcs turn slowly at the rim, a pulse closes in on the centre, and each tile keeps an outline so the footprint is exact.
+// Broken arcs turn slowly at the rim, a Fresnel term keeps it readable at low camera angles, a pulse closes in on the centre, and each tile keeps an outline so the footprint is exact.
 static const TCHAR* AimRingHLSL = TEXT(R"HLSL(
 if (Solid > 0.5) return float4(Primary.rgb, 0.92);
 float2 q = (WP.xy - Center.xy) / max(Radius, 1.0);
@@ -849,7 +850,9 @@ float e = max(c.x, c.y);
 float ea = max(fwidth(e) * 1.5, 0.004);
 float edge = smoothstep(0.90 - ea, 0.90 + ea, e) * (1.0 - smoothstep(0.96, 0.98 + ea, e));
 float a = saturate(max(max(rim, pulse), max(edge * 0.55, 0.14)));
-float3 ink = lerp(Primary.rgb, Secondary.rgb, saturate(max(rim, pulse)));
+float graze = pow(1.0 - saturate(abs(normalize(View).z)), 3.0);
+a = saturate(a * (1.0 + graze));
+float3 ink = lerp(Primary.rgb, Secondary.rgb, saturate(max(max(rim, pulse), graze * 0.6)));
 return float4(ink, a * 0.65);
 )HLSL");
 
@@ -889,8 +892,9 @@ static UMaterial* BuildAimRing(UObject* Outer, FName Name, EObjectFlags Flags)
 	AddIn(TEXT("UV"), AddExpr<UMaterialExpressionTextureCoordinate>(M));
 	AddIn(TEXT("Primary"), Vec(TEXT("PrimaryColor"), FLinearColor(1.f, .42f, .08f)));
 	AddIn(TEXT("Secondary"), Vec(TEXT("SecondaryColor"), FLinearColor(1.f, .86f, .45f)));
+	AddIn(TEXT("View"), AddExpr<UMaterialExpressionCameraVectorWS>(M));
 	AddIn(TEXT("Center"), Vec(TEXT("RingCenter"), FLinearColor(0.f, 0.f, 0.f)));
-	AddIn(TEXT("Radius"), Scalar(TEXT("RingRadius"), 150.f));
+	AddIn(TEXT("Radius"), Scalar(TEXT("BlastRadius"), 150.f));
 	AddIn(TEXT("Clock"), Scalar(TEXT("Clock"), 0.f));
 	AddIn(TEXT("Solid"), Scalar(TEXT("Solid"), 0.f));
 
@@ -1469,10 +1473,10 @@ UMaterialInterface* AimRing()
 {
 	static TWeakObjectPtr<UMaterialInterface> Cached;
 	if (Cached.IsValid()) return Cached.Get();
-	UMaterialInterface* M = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Splatfall/Materials/M_VFX_AimRing1.M_VFX_AimRing1"), nullptr, LOAD_NoWarn | LOAD_Quiet);
+	UMaterialInterface* M = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Splatfall/Materials/M_AoETargetRing.M_AoETargetRing"), nullptr, LOAD_NoWarn | LOAD_Quiet);
 #if WITH_EDITOR
 	// Built in memory until the saved asset is approved, so a packaged build has no ring yet.
-	if (!M) M = BuildAimRing(GetTransientPackage(), TEXT("M_VFX_AimRing1_Transient"), RF_Transient);
+	if (!M) M = BuildAimRing(GetTransientPackage(), TEXT("M_AoETargetRing_Transient"), RF_Transient);
 #endif
 	Cached = M;
 	return M;

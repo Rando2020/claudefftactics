@@ -4,14 +4,14 @@
 #include "GameFramework/Actor.h"
 #include "GameFramework/GameModeBase.h"
 #include "GameFramework/HUD.h"
-#include "GameFramework/PlayerController.h"
-#include "SpellTrajectoryComponent.h"
+#include "TacticalPlayerController.h"
+#include "TacticalTrajectoryComponent.h"
 #include "SFAimArena.generated.h"
 
 class UInstancedStaticMeshComponent;
 class UMaterialInterface;
 class UStaticMesh;
-class UTacticalTimeComponent;
+class USpellFXComponent;
 
 // A plain test board for aiming: steps, pillars to ricochet off, dummies and a gravity well. It uses none of the battle
 // code, so aiming can be tested alone. Drop it in any level, or start the game with ASFAimGameMode and it spawns itself.
@@ -34,7 +34,10 @@ public:
 	const FString& GetReport() const { return Report; }
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Aim arena")
-	TObjectPtr<USpellTrajectoryComponent> Aim;
+	TObjectPtr<UTacticalTrajectoryComponent> Aim;
+	// Niagara and MetaSound slots for the test spells
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Aim arena")
+	TObjectPtr<USpellFXComponent> FX;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Aim arena", meta = (ClampMin = "0", ClampMax = "12"))
 	int32 RicochetBounces = 3;
@@ -72,18 +75,13 @@ private:
 };
 
 UCLASS()
-class SPLATFALL_API ASFAimController : public APlayerController
+class SPLATFALL_API ASFAimController : public ATacticalPlayerController
 {
 	GENERATED_BODY()
 
 public:
-	ASFAimController();
-	virtual void BeginPlay() override;
 	virtual void PlayerTick(float DeltaTime) override;
 	ASFAimArena* Arena();
-
-	UPROPERTY(VisibleAnywhere, Category = "Aim arena")
-	TObjectPtr<UTacticalTimeComponent> Time;
 
 private:
 	TWeakObjectPtr<ASFAimArena> CachedArena;

@@ -13,6 +13,7 @@
 #include "InputCoreTypes.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "SFCameraPawn.h"
+#include "SpellFXComponent.h"
 #include "Splatfall.h"
 #include "TacticalTimeComponent.h"
 #include "UObject/ConstructorHelpers.h"
@@ -21,8 +22,9 @@
 ASFAimArena::ASFAimArena()
 {
 	RootComponent = CreateDefaultSubobject<USceneComponent>(TEXT("Root"));
-	Aim = CreateDefaultSubobject<USpellTrajectoryComponent>(TEXT("Aim"));
+	Aim = CreateDefaultSubobject<UTacticalTrajectoryComponent>(TEXT("Aim"));
 	Aim->SetupAttachment(RootComponent);
+	FX = CreateDefaultSubobject<USpellFXComponent>(TEXT("FX"));
 	static ConstructorHelpers::FObjectFinder<UStaticMesh> CubeF(TEXT("/Engine/BasicShapes/Cube.Cube"));
 	static ConstructorHelpers::FObjectFinder<UStaticMesh> CylinderF(TEXT("/Engine/BasicShapes/Cylinder.Cylinder"));
 	static ConstructorHelpers::FObjectFinder<UMaterialInterface> MaterialF(TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial"));
@@ -113,6 +115,7 @@ void ASFAimArena::SetSpell(int32 Index)
 	Spell = FMath::Clamp(Index, 0, 2);
 	Aim->Path = Spell == 1 ? ESpellPath::Bolt : ESpellPath::Lob;
 	Aim->MaxBounces = Spell == 1 ? RicochetBounces : 0;
+	FX->Params.ElementIndex = Spell;
 	Aim->PrimaryColor = Spell == 0 ? FLinearColor(1.f, .42f, .08f) : Spell == 1 ? FLinearColor(.25f, .7f, 1.f) : FLinearColor(.62f, .3f, 1.f);
 	Aim->SecondaryColor = Spell == 0 ? FLinearColor(1.f, .86f, .45f) : Spell == 1 ? FLinearColor(.8f, .96f, 1.f) : FLinearColor(.9f, .78f, 1.f);
 	Aim->Wells.Reset();
@@ -166,21 +169,6 @@ void ASFAimArena::HandleLanded(const FSpellImpact& Impact)
 }
 
 // ------------------------------------------------------------------ input
-ASFAimController::ASFAimController()
-{
-	bShowMouseCursor = true;
-	Time = CreateDefaultSubobject<UTacticalTimeComponent>(TEXT("Time"));
-}
-
-void ASFAimController::BeginPlay()
-{
-	Super::BeginPlay();
-	FInputModeGameAndUI Mode;
-	Mode.SetHideCursorDuringCapture(false);
-	Mode.SetLockMouseToViewportBehavior(EMouseLockMode::DoNotLock);
-	SetInputMode(Mode);
-}
-
 ASFAimArena* ASFAimController::Arena()
 {
 	if (!CachedArena.IsValid())
@@ -191,23 +179,15 @@ ASFAimArena* ASFAimController::Arena()
 void ASFAimController::PlayerTick(float DeltaTime)
 {
 	Super::PlayerTick(DeltaTime);
-	if (WasInputKeyJustPressed(EKeys::P)) Time->TogglePaused();
-	if (WasInputKeyJustPressed(EKeys::T)) Time->ToggleSlow();
+	if (!IsValid(Time)) return;
 	if (WasInputKeyJustPressed(EKeys::H)) Time->HitStop(.25f);
-	if (ASFCameraPawn* Cam = Cast<ASFCameraPawn>(GetPawn()))
-	{
-		if (WasInputKeyJustPressed(EKeys::Q)) Cam->RotateStep(-1);
-		if (WasInputKeyJustPressed(EKeys::E)) Cam->RotateStep(1);
-		if (WasInputKeyJustPressed(EKeys::MouseScrollUp)) Cam->Zoom(.9f);
-		if (WasInputKeyJustPressed(EKeys::MouseScrollDown)) Cam->Zoom(1.1f);
-	}
 	ASFAimArena* Range = Arena();
 	if (!IsValid(Range)) return;
 	const FKey Spells[] = {EKeys::One, EKeys::Two, EKeys::Three};
 	for (int32 I = 0; I < 3; ++I)
 		if (WasInputKeyJustPressed(Spells[I])) Range->SetSpell(I);
 	if (WasInputKeyJustPressed(EKeys::R)) Range->CycleBlast();
-	if (WasInputKeyJustPressed(EKeys::B)) Range->Aim->bShowDebug = Time->bShowDebug = !Time->bShowDebug;
+	if (WasInputKeyJustPressed(EKeys::B)) Range->Aim->bShowDebug = Range->FX->bShowDebug = Time->bShowDebug = !Time->bShowDebug;
 	FHitResult Hit;
 	if (GetHitResultUnderCursor(ECC_Visibility, false, Hit)) Range->Hover(Hit.Location - Hit.Normal);
 	if (WasInputKeyJustPressed(EKeys::LeftMouseButton)) Range->Fire();
@@ -231,6 +211,7 @@ void ASFAimHUD::DrawHUD()
 	Line(FString::Printf(TEXT("%s    blast radius %d"), Names[FMath::Clamp(Range->GetSpell(), 0, 2)], Range->Aim->BlastRadius), FLinearColor(1.f, .85f, .5f));
 	Line(TEXT("1 2 3 spell    R blast    Click fire    P pause    T slow    H hit stop    Q E rotate    Wheel zoom    B debug"), FLinearColor::White);
 	Line(Range->GetReport(), FLinearColor(.6f, .9f, 1.f));
+	if (!IsValid(Player->Time)) return;
 	if (Player->Time->IsPaused()) Line(TEXT("TACTICAL PAUSE"), FLinearColor(1.f, .6f, .2f));
 	else if (Player->Time->IsSlow()) Line(TEXT("SLOW MOTION"), FLinearColor(.7f, .8f, 1.f));
 }
