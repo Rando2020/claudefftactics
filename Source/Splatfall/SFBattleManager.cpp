@@ -1,5 +1,6 @@
 #include "SFBattleManager.h"
 #include "SFVariation.h"
+#include "Async/ParallelFor.h"
 #include "SFArt.h"
 #include "Engine/Texture2D.h"
 #include "NiagaraSystem.h"
@@ -1066,6 +1067,45 @@ static UTexture2D* MakeHighlandsTexture(const TPainting& Sheet)
 	return Tex;
 }
 
+// One transient board texture. Never cache a seeded painting across level loads.
+static UTexture2D* PaintBoard4K(const SFVariation::Atlas& Art, const int* Kinds, uint32 Seed)
+{
+	constexpr int32 Size = SFVariation::Atlas::Detail;
+	UTexture2D* Tex = UTexture2D::CreateTransient(Size, Size, PF_B8G8R8A8);
+	if (!Tex) return MakeHighlandsTexture(Art);
+	Tex->SRGB = true;
+	Tex->NeverStream = true;
+	Tex->Filter = TF_Trilinear;
+	auto& Levels = Tex->GetPlatformData()->Mips;
+	auto* Prev = static_cast<uint32*>(Levels[0].BulkData.Lock(LOCK_READ_WRITE));
+	ParallelFor(Size, [&](int32 Y) { Art.DetailRow(Y, Prev + Y*Size, Kinds, Seed); });
+	for (int32 Dim = Size/2; Dim >= 1; Dim /= 2)
+	{
+		auto* Level = new FTexture2DMipMap(Dim, Dim, 1);
+		Levels.Add(Level);
+		Level->BulkData.Lock(LOCK_READ_WRITE);
+		auto* Next = static_cast<uint32*>(Level->BulkData.Realloc(int64(Dim)*Dim*4));
+		ParallelFor(Dim, [=](int32 Y)
+		{
+			const uint32* Row = Prev + 4*Dim*Y;
+			for (int32 X=0; X<Dim; ++X, Row+=2)
+			{
+				const auto Average = [Row,Dim](int32 Shift)
+				{
+					return (((Row[0]>>Shift)&255) + ((Row[1]>>Shift)&255) +
+						((Row[2*Dim]>>Shift)&255) + ((Row[2*Dim+1]>>Shift)&255) + 2) / 4;
+				};
+				Next[Y*Dim+X] = 0xff000000u | (Average(16)<<16) | (Average(8)<<8) | Average(0);
+			}
+		});
+		Levels[Levels.Num()-2].BulkData.Unlock();
+		Prev = Next;
+	}
+	Levels.Last().BulkData.Unlock();
+	Tex->UpdateResource();
+	return Tex;
+}
+
 void ASFBattleManager::BuildBoard()
 {
 	using SFHighlands::Region;
@@ -1125,7 +1165,7 @@ void ASFBattleManager::BuildBoard()
 		UInstancedStaticMeshComponent* I = NewObject<UInstancedStaticMeshComponent>(this);
 		I->SetStaticMesh(CubeMesh);
 		I->SetupAttachment(RootComponent);
-		I->SetNumCustomDataFloats(1);
+		I->SetNumCustomDataFloats(2);
 		if (UMaterialInterface* Mat = TileMaterial ? TileMaterial.Get() : BaseMaterial.Get())
 		{
 			UMaterialInstanceDynamic* M = UMaterialInstanceDynamic::Create(Mat, this);
@@ -1137,6 +1177,7 @@ void ASFBattleManager::BuildBoard()
 			M->SetScalarParameterValue(TEXT("AccentAmt"), Pal[k].AccentAmt);
 			M->SetScalarParameterValue(TEXT("Water"), k == static_cast<int32>(ESFTerrain::Water) ? 1.f : 0.f);
 			M->SetScalarParameterValue(TEXT("Rims"), 1.f);
+			M->SetScalarParameterValue(TEXT("HalfBoard"), sf::W * TileSize / 200.f);
 			M->SetVectorParameterValue(TEXT("Color"), Hex(Pal[k].TopLight)); // BasicShapeMaterial fallback
 			// drop T_<Kind>_Top / T_<Kind>_Side textures into /Game/Splatfall/Tiles to paint tiles with your own art
 			UTexture* TopTex = LoadObject<UTexture>(nullptr, *FString::Printf(TEXT("/Game/Splatfall/Tiles/T_%s_Top.T_%s_Top"), KindKey[k], KindKey[k]), nullptr, LOAD_NoWarn | LOAD_Quiet);
@@ -1148,7 +1189,7 @@ void ASFBattleManager::BuildBoard()
 			const bool bImportedSide = SideTex != nullptr;
 			if (!TopTex)
 			{
-				if (!GeneratedTop) GeneratedTop = MakeHighlandsTexture(SFVariation::Atlas(Battle, Kinds, Area, ArtSeed));
+				if (!GeneratedTop) GeneratedTop = PaintBoard4K(SFVariation::Atlas(Battle, Kinds, Area, ArtSeed), Kinds, ArtSeed);
 				TopTex = GeneratedTop;
 			}
 			if (!SideTex) SideTex = MakeHighlandsTexture(SFHighlands::Sheet(k, true, Area));
@@ -1211,6 +1252,12 @@ void ASFBattleManager::BuildBoard()
 			UInstancedStaticMeshComponent* I = TileISMs[static_cast<int32>(K)];
 			const int32 Idx = I->AddInstance(Xf, false);
 			I->SetCustomDataValue(Idx, 0, Top.Z / 100.f, false);
+			if (const int32 Faces = SFVariation::Outlets(Battle, X, Z))
+			{
+				const bool Frozen = Battle.FieldAt(X,Z) == sf::Field::Ice;
+				Outlets.Add(FOutlet{X,Z,Idx,Faces,Frozen});
+				I->SetCustomDataValue(Idx, 1, Frozen ? -float(Faces) : float(Faces), false);
+			}
 
 			const FVector Center = TileTop(X, Z);
 			const FVector KitCenter = Center / KitScale;
@@ -1521,6 +1568,39 @@ void ASFBattleManager::FieldBurst(int32 X, int32 Z, int32 Layer, bool bSteam)
 		else
 			Splats->Add(FSplat(P).Vel(FVector3f(0.f, 0.f, FMath::FRandRange(.3f, .7f))).Lifetime(FMath::FRandRange(.8f, 1.4f)).Rad(.03f, .01f)
 							.Color(FLinearColor(2.6f, 2.f, .8f)).Alpha(.85f).Fade(.1f, .6f));
+	}
+}
+
+void ASFBattleManager::TickFalls(float Dt)
+{
+	if (Outlets.IsEmpty()) return;
+	SprayClock += Dt;
+	const bool Emit = SprayClock >= .055f;
+	if (Emit) SprayClock = FMath::Fmod(SprayClock, .055f);
+	for (FOutlet& Edge : Outlets)
+	{
+		const bool Frozen = Battle.FieldAt(Edge.X,Edge.Z) == sf::Field::Ice;
+		if (Frozen != Edge.Frozen)
+		{
+			Edge.Frozen = Frozen;
+			TileISMs[int32(ESFTerrain::Water)]->SetCustomDataValue(Edge.Instance, 1,
+				Frozen ? -float(Edge.Faces) : float(Edge.Faces), true);
+		}
+		if (Frozen || !Emit || !Splats) continue;
+		const FVector3f Directions[] = {{-1,0,0},{1,0,0},{0,-1,0},{0,1,0}};
+		FVector3f Lip(TileTop(Edge.X, Edge.Z) / 100.f);
+		Lip.Z -= Battle.tiles[Edge.Z][Edge.X].bridge ? .30f : .12f;
+		for (int32 D=0; D<4; ++D)
+		{
+			if (!(Edge.Faces & (1<<D))) continue;
+			const FVector3f Out = Directions[D], Across(-Out.Y,Out.X,0);
+			const FVector3f Start = Lip + (Out*.502f + Across*FMath::FRandRange(-.48f,.48f)) * (TileSize/100.f);
+			Splats->Add(FSplat(Start).Vel(Out*FMath::FRandRange(.11f,.38f)+FVector3f(0,0,.22f))
+				.Grav(-9.8f).Rad(.021f,.009f).Stretch(2.6f,1).Lifetime(1.16f)
+				.Color(FLinearColor(.55f,.89f,1.f)).Alpha(.58f).Fade(.04f,.34f));
+			Splats->Add(FSplat(Start-FVector3f(0,0,6.58f)).Vel(Out*.26f+FVector3f(0,0,.49f))
+				.Rad(.075f,.36f).Lifetime(1.25f).Color(FLinearColor(.52f,.8f,.88f)).Alpha(.16f).Fade(.24f,.6f));
+		}
 	}
 }
 
@@ -2873,6 +2953,7 @@ void ASFBattleManager::Tick(float DeltaSeconds)
 	}
 	SpellFX.Tick(DeltaSeconds);
 	TickFields(DeltaSeconds);
+	TickFalls(DeltaSeconds);
 	SceneAge += DeltaSeconds;
 	Status.Age += DeltaSeconds;
 	Status.UnitAge += DeltaSeconds;

@@ -341,8 +341,8 @@ namespace SFMaterials
 static const TCHAR* SplatPackage = TEXT("/Game/Splatfall/Materials/M_GaussianSplat");
 static const TCHAR* SplatObject = TEXT("/Game/Splatfall/Materials/M_GaussianSplat.M_GaussianSplat");
 static TWeakObjectPtr<UMaterialInterface> Cached;
-static const TCHAR* TilePackage = TEXT("/Game/Splatfall/Materials/M_PaintedTile5");
-static const TCHAR* TileObject = TEXT("/Game/Splatfall/Materials/M_PaintedTile5.M_PaintedTile5");
+static const TCHAR* TilePackage = TEXT("/Game/Splatfall/Materials/M_PaintedTile6");
+static const TCHAR* TileObject = TEXT("/Game/Splatfall/Materials/M_PaintedTile6.M_PaintedTile6");
 static TWeakObjectPtr<UMaterialInterface> CachedTile;
 static const TCHAR* GlowPackage = TEXT("/Game/Splatfall/Materials/M_TileHighlight2");
 static const TCHAR* GlowObject = TEXT("/Game/Splatfall/Materials/M_TileHighlight2.M_TileHighlight2");
@@ -522,6 +522,8 @@ FP P;
 float3 w = WP / 100.0;
 float up = N.z;
 float depth = TopZ - w.z;
+float4 faces = floor(frac(abs(OutletMask) / float4(2,4,8,16))*2.0);
+float flowTime = OutletMask < 0.0 ? 0.0 : Time;
 float3 col;
 if (up > 0.5)
 {
@@ -533,6 +535,14 @@ if (up > 0.5)
 		float ripple = P.vn(float2(uv.x * 2.5 + Time * 0.25, uv.y * 7.0 - Time * 0.6)) * 0.6 + P.vn(uv * 5.0 - Time * 0.3) * 0.4;
 		col = lerp(TopDark.rgb, TopLight.rgb, smoothstep(0.35, 0.8, ripple));
 		col = lerp(col, painted * (0.72 + ripple * 0.58), TopTexMix * 0.68);
+		if (OutletMask > 0.5)
+		{
+			float4 dist = HalfBoard + float4(uv.x,-uv.x,uv.y,-uv.y) + (1.0-faces)*10.0;
+			float lipDist = min(min(dist.x,dist.y),min(dist.z,dist.w));
+			float froth = P.vn(uv*16.0 + float2(0.4,-0.7)*Time);
+			float curl = 1.0-smoothstep(0.015,0.05+0.15*froth,lipDist);
+			col = lerp(col,float3(.73,.96,1.0),curl*(.42+.5*froth));
+		}
 		float caustic = abs(P.vn(uv * 3.5 + Time * 0.17) - 0.51);
 		col += float3(0.045, 0.095, 0.085) * (1.0 - smoothstep(0.0, 0.038, caustic));
 		col += smoothstep(0.82, 0.9, P.vn(float2(uv.x * 6.0 - Time * 0.4, uv.y * 14.0 + Time * 0.9))) * 0.25;
@@ -561,6 +571,26 @@ if (up > 0.5)
 }
 else
 {
+	// Only outward-facing water walls become cascades. Keep the coordinate
+	// continuous along the bank, including the seams between adjacent tiles.
+	float4 facing = saturate(float4(-N.x,N.x,-N.y,N.y));
+	if (Water > 0.5 && dot(faces,facing) > 0.5 && up > -0.5)
+	{
+		float bank = abs(N.x) > .5 ? w.y : w.x;
+		float fall = sqrt(max(0.0,depth)+.04);
+		float phase = fall - flowTime*1.62;
+		float channel = bank + .042*P.vn(float2(bank*4.0,fall*2.1-flowTime));
+		float veil = P.vn(float2(channel*6.0,phase*2.3));
+		float silk = P.vn(float2(channel*31.0,phase*4.3));
+		float spray = P.vn(float2(channel*65.0,phase*16.0));
+		float3 river = lerp(float3(.027,.13,.19),float3(.22,.58,.64),veil);
+		float streak = smoothstep(.46,.85,silk*.64+veil*.36);
+		float white = saturate(streak*.78 + smoothstep(.70,.94,spray)*.37 +
+			(1.0-smoothstep(.0,.28,depth))*(.45+.45*spray) + smoothstep(5.65,7.0,depth)*.37);
+		float3 cascade = lerp(river,float3(.76,.96,1.0),white);
+		if (OutletMask < 0.0) cascade = lerp(cascade,float3(.52,.77,.95),.55);
+		return cascade * lerp(1.0,.62,smoothstep(1.0,6.8,depth));
+	}
 	// cliff wall: courses of rounded cobbles with dark mortar, darker toward the bottom
 	float along = dot(w.xy, float2(-N.y, N.x));
 	float3 v = P.vor(float2(along * 2.4, depth * 3.3));
@@ -643,6 +673,14 @@ static UMaterial* BuildPaintedTile(UObject* Outer, FName Name, EObjectFlags Flag
 		AddIn(TEXT("TopZ"), TopZ);
 	}
 	else AddIn(TEXT("TopZ"), Scalar(TEXT("TopZFallback"), 0.f));
+	UMaterialExpression* Outlet = AddExprOfClass(M, TEXT("/Script/Engine.MaterialExpressionPerInstanceCustomData"));
+	if (Outlet)
+	{
+		if (FNumericProperty* Index = CastField<FNumericProperty>(Outlet->GetClass()->FindPropertyByName(TEXT("DataIndex"))))
+			Index->SetIntPropertyValue(Index->ContainerPtrToValuePtr<void>(Outlet), static_cast<int64>(1));
+	}
+	AddIn(TEXT("OutletMask"), Outlet ? Outlet : Scalar(TEXT("OutletFallback"), 0.f));
+	AddIn(TEXT("HalfBoard"), Scalar(TEXT("HalfBoard"), 6.f));
 	AddIn(TEXT("TopLight"), Vec(TEXT("TopLight"), FLinearColor(.3f, .55f, .12f)));
 	AddIn(TEXT("TopDark"), Vec(TEXT("TopDark"), FLinearColor(.1f, .25f, .05f)));
 	AddIn(TEXT("Side"), Vec(TEXT("Side"), FLinearColor(.3f, .18f, .09f)));
@@ -1542,7 +1580,7 @@ void EnsureAssets()
 	{
 		UPackage* Pkg = CreatePackage(TilePackage);
 		Pkg->FullyLoad();
-		UMaterial* M = BuildPaintedTile(Pkg, TEXT("M_PaintedTile5"), RF_Public | RF_Standalone);
+		UMaterial* M = BuildPaintedTile(Pkg, TEXT("M_PaintedTile6"), RF_Public | RF_Standalone);
 		SaveAsset(Pkg, M);
 	}
 	if (!LoadObject<UMaterialInterface>(nullptr, GlowObject, nullptr, LOAD_NoWarn | LOAD_Quiet))
