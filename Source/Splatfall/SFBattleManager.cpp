@@ -100,6 +100,11 @@ void RefreshScore(USFAudioComponent* Bank, const sf::Battle& Board)
 void ASFBattleManager::BeginPlay()
 {
 	Super::BeginPlay();
+	if (Splats && !Splats->SplatMaterial)
+	{
+		Splats->SplatMaterial = SFMaterials::Splat();
+		Splats->MarkRenderStateDirty();
+	}
 	USFGameInstance* GI = Campaign();
 	StageIndex = GI ? FMath::Clamp(GI->StageIndex, 0, GetStageCount() - 1) : 0;
 #if !UE_BUILD_SHIPPING
@@ -1495,7 +1500,6 @@ void ASFBattleManager::BuildFieldLayers()
 			Dest[X] = 0xff000000u | (uint32(Sweep)<<16) | (uint32(FMath::Max(0.f,255.f-Crack*19.f))<<8) | uint32(Spray);
 		}
 	});
-	if (Splats && !Splats->SplatMaterial) Splats->SplatMaterial = SFMaterials::Splat();
 	if (Flow && Splats && Splats->SplatMaterial)
 	{
 		auto* FxMat = UMaterialInstanceDynamic::Create(Splats->SplatMaterial, this);

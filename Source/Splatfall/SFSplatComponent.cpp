@@ -231,7 +231,8 @@ void USFSplatComponent::GetUsedMaterials(TArray<UMaterialInterface*>& OutMateria
 
 FPrimitiveSceneProxy* USFSplatComponent::CreateSceneProxy()
 {
-	if (!SplatMaterial) SplatMaterial = SFMaterials::Splat();
+	// Building a transient material here can recreate this same proxy recursively.
+	// The battle manager supplies the material once during startup.
 	return SplatMaterial ? new FSFSplatSceneProxy(this) : nullptr;
 }
 
@@ -441,6 +442,8 @@ static T* AddExpr(UMaterial* M)
 static UMaterial* BuildSplat(UObject* Outer, FName Name, EObjectFlags Flags)
 {
 	UMaterial* M = NewObject<UMaterial>(Outer, Name, Flags);
+	// PostEditChange re-registers live components, which can request this material again.
+	Cached = M;
 	M->MaterialDomain = MD_Surface;
 	M->BlendMode = BLEND_Translucent;
 	M->SetShadingModel(MSM_Unlit);
