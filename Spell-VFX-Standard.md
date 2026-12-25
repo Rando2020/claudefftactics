@@ -1,7 +1,8 @@
 # Spell VFX standard: three beats
 
-Status: draft 3. Part 1 is the reusable standard. Part 2 is the plan Ziah approved for fire and ice. Part 3 says what was built and how it differs.
-The finished effects are in a separate copy, `Saved/VFXBuild/Content/VFX`, and wait for Ziah's OK before they go into `Content/VFX`. It follows the approval gate, naming and budgets in `.claude/skills/tactics-spell-vfx/SKILL.md`.
+## Live implementation
+
+The approved Fireball and Frost packages live in `Content/VFX`. Combat and the default Hybrid lab preview load the windup, body, impact and aftermath through `FSFSpellFX::PrepareCastEffects`. Their existing timelines drive travel, painted accents, damage, terrain and rank-specific audio. The copies under `Saved` preserve earlier reviews. The later design notes about pending approval describe the original review process. Judgment and Chain Lightning use their existing live timelines; the further variants proposed below are design work.
 
 # Part 1. The standard
 

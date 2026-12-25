@@ -2,18 +2,18 @@
 
 The Splatfall tactics demo, moved to Unreal so it can use Lumen, hardware ray tracing, HDR output and Unreal 5.9's experimental Gaussian splats.
 
+On this PC, run `Play-Splatfall.cmd` beside `Splatfall.uproject` to play the shared game. Use the same project for campaign, character, terrain, skill VFX and audio changes. See [AGENTS.md](AGENTS.md) for the live implementation paths and [FX-Lab.md](FX-Lab.md) for skill previews.
+
 ## What's in here
 
 | Path | What it is |
 |---|---|
 | `Source/Splatfall/Core/` | The full game rules in plain C++17 with no Unreal types. Same rules as the web build: Charge Time turn order, Move and Jump with height, facing, damage, abilities with Lv 1 to 3, Burn, Slow, Protect, Regen and the enemy AI. |
-| `Tests/` | 246 checks plus 200 AI-vs-AI battles for the rules. Builds and runs without Unreal. |
+| `Tests/` | Rules checks plus 200 AI-vs-AI battles for the rules. Builds and runs without Unreal. |
 | `Source/Splatfall/*.cpp` | The Unreal layer: board, units, camera, input, HUD, lighting rig and spell effects. |
 | `Art/Characters/*.glb` | The six painterly characters from the web demo (knight, mage, cleric, goblin, brute, hexer) as glTF. |
 | `Shaders/` | HLSL for the toon post-process and the Gaussian splat sprite material. |
 | `Config/` | Lumen, hardware ray tracing, ray-traced shadows, virtual shadow maps, TSR and DX12 turned on. |
-
-**What's verified:** the rules in `Core/` and the character glTF files. The rules compile with strict warnings and pass every test, and the glTF files pass the Khronos validator with zero errors. **What's not:** I couldn't compile the Unreal layer, because Unreal can't run where I built this. It uses long-stable UE5 APIs, but expect to fix a few compile errors on the first build. Paste them back to me if you hit any.
 
 ## Setup (about 15 minutes)
 
