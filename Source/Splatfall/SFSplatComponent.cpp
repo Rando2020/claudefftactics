@@ -849,11 +849,13 @@ float2 c = abs(UV - 0.5) * 2.0;
 float e = max(c.x, c.y);
 float ea = max(fwidth(e) * 1.5, 0.004);
 float edge = smoothstep(0.90 - ea, 0.90 + ea, e) * (1.0 - smoothstep(0.96, 0.98 + ea, e));
-float a = saturate(max(max(rim, pulse), max(edge * 0.55, 0.14)));
+float2 k = abs(WP.xy - Center.xy);
+float core = 1.0 - step(CoreSize, max(k.x, k.y));
+float a = saturate(max(max(rim, pulse), max(edge * lerp(0.7, 1.0, core), lerp(0.24, 0.5, core))));
 float graze = pow(1.0 - saturate(abs(normalize(View).z)), 3.0);
 a = saturate(a * (1.0 + graze));
 float3 ink = lerp(Primary.rgb, Secondary.rgb, saturate(max(max(rim, pulse), graze * 0.6)));
-return float4(ink, a * 0.65);
+return float4(ink, a * 0.8);
 )HLSL");
 
 static UMaterial* BuildAimRing(UObject* Outer, FName Name, EObjectFlags Flags)
@@ -895,6 +897,7 @@ static UMaterial* BuildAimRing(UObject* Outer, FName Name, EObjectFlags Flags)
 	AddIn(TEXT("View"), AddExpr<UMaterialExpressionCameraVectorWS>(M));
 	AddIn(TEXT("Center"), Vec(TEXT("RingCenter"), FLinearColor(0.f, 0.f, 0.f)));
 	AddIn(TEXT("Radius"), Scalar(TEXT("BlastRadius"), 150.f));
+	AddIn(TEXT("CoreSize"), Scalar(TEXT("CoreSize"), 50.f));
 	AddIn(TEXT("Clock"), Scalar(TEXT("Clock"), 0.f));
 	AddIn(TEXT("Solid"), Scalar(TEXT("Solid"), 0.f));
 

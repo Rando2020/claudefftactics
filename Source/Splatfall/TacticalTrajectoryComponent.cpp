@@ -219,13 +219,24 @@ void UTacticalTrajectoryComponent::DrawPath()
 		Gone += Len;
 	}
 	for (int32 B : Solved.bounces)
-		if (Points.IsValidIndex(B)) Marks.Emplace(FQuat::Identity, Points[B], Scale * 2.2);
+		if (Points.IsValidIndex(B)) Marks.Emplace(FQuat::Identity, Points[B], Scale * 2.6);
+	// A gravity well shows as a dotted circle at its rim with a solid middle, so a bent path has a visible reason.
+	for (const FGravityWell& W : Wells)
+	{
+		if (bArcShown) break;
+		Marks.Emplace(FQuat::Identity, W.Center, Scale * 4.);
+		for (int32 I = 0; I < 40; ++I)
+		{
+			const double Turn = UE_DOUBLE_TWO_PI * I / 40.;
+			Marks.Emplace(FQuat::Identity, W.Center + FVector(FMath::Cos(Turn), FMath::Sin(Turn), 0.) * W.Radius, Scale * .7);
+		}
+	}
 	Dots->AddInstances(Marks, false, true);
 	ShowDots(true);
 	if (DotLook)
 	{
-		DotLook->SetVectorParameterValue(TEXT("PrimaryColor"), SecondaryColor);
-		DotLook->SetVectorParameterValue(TEXT("SecondaryColor"), SecondaryColor);
+		const bool bMiss = !bArcShown && Impact.End == ESpellPathEnd::Lost;
+		DotLook->SetVectorParameterValue(TEXT("PrimaryColor"), bMiss ? MissColor : PrimaryColor);
 	}
 }
 
@@ -243,6 +254,7 @@ void UTacticalTrajectoryComponent::DrawRing()
 	RingLook->SetVectorParameterValue(TEXT("RingCenter"),
 		FLinearColor(ToWorld({G.MidX(Impact.Tile.X), G.MidY(Impact.Tile.Y), 0.})));
 	RingLook->SetScalarParameterValue(TEXT("BlastRadius"), BlastRadiusCm());
+	RingLook->SetScalarParameterValue(TEXT("CoreSize"), Board.TileSize * .5f);
 }
 
 void UTacticalTrajectoryComponent::DrawDebug() const

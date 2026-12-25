@@ -183,6 +183,9 @@ public:
 	FLinearColor PrimaryColor = FLinearColor(1.f, .42f, .08f);
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Look")
 	FLinearColor SecondaryColor = FLinearColor(1.f, .86f, .45f);
+	// The path turns this colour when the shot would leave the board.
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Look")
+	FLinearColor MissColor = FLinearColor(1.f, .06f, .05f);
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Look", meta = (ClampMin = "5"))
 	float DotSpacing = 28.f;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Look", meta = (ClampMin = "1"))

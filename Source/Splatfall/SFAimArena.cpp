@@ -6,6 +6,7 @@
 #include "Engine/Canvas.h"
 #include "Engine/DirectionalLight.h"
 #include "Engine/Engine.h"
+#include "Engine/PostProcessVolume.h"
 #include "Engine/SkyLight.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
@@ -181,7 +182,7 @@ void ASFAimArena::HandleLanded(const FSpellImpact& Impact)
 	FString Struck;
 	for (int32 I = 0; I < Dummies.Num(); ++I)
 		if (Impact.Blast.Contains(Dummies[I])) Struck += FString::Printf(TEXT(" dummy %d"), I + 1);
-	Report = Impact.End == ESpellPathEnd::Lost ? FString(TEXT("Left the board"))
+	Report = Impact.End == ESpellPathEnd::Lost ? FString(TEXT("Missed: it left the board"))
 		: FString::Printf(TEXT("Landed on tile %d, %d after %d ricochets. Hit:%s"), Impact.Tile.X, Impact.Tile.Y, Impact.Bounces, Struck.IsEmpty() ? TEXT(" nobody") : *Struck);
 	UE_LOG(LogSplatfall, Display, TEXT("AimArena %s"), *Report);
 	Landed = Impact;
@@ -202,9 +203,17 @@ void ASFAimArena::TestStep()
 	UTacticalTimeComponent* Clock = UTacticalTimeComponent::Find(this);
 	if (Now < TestNext || !IsValid(Clock)) return;
 #if WITH_EDITOR
+	if (TestCase < 0 && Target.X < 0)
+	{
+		// Shows the ring once, so its shader is compiled before the first picture.
+		Target = FIntPoint(8, 5);
+		AimAgain();
+		TestNext = Now + 2.0;
+		return;
+	}
 	if (TestCase < 0 && GShaderCompilingManager && GShaderCompilingManager->IsCompiling()) return;
 #endif
-	const FIntPoint Aims[] = {FIntPoint(8, 5), FIntPoint(9, 9), FIntPoint(4, 10), FIntPoint(6, 1)};
+	const FIntPoint Aims[] = {FIntPoint(8, 5), FIntPoint(9, 9), FIntPoint(7, 8), FIntPoint(6, 1)};
 	const int32 Each = static_cast<int32>(UE_ARRAY_COUNT(Aims)), Total = 3 * Each;
 	auto Scale = [this] { return UGameplayStatics::GetGlobalTimeDilation(this); };
 
@@ -283,6 +292,11 @@ void ASFAimController::PlayerTick(float DeltaTime)
 	Super::PlayerTick(DeltaTime);
 	if (!IsValid(Time)) return;
 	if (WasInputKeyJustPressed(EKeys::H)) Time->HitStop(.25f);
+	if (ASFCameraPawn* Cam = Cast<ASFCameraPawn>(GetPawn()); Cam && !bFramed)
+	{
+		Cam->Zoom(1.4f); // the whole board, not the battle's closer framing
+		bFramed = true;
+	}
 	ASFAimArena* Range = Arena();
 	if (!IsValid(Range)) return;
 	const FKey Spells[] = {EKeys::One, EKeys::Two, EKeys::Three};
@@ -343,6 +357,25 @@ void ASFAimGameMode::StartPlay()
 			{
 				Sun->SetMobility(EComponentMobility::Movable);
 				if (ULightComponent* Lamp = Sun->GetLightComponent()) Lamp->SetIntensity(6.f);
+			}
+			// a soft fill from the other side, so shadows keep their shape without a sky
+			if (ADirectionalLight* Fill = World->SpawnActor<ADirectionalLight>(ADirectionalLight::StaticClass(), FTransform(FRotator(-35.f, 150.f, 0.f)), Params))
+			{
+				Fill->SetMobility(EComponentMobility::Movable);
+				if (ULightComponent* Lamp = Fill->GetLightComponent())
+				{
+					Lamp->SetIntensity(1.2f);
+					Lamp->SetCastShadows(false);
+				}
+			}
+			// Fixed exposure: against the empty backdrop, auto exposure washes every colour out.
+			if (APostProcessVolume* Post = World->SpawnActor<APostProcessVolume>(APostProcessVolume::StaticClass(), FTransform::Identity, Params))
+			{
+				Post->bUnbound = true;
+				Post->Settings.bOverride_AutoExposureMinBrightness = true;
+				Post->Settings.AutoExposureMinBrightness = 1.6f;
+				Post->Settings.bOverride_AutoExposureMaxBrightness = true;
+				Post->Settings.AutoExposureMaxBrightness = 1.6f;
 			}
 			if (ASkyLight* Sky = World->SpawnActor<ASkyLight>(ASkyLight::StaticClass(), FTransform::Identity, Params))
 				if (USkyLightComponent* Glow = Sky->GetLightComponent())

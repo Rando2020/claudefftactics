@@ -58,6 +58,7 @@ g++ -std=c++17 -O2 -Wall -Wextra -Wshadow -o aimtests Tests/SFTrajectoryTests.cp
 | `Primary`, `Secondary` | Vector parameters `PrimaryColor`, `SecondaryColor` |
 | `Center` | Vector parameter `RingCenter`, world cm |
 | `Radius` | Scalar parameter `BlastRadius`, cm |
+| `CoreSize` | Scalar parameter `CoreSize`, half a tile in cm, for the brighter landing tile |
 | `Clock` | Scalar parameter `Clock`, real seconds, so it moves while paused |
 | `Solid` | Scalar parameter `Solid`: 0 ring, 1 plain colour for the path dots |
 
@@ -67,7 +68,7 @@ Output: mask RGB, divide by EyeAdaptation, into Emissive Color. Mask A into Opac
 
 | Asset | Made from |
 |---|---|
-| `/Game/Splatfall/Materials/M_AoETargetRing` | The ring shader above, saved. Defaults: `PrimaryColor` 1, .42, .08; `SecondaryColor` 1, .86, .45; `BlastRadius` 150; `Clock` 0; `Solid` 0 |
+| `/Game/Splatfall/Materials/M_AoETargetRing` | The ring shader above, saved. Defaults: `PrimaryColor` 1, .42, .08; `SecondaryColor` 1, .86, .45; `BlastRadius` 150; `CoreSize` 50; `Clock` 0; `Solid` 0 |
 | `/Game/VFX/Aim/NS_SpellTrajectory_Arc` | New Niagara system, spec below |
 | `/Game/Audio/Aim/MS_SpellAim_Tick` | New MetaSound Source, spec below |
 | `/Game/Audio/Aim/MS_TacticalPause_Loop` | New MetaSound Source, spec below |

@@ -95,6 +95,7 @@ public:
 
 private:
 	TWeakObjectPtr<ASFAimArena> CachedArena;
+	bool bFramed = false;
 };
 
 UCLASS()
