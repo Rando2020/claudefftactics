@@ -447,8 +447,8 @@ private:
 
 	struct FOutlet { int32 X, Z, Instance, Faces; bool Frozen; };
 	TArray<FOutlet> Outlets;
-	float SprayClock = 0.f;
-	void TickFalls(float Dt);
+	bool bFallsDirty = true;
+	void TickFalls();
 
 	UPROPERTY()
 	TArray<TObjectPtr<UInstancedStaticMeshComponent>> TileISMs;

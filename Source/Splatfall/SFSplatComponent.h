@@ -37,6 +37,7 @@ enum class ESplatFn : uint8
 struct FSplat
 {
 	FVector3f P = FVector3f::ZeroVector, V = FVector3f::ZeroVector, G = FVector3f::ZeroVector;
+	bool bFacet = false;
 	float Drag = 0.f;
 	float Age = 0.f, Life = 1.f;
 	float R0 = .1f, R1 = -1.f, Rs = 1.f, Len = 1.f;
@@ -74,6 +75,7 @@ struct FSplatDraw
 	FVector3f U;
 	float SigA, SigB;
 	FLinearColor C;
+	bool bFacet;
 };
 
 // Renders thousands of depth-sorted, camera-facing anisotropic Gaussian splats in one dynamic mesh,
@@ -88,6 +90,7 @@ public:
 	USFSplatComponent();
 
 	void Add(const FSplat& S);
+	void AddSpell(FSplat S) { S.bFacet = true; Add(S); }
 	int32 Count() const { return Parts.Num(); }
 	float Clock() const { return SimTime; }
 

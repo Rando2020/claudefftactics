@@ -155,6 +155,27 @@ public:
 				const FVector3f Ay = (Right * -Dir.Y + Up * Dir.X) * Minor;
 
 				const FVector2f C0(S.C.R, S.C.G), C1(S.C.B, S.C.A);
+				// Spell fragments share the simulation and sort pass, but use a raised
+				// four-face kite instead of the Gaussian billboard. UV.x >= 2 selects it.
+				if (S.bFacet)
+				{
+					const FVector3f A = Ax*.59f, B = Ay*.37f;
+					const FVector3f Points[] = {S.P-A,S.P-B,S.P+A,S.P+B,S.P+TangentZ*Minor*.24f};
+					const FVector2f UVs[] = {{2.f,.5f},{2.5f,0.f},{3.f,.5f},{2.5f,1.f},{2.56f,.43f}};
+					const float Shade[] = {.57f,.85f,1.1f,.65f,1.48f};
+					int32 First = 0;
+					for (int32 Kt=0; Kt<5; ++Kt)
+					{
+						FDynamicMeshVertex Vertex(Points[Kt],Right,TangentZ,UVs[Kt],FColor::White);
+						Vertex.TextureCoordinate[1] = C0*Shade[Kt];
+						Vertex.TextureCoordinate[2] = FVector2f(C1.X*Shade[Kt],C1.Y);
+						const int32 Slot = MB.AddVertex(Vertex);
+						if (!Kt) First = Slot;
+					}
+					for (int32 Face=0; Face<4; ++Face)
+						MB.AddTriangle(First+Face,First+(Face+1)%4,First+4);
+					continue;
+				}
 				const FVector2f Corner[4] = {FVector2f(0.f, 0.f), FVector2f(1.f, 0.f), FVector2f(1.f, 1.f), FVector2f(0.f, 1.f)};
 				const FVector3f Pos[4] = {S.P - Ax - Ay, S.P + Ax - Ay, S.P + Ax + Ay, S.P - Ax + Ay};
 				int32 Base = 0;
@@ -327,7 +348,7 @@ void USFSplatComponent::PushToRenderer()
 		}
 		FLinearColor C = S.Ramp ? S.Ramp->Sample(U) : S.Col;
 		C.A = Alpha;
-		Out.Add({S.P * 100.f, Axis, R * 100.f, B * 100.f, C});
+		Out.Add({S.P * 100.f, Axis, R * 100.f, B * 100.f, C, S.bFacet});
 	}
 	if (FSFSplatSceneProxy* Proxy = static_cast<FSFSplatSceneProxy*>(SceneProxy))
 	{
@@ -338,8 +359,8 @@ void USFSplatComponent::PushToRenderer()
 // ------------------------------------------------------------------ material, built in code so the project needs no hand-made assets
 namespace SFMaterials
 {
-static const TCHAR* SplatPackage = TEXT("/Game/Splatfall/Materials/M_GaussianSplat");
-static const TCHAR* SplatObject = TEXT("/Game/Splatfall/Materials/M_GaussianSplat.M_GaussianSplat");
+static const TCHAR* SplatPackage = TEXT("/Game/Splatfall/Materials/M_SpellFacet1");
+static const TCHAR* SplatObject = TEXT("/Game/Splatfall/Materials/M_SpellFacet1.M_SpellFacet1");
 static TWeakObjectPtr<UMaterialInterface> Cached;
 static const TCHAR* TilePackage = TEXT("/Game/Splatfall/Materials/M_PaintedTile6");
 static const TCHAR* TileObject = TEXT("/Game/Splatfall/Materials/M_PaintedTile6.M_PaintedTile6");
@@ -347,8 +368,8 @@ static TWeakObjectPtr<UMaterialInterface> CachedTile;
 static const TCHAR* GlowPackage = TEXT("/Game/Splatfall/Materials/M_TileHighlight2");
 static const TCHAR* GlowObject = TEXT("/Game/Splatfall/Materials/M_TileHighlight2.M_TileHighlight2");
 static TWeakObjectPtr<UMaterialInterface> CachedGlow;
-static const TCHAR* FieldPackage = TEXT("/Game/Splatfall/Materials/M_TileField6");
-static const TCHAR* FieldObject = TEXT("/Game/Splatfall/Materials/M_TileField6.M_TileField6");
+static const TCHAR* FieldPackage = TEXT("/Game/Splatfall/Materials/M_TileField7");
+static const TCHAR* FieldObject = TEXT("/Game/Splatfall/Materials/M_TileField7.M_TileField7");
 static TWeakObjectPtr<UMaterialInterface> CachedField;
 static const TCHAR* PuppetPackage = TEXT("/Game/Splatfall/Materials/M_Puppet3");
 static const TCHAR* PuppetObject = TEXT("/Game/Splatfall/Materials/M_Puppet3.M_Puppet3");
@@ -371,6 +392,20 @@ static bool bFontLooked = false;
 #if WITH_EDITOR
 // Toon Gaussian: the smooth falloff is cut into flat cel bands, a hot core and an ink rim (same as the web shader).
 static const TCHAR* SplatHLSL = TEXT(R"HLSL(
+if (UV.x > 1.5)
+{
+	float2 localUV = UV - float2(2,0);
+	float2 p = localUV*2.0-1.0;
+	float edge = abs(p.x)+abs(p.y);
+	float aa = clamp(fwidth(edge),.012,.35);
+	float3 grain = Texture2DSample(FlowMap,FlowMapSampler,localUV.yx*float2(.067,.14)).rgb;
+	float hot = step(C.b,C.r);
+	float split = smoothstep(.0,.075,abs(p.y+.22*p.x));
+	float cut = lerp(grain.g,grain.r,hot);
+	float glint = (1.0-split)*.55+smoothstep(.4,.78,cut)*.5;
+	float3 tint = C.rgb*(.85+.24*cut) + min(C.rgb,1.4)*glint;
+	return float4(tint,C.a*(1.0-smoothstep(1.0-aa,1.0,edge)));
+}
 float2 v = (UV * 2.0 - 1.0) * 3.0;
 float r2 = dot(v, v);
 float3 col = C.rgb;
@@ -445,6 +480,13 @@ static UMaterial* BuildSplat(UObject* Outer, FName Name, EObjectFlags Flags)
 	Cu->Inputs.Add(InUV);
 	Cu->Inputs.Add(InC);
 	Cu->Inputs.Add(InToon);
+	auto* Flow = AddExpr<UMaterialExpressionTextureObjectParameter>(M);
+	Flow->ParameterName = TEXT("FlowMap");
+	Flow->Texture = LoadObject<UTexture>(nullptr,TEXT("/Engine/EngineResources/WhiteSquareTexture.WhiteSquareTexture"));
+	FCustomInput FlowInput;
+	FlowInput.InputName = TEXT("FlowMap");
+	FlowInput.Input.Expression = Flow;
+	Cu->Inputs.Add(FlowInput);
 
 	auto* Rgb = AddExpr<UMaterialExpressionComponentMask>(M);
 	Rgb->Input.Expression = Cu;
@@ -793,6 +835,22 @@ static UMaterial* BuildHighlight(UObject* Outer, FName Name, EObjectFlags Flags)
 // Per instance: Str (0..1 strength, fades as the field runs out), the tile centre in metres, and which of the four
 // neighbours carry the same field, so a patch of fire reads as one blob instead of a grid of squares.
 static const TCHAR* FieldHLSL = TEXT(R"HLSL(
+// UV.y follows free-fall time down a curved curtain. Freeze by
+// removing the moving section, leaving the underlying frozen cliff.
+if (Kind > 10.5)
+{
+	float2 q = RidgeUV;
+	float2 uv = float2(q.x*.27, q.y - Time*.69);
+	float3 veil = Texture2DSample(RidgeSheet,RidgeSheetSampler,uv).rgb;
+	float3 spray = Texture2DSample(RidgeSheet,RidgeSheetSampler,uv*float2(2.0,1.6)+float2(.13,Time*.21)).rgb;
+	float crest = 1.0-smoothstep(.025,.18,q.y);
+	float broken = smoothstep(.45,.92,q.y);
+	float white = saturate(crest*.69+veil.r*.68+smoothstep(.34,.69,spray.b)*broken);
+	float density = smoothstep(.025,.36,veil.r+.15*spray.b+.18*crest);
+	float fringe = 1.0-smoothstep(.72,1.0,q.y);
+	float3 ink = lerp(float3(.028,.22,.35),float3(.79,1.14,1.3),white);
+	return float4(ink,fringe*density*(.9-.38*broken));
+}
 // The same material also shades the two procedural detail sections.
 // Their vertex channels hold normalised height and facet illumination.
 // Painted plants and timed sprites are batched into separate mesh sections.
@@ -826,15 +884,19 @@ if (Kind > 4.5)
 if (Kind > 2.5)
 {
 	float h = Facet.r, faceShade = Facet.g;
+	float2 cutUV = float2((WP.x+.57*WP.y)*.0028,WP.z*.0026);
+	float3 marks = Texture2DSample(RidgeSheet,RidgeSheetSampler,cutUV-float2(0,Kind<3.5 ? Time*.38 : 0)).rgb;
 	if (Kind < 3.5)
 	{
 		float3 core = lerp(float3(3.6,1.8,.19),float3(2.7,.29,.015),smoothstep(.02,.55,h));
 		float3 tongue = lerp(core,float3(1.22,.045,.005),smoothstep(.45,1.0,h));
-		return float4(tongue*(.78+.29*faceShade), .91-.55*h*h);
+		float filament = smoothstep(.18,.65,marks.r);
+		return float4(tongue*(.68+.29*faceShade+.5*filament),(.95-.49*h*h)*smoothstep(.02,.28,marks.r+.21*(1-h)));
 	}
 	float3 shard = lerp(float3(.025,.19,.34),float3(.32,.87,1.04),h*.43+faceShade*.57);
 	float sheen = smoothstep(.81,1.0,h) + .43*pow(faceShade,6.0);
-	return float4(shard + float3(.64,.97,1.2)*sheen,.89);
+	float fissure = smoothstep(.45,.84,marks.g);
+	return float4(shard + float3(.64,.97,1.2)*(sheen+.66*fissure),.89);
 }
 #define SFH(p) frac(sin(dot(p, float2(127.1, 311.7))) * 43758.5453)
 #define SFN(p) lerp(lerp(SFH(floor(p)), SFH(floor(p) + float2(1, 0)), smoothstep(0.0, 1.0, frac(p).x)), lerp(SFH(floor(p) + float2(0, 1)), SFH(floor(p) + float2(1, 1)), smoothstep(0.0, 1.0, frac(p).x)), smoothstep(0.0, 1.0, frac(p).y))
@@ -1284,7 +1346,7 @@ UMaterialInterface* Splat()
 	if (Cached.IsValid()) return Cached.Get();
 	UMaterialInterface* M = LoadObject<UMaterialInterface>(nullptr, SplatObject, nullptr, LOAD_NoWarn | LOAD_Quiet);
 #if WITH_EDITOR
-	if (!M) M = BuildSplat(GetTransientPackage(), TEXT("M_GaussianSplat_Transient"), RF_Transient);
+	if (!M) M = BuildSplat(GetTransientPackage(), TEXT("M_SpellFacet1_Transient"), RF_Transient);
 #endif
 	if (!M) UE_LOG(LogSplatfall, Warning, TEXT("Splat material missing: open the project in the editor once so it can be created."));
 	Cached = M;
@@ -1573,7 +1635,7 @@ void EnsureAssets()
 	{
 		UPackage* Pkg = CreatePackage(SplatPackage);
 		Pkg->FullyLoad();
-		UMaterial* M = BuildSplat(Pkg, TEXT("M_GaussianSplat"), RF_Public | RF_Standalone);
+		UMaterial* M = BuildSplat(Pkg, TEXT("M_SpellFacet1"), RF_Public | RF_Standalone);
 		SaveAsset(Pkg, M);
 	}
 	if (!LoadObject<UMaterialInterface>(nullptr, TileObject, nullptr, LOAD_NoWarn | LOAD_Quiet))
@@ -1594,7 +1656,7 @@ void EnsureAssets()
 	{
 		UPackage* Pkg = CreatePackage(FieldPackage);
 		Pkg->FullyLoad();
-		UMaterial* M = BuildField(Pkg, TEXT("M_TileField6"), RF_Public | RF_Standalone);
+		UMaterial* M = BuildField(Pkg, TEXT("M_TileField7"), RF_Public | RF_Standalone);
 		SaveAsset(Pkg, M);
 	}
 	if (!LoadObject<UMaterialInterface>(nullptr, PuppetObject, nullptr, LOAD_NoWarn | LOAD_Quiet))
