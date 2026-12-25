@@ -50,6 +50,8 @@ If you need to change a file in someone else's lane, say so in your PR descripti
 | `Tools/build_models.py` | Turns `Art/Characters/Rigged/<class>.glb` into `RawAssets/Models/<class>.mdl`. A class with a model uses it instead of its puppet |
 | `Tools/build_puppets.py` | Rigs `RawAssets/Concepts/<class>_turnaround.png` into `RawAssets/Puppets/` and `RawAssets/Figures/` |
 | `Source/Splatfall/SFCameraPawn.*`, `SFPlayerController.*` | Camera (with tilt-shift DOF) and input |
+| `Source/Splatfall/TacticalTimeComponent.*` | The only owner of game speed: pause, slow motion, hit stop. Never set global time dilation elsewhere |
+| `Source/Splatfall/SpellTrajectoryComponent.*`, `Core/SFTrajectory.h` | Spell paths: preview and flight. See [Aim-Arena.md](Aim-Arena.md) |
 | `Source/Splatfall/SFAudio.*` | Synthesised music and sound effects |
 | `RawAssets/` | Art the game loads from disk: `Portraits/<UnitName>.png`, `Icons/<ability id>.png`, `Concepts/` turnaround sheets, `Fonts/` |
 | `Art/Characters/<class>.glb` | Character models; imported in the editor as `Content/Splatfall/Characters/SM_<class>` |

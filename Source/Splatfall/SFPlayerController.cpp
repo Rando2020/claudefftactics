@@ -1,18 +1,19 @@
 #include "SFPlayerController.h"
 
 #include "EngineUtils.h"
-#include "Kismet/GameplayStatics.h"
 #include "SFBattleManager.h"
 #include "SFCameraPawn.h"
 #include "SFHUD.h"
 #include "SFLabPicker.h"
 #include "SFAudio.h"
+#include "TacticalTimeComponent.h"
 
 ASFPlayerController::ASFPlayerController()
 {
 	bShowMouseCursor = true;
 	bEnableClickEvents = true;
 	bEnableMouseOverEvents = true;
+	Time = CreateDefaultSubobject<UTacticalTimeComponent>(TEXT("Time"));
 }
 
 void ASFPlayerController::BeginPlay()
@@ -35,7 +36,8 @@ void ASFPlayerController::PlayerTick(float DeltaTime)
 {
 	Super::PlayerTick(DeltaTime);
 	ASFBattleManager* M = Manager();
-	if (!M) return;
+	if (!M || !Time) return;
+	if (M->InScene() || M->AtCamp()) Time->SetPaused(false);
 	ASFCameraPawn* Cam = Cast<ASFCameraPawn>(GetPawn());
 
 #if !UE_BUILD_SHIPPING
@@ -77,18 +79,14 @@ void ASFPlayerController::PlayerTick(float DeltaTime)
 		{
 			FX.Exit = true;
 			FX.Loop = FX.Auto = FX.Queue = false;
-			UGameplayStatics::SetGlobalTimeDilation(this, 1.f);
-			bSlowMo = false;
+			Time->SetSlow(false);
 		}
 		if (FX.Exit) return;
 		if (WasInputKeyJustPressed(EKeys::H)) FX.HideUI = !FX.HideUI;
 		if (WasInputKeyJustPressed(EKeys::C)) FX.Cinema = !FX.Cinema;
 		if (WasInputKeyJustPressed(EKeys::P)) FX.Capture = !FX.Capture;
 		if (WasInputKeyJustPressed(EKeys::T))
-		{
-			bSlowMo = !bSlowMo;
-			UGameplayStatics::SetGlobalTimeDilation(this, bSlowMo ? .25f : 1.f);
-		}
+			Time->ToggleSlow();
 		if (Cam)
 		{
 			if (WasInputKeyJustPressed(EKeys::Q)) Cam->RotateStep(-1);
@@ -229,6 +227,13 @@ void ASFPlayerController::PlayerTick(float DeltaTime)
 	if (const ASFHUD* Hud = Cast<ASFHUD>(GetHUD()))
 		if (GetMousePosition(Mx, My)) Row = Hud->MenuRowAt(FVector2D(Mx, My));
 	if (Row >= 0) M->MenuHover(Row);
+	if (WasInputKeyJustPressed(EKeys::P)) Time->TogglePaused();
+	// Giving the order starts time again. Menus, aiming and the camera are free while paused.
+	const ESFState Asking = M->GetState();
+	const bool bPicked = WasInputKeyJustPressed(EKeys::LeftMouseButton) && Row < 0 && X >= 0 &&
+		(Asking == ESFState::SelectMove || Asking == ESFState::SelectTarget || Asking == ESFState::SelectFacing);
+	const bool bFaced = Asking == ESFState::SelectFacing && (WasInputKeyJustPressed(EKeys::Enter) || WasInputKeyJustPressed(EKeys::SpaceBar));
+	if (bPicked || bFaced) Time->SetPaused(false);
 	if (WasInputKeyJustPressed(EKeys::LeftMouseButton))
 	{
 		if (Row >= 0) M->MenuSelect(Row);
@@ -267,8 +272,5 @@ void ASFPlayerController::PlayerTick(float DeltaTime)
 	}
 	if (WasInputKeyJustPressed(EKeys::M)) M->ToggleMusic();
 	if (WasInputKeyJustPressed(EKeys::T))
-	{
-		bSlowMo = !bSlowMo;
-		UGameplayStatics::SetGlobalTimeDilation(this, bSlowMo ? .25f : 1.f);
-	}
+		Time->ToggleSlow();
 }

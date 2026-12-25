@@ -16,6 +16,7 @@ class UPointLightComponent;
 class UProceduralMeshComponent;
 class USFSplatComponent;
 class USFAudioComponent;
+class USpellTrajectoryComponent;
 class APostProcessVolume;
 
 UENUM(BlueprintType)
@@ -197,6 +198,10 @@ public:
 	UPROPERTY(VisibleAnywhere, Category = "Splatfall|Audio")
 	TObjectPtr<USFAudioComponent> Audio;
 
+	// Draws the flight of the spell being aimed. Only Fireball has a path so far.
+	UPROPERTY(VisibleAnywhere, Category = "Splatfall|FX")
+	TObjectPtr<USpellTrajectoryComponent> Aim;
+
 	void ToggleMusic();
 
 	// ---- campaign flow: title, story beats, results
@@ -361,6 +366,7 @@ private:
 	TArray<bool> PathSlides(const sf::Unit& U, const std::vector<sf::Step>& Path) const;
 	void MoveWithTerrain(int32 Idx, const std::vector<sf::Step>& Path); // animate, apply, report fire and ice
 	void UpdateMovePreview();
+	void UpdateAim();
 
 	// splat terrain on the board: painted slabs plus living splats (embers, frost glints, holy motes)
 	void BuildFieldLayers();

@@ -1,0 +1,109 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "GameFramework/Actor.h"
+#include "GameFramework/GameModeBase.h"
+#include "GameFramework/HUD.h"
+#include "GameFramework/PlayerController.h"
+#include "SpellTrajectoryComponent.h"
+#include "SFAimArena.generated.h"
+
+class UInstancedStaticMeshComponent;
+class UMaterialInterface;
+class UStaticMesh;
+class UTacticalTimeComponent;
+
+// A plain test board for aiming: steps, pillars to ricochet off, dummies and a gravity well. It uses none of the battle
+// code, so aiming can be tested alone. Drop it in any level, or start the game with ASFAimGameMode and it spawns itself.
+UCLASS()
+class SPLATFALL_API ASFAimArena : public AActor
+{
+	GENERATED_BODY()
+
+public:
+	ASFAimArena();
+	virtual void BeginPlay() override;
+
+	UFUNCTION(BlueprintCallable, Category = "Aim arena")
+	void SetSpell(int32 Index); // 0 lob, 1 ricochet, 2 lob through the gravity well
+	UFUNCTION(BlueprintCallable, Category = "Aim arena")
+	void CycleBlast();
+	void Hover(const FVector& World);
+	void Fire();
+	int32 GetSpell() const { return Spell; }
+	const FString& GetReport() const { return Report; }
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Aim arena")
+	TObjectPtr<USpellTrajectoryComponent> Aim;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Aim arena", meta = (ClampMin = "0", ClampMax = "12"))
+	int32 RicochetBounces = 3;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Aim arena")
+	FIntPoint CasterTile = FIntPoint(1, 5);
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Aim arena")
+	TArray<FIntPoint> Dummies = {FIntPoint(8, 5), FIntPoint(9, 9), FIntPoint(5, 1)};
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Aim arena")
+	TArray<FIntPoint> Pillars = {FIntPoint(6, 7), FIntPoint(10, 3), FIntPoint(3, 9), FIntPoint(7, 2)};
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Aim arena")
+	FIntPoint WellTile = FIntPoint(5, 7);
+
+private:
+	static constexpr int32 Side = 12;
+	float TopOf(FIntPoint Tile) const;
+	FVector TileWorld(FIntPoint Tile) const;
+	bool OnBoard(FIntPoint Tile) const { return Tile.X >= 0 && Tile.Y >= 0 && Tile.X < Side && Tile.Y < Side; }
+	void AimAgain();
+	UFUNCTION()
+	void HandleLanded(const FSpellImpact& Impact);
+
+	FSpellBoard Board;
+	int32 Spell = 0;
+	FIntPoint Target = FIntPoint(-1, -1);
+	FString Report;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UStaticMesh> CubeMesh;
+	UPROPERTY(Transient)
+	TObjectPtr<UStaticMesh> CylinderMesh;
+	UPROPERTY(Transient)
+	TObjectPtr<UMaterialInterface> BaseMaterial;
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UInstancedStaticMeshComponent>> Blocks;
+};
+
+UCLASS()
+class SPLATFALL_API ASFAimController : public APlayerController
+{
+	GENERATED_BODY()
+
+public:
+	ASFAimController();
+	virtual void BeginPlay() override;
+	virtual void PlayerTick(float DeltaTime) override;
+	ASFAimArena* Arena();
+
+	UPROPERTY(VisibleAnywhere, Category = "Aim arena")
+	TObjectPtr<UTacticalTimeComponent> Time;
+
+private:
+	TWeakObjectPtr<ASFAimArena> CachedArena;
+};
+
+UCLASS()
+class SPLATFALL_API ASFAimHUD : public AHUD
+{
+	GENERATED_BODY()
+
+public:
+	virtual void DrawHUD() override;
+};
+
+UCLASS()
+class SPLATFALL_API ASFAimGameMode : public AGameModeBase
+{
+	GENERATED_BODY()
+
+public:
+	ASFAimGameMode();
+	virtual void StartPlay() override;
+};

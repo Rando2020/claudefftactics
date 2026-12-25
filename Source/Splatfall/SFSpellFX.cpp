@@ -21,6 +21,7 @@
 #include "HAL/PlatformTime.h"
 #include "Kismet/GameplayStatics.h"
 #include "SFSplatComponent.h"
+#include "TacticalTimeComponent.h"
 
 namespace
 {
@@ -243,6 +244,8 @@ void FSFSpellFX::Shake(float A) { if (ShakeFn) ShakeFn(A * 1.6f); }
 void FSFSpellFX::HitStop(float Sec)
 {
 	if (!Owner) return;
+	// One owner of game speed, so a hit no longer cancels slow motion or a tactical pause.
+	if (UTacticalTimeComponent* Clock = UTacticalTimeComponent::Find(Owner)) { Clock->HitStop(Sec); return; }
 	UGameplayStatics::SetGlobalTimeDilation(Owner, .04f);
 	HitStopEnd = FMath::Max(HitStopEnd, FPlatformTime::Seconds() + Sec);
 }

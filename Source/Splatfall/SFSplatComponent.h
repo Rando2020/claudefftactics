@@ -125,6 +125,8 @@ UMaterialInterface* Splat();
 UMaterialInterface* PaintedTile();
 // Translucent glowing outline for move / range / area tiles (parameter Color).
 UMaterialInterface* TileHighlight();
+// The spell aiming ring and path dots. Parameters PrimaryColor, SecondaryColor, RingCenter, RingRadius (cm), Clock, Solid.
+UMaterialInterface* AimRing();
 // Splat terrain on a tile (fire, ice, holy ground). Parameter Kind 0/1/2; per-instance Str, centre and neighbours.
 UMaterialInterface* TileField();
 // The UI serif (Marcellus), or null if it hasn't been built yet.

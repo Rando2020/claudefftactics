@@ -33,6 +33,7 @@
 #include "Materials/MaterialInterface.h"
 #include "Misc/ScopeExit.h"
 #include "SFAudio.h"
+#include "SpellTrajectoryComponent.h"
 #include "SFSpellStyle.h"
 #include "SFCameraPawn.h"
 #include "SFGameInstance.h"
@@ -61,6 +62,8 @@ ASFBattleManager::ASFBattleManager()
 	Splats = CreateDefaultSubobject<USFSplatComponent>(TEXT("Splats"));
 	Splats->SetupAttachment(RootComponent);
 	Audio = CreateDefaultSubobject<USFAudioComponent>(TEXT("Audio"));
+	Aim = CreateDefaultSubobject<USpellTrajectoryComponent>(TEXT("Aim"));
+	Aim->SetupAttachment(RootComponent);
 	static ConstructorHelpers::FObjectFinder<UStaticMesh> CubeF(TEXT("/Engine/BasicShapes/Cube.Cube"));
 	static ConstructorHelpers::FObjectFinder<UStaticMesh> SphereF(TEXT("/Engine/BasicShapes/Sphere.Sphere"));
 	static ConstructorHelpers::FObjectFinder<UStaticMesh> CylF(TEXT("/Engine/BasicShapes/Cylinder.Cylinder"));
@@ -2255,6 +2258,20 @@ void ASFBattleManager::BeginTarget(const std::string& AbilityId, int32 Rank)
 	RefreshHighlights();
 }
 
+// Fireball's preview is the same curve FSFSpellFX::SquareFire flies: from the hand, rising .45 of a tile over .3 s.
+// The rules let it pass over scenery, so the preview does too.
+void ASFBattleManager::UpdateAim()
+{
+	if (!Aim) return;
+	const ASFUnitActor* Caster = State == ESFState::SelectTarget && Targeting.id == "fireball" && !AoeSet.IsEmpty() ? GetUnitActor(Active) : nullptr;
+	if (!IsValid(Caster) || !sf::Battle::InBounds(HoverX, HoverZ)) { Aim->Clear(); return; }
+	FSFFxCast Pose;
+	Pose.CasterFeet = FVector3f(Caster->GetActorLocation() / 100.f);
+	Pose.CasterH = Caster->GetHeight() / 100.f;
+	const FVector Top = TileTop(HoverX, HoverZ);
+	Aim->ShowArc(FVector(Pose.Hand(FVector3f(Top / 100.f))) * 100. + FVector(0, 0, 10), Top + FVector(0, 0, 24), .45f * TileSize, .3f);
+}
+
 void ASFBattleManager::UpdateTargetHint()
 {
 	if (State == ESFState::SelectTarget) { StormRoute.Reset(); WhiteTiles.Reset(); }
@@ -2949,6 +2966,7 @@ void ASFBattleManager::Tick(float DeltaSeconds)
 	SpellFX.Tick(DeltaSeconds);
 	TickFields(DeltaSeconds);
 	TickFalls();
+	UpdateAim();
 	SceneAge += DeltaSeconds;
 	Status.Age += DeltaSeconds;
 	Status.UnitAge += DeltaSeconds;

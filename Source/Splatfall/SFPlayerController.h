@@ -5,6 +5,7 @@
 #include "SFPlayerController.generated.h"
 
 class ASFBattleManager;
+class UTacticalTimeComponent;
 
 // Mouse picks tiles; keyboard drives menus and the camera. Keys are polled so no input assets are needed.
 UCLASS()
@@ -17,9 +18,12 @@ public:
 	virtual void BeginPlay() override;
 	virtual void PlayerTick(float DeltaTime) override;
 
+	// Pause, slow motion and hit stop
+	UPROPERTY(VisibleAnywhere, Category = "Splatfall")
+	TObjectPtr<UTacticalTimeComponent> Time;
+
 private:
 	ASFBattleManager* Manager();
 	TWeakObjectPtr<ASFBattleManager> CachedManager;
-	bool bSlowMo = false;
 	FVector2D LastStatusMouse = FVector2D::ZeroVector; // a resting mouse leaves the status cursor alone
 };

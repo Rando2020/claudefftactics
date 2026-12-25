@@ -831,6 +831,95 @@ static UMaterial* BuildHighlight(UObject* Outer, FName Name, EObjectFlags Flags)
 	return M;
 }
 
+// One ring drawn across every tile it covers, whatever their heights: each tile's quad draws its own piece from world position.
+// Broken arcs turn slowly at the rim, a pulse closes in on the centre, and each tile keeps an outline so the footprint is exact.
+static const TCHAR* AimRingHLSL = TEXT(R"HLSL(
+if (Solid > 0.5) return float4(Primary.rgb, 0.92);
+float2 q = (WP.xy - Center.xy) / max(Radius, 1.0);
+float r = length(q);
+float aa = max(fwidth(r), 0.002);
+float turn = atan2(q.y, q.x) / 6.2831853 + Clock * 0.05;
+float gap = abs(frac(turn * 8.0) - 0.5);
+float arcs = smoothstep(0.10, 0.14, gap);
+float rim = smoothstep(0.86 - aa, 0.86 + aa, r) * (1.0 - smoothstep(0.96 - aa, 0.96 + aa, r)) * arcs;
+float hot = 1.0 - frac(Clock * 0.6);
+float pulse = (1.0 - smoothstep(0.03, 0.09, abs(r - hot))) * hot * 0.55;
+float2 c = abs(UV - 0.5) * 2.0;
+float e = max(c.x, c.y);
+float ea = max(fwidth(e) * 1.5, 0.004);
+float edge = smoothstep(0.90 - ea, 0.90 + ea, e) * (1.0 - smoothstep(0.96, 0.98 + ea, e));
+float a = saturate(max(max(rim, pulse), max(edge * 0.55, 0.14)));
+float3 ink = lerp(Primary.rgb, Secondary.rgb, saturate(max(rim, pulse)));
+return float4(ink, a * 0.65);
+)HLSL");
+
+static UMaterial* BuildAimRing(UObject* Outer, FName Name, EObjectFlags Flags)
+{
+	UMaterial* M = NewObject<UMaterial>(Outer, Name, Flags);
+	M->MaterialDomain = MD_Surface;
+	M->BlendMode = BLEND_Translucent;
+	M->SetShadingModel(MSM_Unlit);
+	// Set before shader compilation, including standalone -game without GIsEditor.
+	M->SetUsageByFlag(MATUSAGE_InstancedStaticMeshes, true);
+
+	auto* Cu = AddExpr<UMaterialExpressionCustom>(M);
+	Cu->Description = TEXT("SpellAimRing");
+	Cu->OutputType = CMOT_Float4;
+	Cu->Code = AimRingHLSL;
+	Cu->Inputs.Reset();
+	auto AddIn = [Cu](const TCHAR* InName, UMaterialExpression* E) {
+		FCustomInput In;
+		In.InputName = InName;
+		In.Input.Expression = E;
+		Cu->Inputs.Add(In);
+	};
+	auto Vec = [M](const TCHAR* InName, const FLinearColor& Def) {
+		auto* V = AddExpr<UMaterialExpressionVectorParameter>(M);
+		V->ParameterName = InName;
+		V->DefaultValue = Def;
+		return V;
+	};
+	auto Scalar = [M](const TCHAR* InName, float Def) {
+		auto* V = AddExpr<UMaterialExpressionScalarParameter>(M);
+		V->ParameterName = InName;
+		V->DefaultValue = Def;
+		return V;
+	};
+	AddIn(TEXT("WP"), AddExpr<UMaterialExpressionWorldPosition>(M));
+	AddIn(TEXT("UV"), AddExpr<UMaterialExpressionTextureCoordinate>(M));
+	AddIn(TEXT("Primary"), Vec(TEXT("PrimaryColor"), FLinearColor(1.f, .42f, .08f)));
+	AddIn(TEXT("Secondary"), Vec(TEXT("SecondaryColor"), FLinearColor(1.f, .86f, .45f)));
+	AddIn(TEXT("Center"), Vec(TEXT("RingCenter"), FLinearColor(0.f, 0.f, 0.f)));
+	AddIn(TEXT("Radius"), Scalar(TEXT("RingRadius"), 150.f));
+	AddIn(TEXT("Clock"), Scalar(TEXT("Clock"), 0.f));
+	AddIn(TEXT("Solid"), Scalar(TEXT("Solid"), 0.f));
+
+	auto Mask = [M, Cu](bool bAlpha) {
+		auto* C = AddExpr<UMaterialExpressionComponentMask>(M);
+		C->Input.Expression = Cu;
+		C->R = C->G = C->B = !bAlpha;
+		C->A = bAlpha;
+		return C;
+	};
+	UMaterialExpression* Emissive = Mask(false);
+	if (UClass* EyeClass = FindObject<UClass>(nullptr, TEXT("/Script/Engine.MaterialExpressionEyeAdaptation")))
+	{
+		UMaterialExpression* Eye = NewObject<UMaterialExpression>(M, EyeClass);
+		Eye->Material = M;
+		M->GetExpressionCollection().AddExpression(Eye);
+		auto* Div = AddExpr<UMaterialExpressionDivide>(M);
+		Div->A.Expression = Emissive;
+		Div->B.Expression = Eye;
+		Emissive = Div;
+	}
+	UMaterialEditorOnlyData* ED = M->GetEditorOnlyData();
+	ED->EmissiveColor.Expression = Emissive;
+	ED->Opacity.Expression = Mask(true);
+	M->PreEditChange(nullptr);
+	M->PostEditChange();
+	return M;
+}
+
 // Splat terrain painted on a tile: scorched ground with glowing cracks (Kind 0), a frost sheet (1), a golden consecration ring (2).
 // Per instance: Str (0..1 strength, fades as the field runs out), the tile centre in metres, and which of the four
 // neighbours carry the same field, so a patch of fire reads as one blob instead of a grid of squares.
@@ -1373,6 +1462,19 @@ UMaterialInterface* TileHighlight()
 	if (!M) M = BuildHighlight(GetTransientPackage(), TEXT("M_TileHighlight2_Transient"), RF_Transient);
 #endif
 	CachedGlow = M;
+	return M;
+}
+
+UMaterialInterface* AimRing()
+{
+	static TWeakObjectPtr<UMaterialInterface> Cached;
+	if (Cached.IsValid()) return Cached.Get();
+	UMaterialInterface* M = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Splatfall/Materials/M_VFX_AimRing1.M_VFX_AimRing1"), nullptr, LOAD_NoWarn | LOAD_Quiet);
+#if WITH_EDITOR
+	// Built in memory until the saved asset is approved, so a packaged build has no ring yet.
+	if (!M) M = BuildAimRing(GetTransientPackage(), TEXT("M_VFX_AimRing1_Transient"), RF_Transient);
+#endif
+	Cached = M;
 	return M;
 }
 

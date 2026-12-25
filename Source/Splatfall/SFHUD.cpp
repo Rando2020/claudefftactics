@@ -21,6 +21,7 @@
 #include "SFBattleManager.h"
 #include "SFSplatComponent.h"
 #include "SFUnitActor.h"
+#include "TacticalTimeComponent.h"
 
 using namespace SFArt;
 
@@ -531,6 +532,8 @@ void ASFHUD::DrawHUD()
 	if (LogLines.Num() > 0) TxtCenter(LogLines.Last(), SW * .5f, 92.f * s, Sans(), 17.f * s, WithA(Parch, .55f));
 
 	DrawKeys(M);
+	if (const UTacticalTimeComponent* Clock = UTacticalTimeComponent::Find(this); Clock && Clock->IsPaused() && !M->IsStatusOpen())
+		TxtCenter(TEXT("TACTICAL PAUSE    P to resume"), SW * .5f, 124.f * s, Serif(), 26.f * s, Gold);
 	DrawBanner(M);
 	if (M->ReactionAge<1.5f && !M->IsStatusOpen())
 	{

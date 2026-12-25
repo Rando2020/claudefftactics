@@ -48,8 +48,8 @@ void ASFCameraPawn::FrameSkill(FVector From, FVector To, float Duration)
 void ASFCameraPawn::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
-	// camera motion runs on real time so slow-mo and hit-stop never make it sluggish
-	const float Dt = DeltaSeconds / FMath::Max(GetActorTimeDilation(), .01f);
+	// camera motion runs on real time so slow-mo, hit-stop and the tactical pause never make it sluggish
+	const float Dt = DeltaSeconds / FMath::Max(GetActorTimeDilation(), .0001f);
 	Yaw = FMath::FInterpTo(Yaw, TargetYaw, Dt, 8.f);
 	float Weight = 0.f;
 	FVector Aim = TargetLocation;
