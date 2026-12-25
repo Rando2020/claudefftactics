@@ -155,6 +155,8 @@ public:
 		bool Record = false, StepOnce = false;
 		FString Session;
 		int32 NextPick = 0, NextRank = 1;
+		int32 BrowserPage = 0;
+		bool Browsing = false;
 		int32 Pick = 0, Rank = 1, Hits = 0, Expected = 0, Runs = 0, Failures = 0;
 		float Hold = 0.f;
 		bool Active = false, Playing = false, Queue = false, Loop = false, Auto = false;

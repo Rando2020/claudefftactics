@@ -5,6 +5,7 @@
 #include "SFBattleManager.h"
 #include "SFCameraPawn.h"
 #include "SFHUD.h"
+#include "SFLabPicker.h"
 #include "SFAudio.h"
 
 ASFPlayerController::ASFPlayerController()
@@ -96,20 +97,43 @@ void ASFPlayerController::PlayerTick(float DeltaTime)
 			if (WasInputKeyJustPressed(EKeys::MouseScrollDown)) Cam->Zoom(1.1f);
 		}
 		if (FX.Auto) return;
+		namespace Picker = SFLabPicker;
+		float MX=0, MY=0;
+		int32 VW=0, VH=0;
+		GetViewportSize(VW,VH);
+		int32 Choice=Picker::NoHit;
+		if (!FX.HideUI && WasInputKeyJustPressed(EKeys::LeftMouseButton) && GetMousePosition(MX,MY))
+			Choice=Picker::Layout(VW,VH).Hit(MX,MY,FX.Browsing,FX.BrowserPage,FX.Ids.Num(),FX.Ranks[FX.NextPick]);
+		if (FX.HideUI || WasInputKeyJustPressed(EKeys::Escape)) FX.Browsing=false;
+		if (Choice==Picker::Browse || WasInputKeyJustPressed(EKeys::Tab))
+		{
+			FX.HideUI=false;
+			FX.Browsing=!FX.Browsing;
+			FX.BrowserPage=FX.NextPick/Picker::PageSize;
+			return;
+		}
+		if (FX.Browsing)
+		{
+			const int32 Pages=1+(FX.Ids.Num()-1)/Picker::PageSize;
+			if (Choice==Picker::ForwardPage || WasInputKeyJustPressed(EKeys::PageDown)) FX.BrowserPage=(FX.BrowserPage+1)%Pages;
+			if (Choice==Picker::BackPage || WasInputKeyJustPressed(EKeys::PageUp)) FX.BrowserPage=(FX.BrowserPage+Pages-1)%Pages;
+		}
+		if (Choice>=0) Picker::Select(FX,Choice,FX.NextRank);
+		if (Choice<=Picker::Rank1) Picker::Select(FX,FX.NextPick,1+Picker::Rank1-Choice);
+		if (Choice==Picker::Replay) Picker::Select(FX,FX.NextPick,FX.NextRank);
 		if (WasInputKeyJustPressed(EKeys::G)) { FX.Surface = (FX.Surface + 1) % 4; FX.Queue = true; }
 		if (WasInputKeyJustPressed(EKeys::F)) { FX.Formation = (FX.Formation + 1) % 3; FX.Queue = true; }
 		if (WasInputKeyJustPressed(EKeys::L)) FX.Loop = !FX.Loop;
 		if (WasInputKeyJustPressed(EKeys::SpaceBar)) FX.Queue = true;
-		const int32 Step = int32(WasInputKeyJustPressed(EKeys::Right)) - int32(WasInputKeyJustPressed(EKeys::Left));
+		const int32 Step = int32(Choice==Picker::Next || WasInputKeyJustPressed(EKeys::Right) || WasInputKeyJustPressed(EKeys::D))
+			- int32(Choice==Picker::Previous || WasInputKeyJustPressed(EKeys::Left) || WasInputKeyJustPressed(EKeys::A));
 		if (Step)
 		{
-			FX.NextPick = (FX.NextPick + Step + FX.Ids.Num()) % FX.Ids.Num();
-			FX.NextRank = FMath::Min(FX.NextRank, FX.Ranks[FX.NextPick]);
-			FX.Queue = true;
+			Picker::Select(FX,(FX.NextPick + Step + FX.Ids.Num()) % FX.Ids.Num(),FX.NextRank);
 		}
 		const FKey RankKeys[] = { EKeys::One, EKeys::Two, EKeys::Three };
 		for (int32 R = 0; R < FMath::Min(3, FX.Ranks[FX.NextPick]); ++R)
-			if (WasInputKeyJustPressed(RankKeys[R])) { FX.NextRank = R + 1; FX.Queue = true; }
+			if (WasInputKeyJustPressed(RankKeys[R])) Picker::Select(FX,FX.NextPick,R+1);
 		return;
 	}
 #endif

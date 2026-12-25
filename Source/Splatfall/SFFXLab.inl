@@ -170,7 +170,7 @@ void ASFBattleManager::TickLab(float Dt)
 		SceneAge = 0.f;
 		return;
 	}
-	if (Lab.Queue || Lab.Loop)
+	if (!Lab.Browsing && (Lab.Queue || Lab.Loop))
 	{
 		if (!Lab.Auto) { Lab.Pick = Lab.NextPick; Lab.Rank = Lab.NextRank; }
 		CastLab();
@@ -245,6 +245,10 @@ void ASFBattleManager::CastLab()
 			Fx.LineTiles.Add(FVector3f(TileTop(X,Fx.Tz) / 100.));
 		}
 	LabFireBoard.Reset();
+	FireArea.Reset();
+	FireNotches.Reset();
+	bFireCasting=false;
+	FirePeak=0.f;
 	SyncFields(false);
 	const int32 Cells = sf::W * sf::D;
 	if (Lab.Surface && FieldTarget.Num() == 3 * Cells)
