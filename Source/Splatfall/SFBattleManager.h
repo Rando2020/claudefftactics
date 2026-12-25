@@ -139,6 +139,8 @@ public:
 #if !UE_BUILD_SHIPPING
 	struct FLab
 	{
+		ESFLook Look = ESFLook::Hybrid, NextLook = ESFLook::Hybrid;
+		int32 StudioPackages = 0;
 		TArray<FString> Ids, Names;
 		TArray<int32> Ranks;
 		TArray<FVector> Homes;

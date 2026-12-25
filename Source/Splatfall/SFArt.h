@@ -25,6 +25,7 @@ inline FLinearColor ClassColor(const std::string& Cls)
 	if (Cls == "knight") return FLinearColor(.3f, .42f, .7f);
 	if (Cls == "mage") return FLinearColor(.45f, .28f, .66f);
 	if (Cls == "cleric") return FLinearColor(.75f, .66f, .4f);
+	if (Cls == "ranger") return FLinearColor(.29f, .51f, .22f);
 	if (Cls == "shaper") return FLinearColor(.24f, .55f, .5f);
 	if (Cls == "goblin") return FLinearColor(.32f, .55f, .28f);
 	if (Cls == "brute") return FLinearColor(.6f, .3f, .22f);

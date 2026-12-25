@@ -18,6 +18,10 @@ struct SpellStyle
 inline const SpellStyle* StyleFor(const std::string& id, const std::string& job)
 {
 	static constexpr SpellStyle styles[] = {
+		{"pinshot", "armor", "whoosh", "#86d45a", "#dcff99", 3, 12},
+		{"windpiercer", "whoosh", "ice", "#2acfc1", "#bcfff6", 4, 12},
+		{"arrowrain", "hit_heavy", "whoosh", "#799aff", "#d8edff", 5, 12},
+		{"hawkeye", "hit_heavy", "armor", "#ff8632", "#ffe18e", 6, 12},
 		{"downpour", "terrain", "whoosh", "#318cca", "#a3faff", 5, 10},
 		{"flashfreeze", "ice", "zap", "#60dcff", "#efffff", 6, 10},
 		{"gale", "whoosh", "terrain", "#5acbad", "#caffdd", 7, 10},

@@ -699,7 +699,7 @@ static void TestStages()
 			EXPECT(!b.Reachable(u).empty(), "every unit can move at the start");
 			(u.team == Team::Player ? players : enemies)++;
 		}
-		EXPECT(players == 3 && enemies >= 3, "a full party against a band");
+		EXPECT(players == 4 && enemies >= 3, "a full party against a band");
 		for (int z = 0; z < D; ++z)
 			for (int x = 0; x < W; ++x)
 			{
@@ -711,6 +711,39 @@ static void TestStages()
 			for (int x = 0; x < W; ++x) painted += b.tiles[z][x].field != Field::None;
 		EXPECT(painted == static_cast<int>(s.paint.size()), "stage terrain is painted on the board");
 		EXPECT(!s.intro.empty() && !s.outro.empty(), "every battle has a story beat");
+	}
+	Battle hunt = Battle::FromStage(st[0], 7);
+	Unit& ranger = U(hunt, "Rowan");
+	Unit& raider = U(hunt, "Snik");
+	EXPECT(ranger.name == "Rowan" && ranger.cls == "ranger", "Rowan joins the party");
+	raider.x = ranger.x + 5;
+	raider.z = ranger.z;
+	const auto shot = hunt.AbFor(ranger, "attack");
+	EXPECT(shot.range == 5 && shot.mp == 0 && hunt.AbFor(hunt.units[0], "attack").range == 1, "only the ranger has bow reach");
+	hunt.Perform(ranger, hunt.AbFor(ranger, "pinshot"), raider.x, raider.z);
+	EXPECT(raider.hp < raider.hpMax && raider.st.prison == 1 && ranger.mp == ranger.mpMax - 6, "pinning shot damages and roots");
+	Battle range = Battle::FromStage(st[0], 12);
+	Unit& archer = U(range, "Rowan");
+	Unit& nearFoe = U(range, "Snik");
+	Unit& farFoe = U(range, "Grub");
+	Unit& ally = U(range, "Lys");
+	nearFoe.x=6; nearFoe.z=1;
+	ally.x=7; ally.z=1;
+	farFoe.x=8; farFoe.z=1;
+	const auto wind = range.AbFor(archer,"windpiercer");
+	const auto rain = range.AbFor(archer,"arrowrain");
+	const auto eye = range.AbFor(archer,"hawkeye");
+	EXPECT(range.AoeTiles(wind,9,1).size()==5 && range.Affected(wind,archer,9,1)==std::vector<int>({nearFoe.id,farFoe.id}), "pierce in travel order past allies");
+	EXPECT(!range.ValidTarget(wind,archer,8,2) && !range.ValidTarget(wind,archer,11,1), "reject diagonal and overlong shots");
+	EXPECT(range.AoeTiles(rain,7,1).size()==5 && range.AoeTiles(rain,0,0).size()==3, "arrow rain cross clips at edges");
+	EXPECT(!range.ValidTarget(eye,archer,7,1) && !range.ValidTarget(rain,archer,5,1), "no allied or point blank target");
+	EXPECT(range.Perform(archer,rain,7,1).hits.size()==2 && ally.hp==ally.hpMax, "volley spares center ally");
+	EXPECT(range.Perform(archer,eye,8,1).hits.size()==1 && farFoe.st.broken==2, "hawk shot breaks armor");
+	EXPECT(range.Perform(archer,wind,9,1).hits.size()==2 && archer.mp==0, "one full sequence costs 18 MP");
+	for (const char* skill : {"windpiercer","arrowrain","hawkeye"})
+	{
+		archer.job.jp=100;
+		EXPECT(range.Learn(archer,skill) && range.Learn(archer,skill) && range.AbFor(archer,skill,3).lv==3,"train archery to rank three");
 	}
 	// each chapter shows off its own terrain trick
 	auto Count = [](const Battle& b, Field f) { int n = 0; for (int z = 0; z < D; ++z) for (int x = 0; x < W; ++x) n += b.tiles[z][x].field == f; return n; };
@@ -897,7 +930,7 @@ static void TestEquipment()
 	Battle c = Battle::FromStage(st[0], 6);
 	Battle::Equip(U(c, "Aldric"), 0, "lionheart");
 	c.CollectGear(g);
-	EXPECT(g.worn.size() == 3 && !g.worn.count("Morg"), "only the party's gear is kept");
+	EXPECT(g.worn.size() == 4 && g.worn.count("Rowan") && !g.worn.count("Morg"), "only the party's gear is kept");
 	Battle n = Battle::FromStage(st[1], 6, nullptr, &g);
 	EXPECT(U(n, "Aldric").gear[0] == "lionheart" && U(n, "Aldric").hp == U(n, "Aldric").hpMax, "Lionheart comes along, at full HP");
 	for (const Stage& sg : st) for (const std::string& id : sg.loot) EXPECT(FindItem(id), "loot exists");
@@ -1310,7 +1343,7 @@ static void TestTraining()
 	u.job.jp=120;
 	EXPECT(pick(2,"steadfast") && pick(4,"steadfast") && u.sureFooted,"equip footing");
 	EXPECT(pick(2,"anchorfall"),"anchor learned");
-	auto& foe=b.units[3];
+	auto& foe=U(b, "Snik");
 	foe.x=u.x; foe.z=u.z+1; foe.st.broken=2; foe.ct=44;
 	b.Perform(u,b.AbFor(u,"anchorfall"),foe.x,foe.z);
 	EXPECT(foe.ct==24 && u.st.barrier==6,"steal CT against broken");
@@ -1411,6 +1444,8 @@ static void TestRankEffects()
 static void TestRankCoverage()
 {
 	Battle b=Battle::Demo();
+	Battle chapter=Battle::FromStage(Stages()[0],7);
+	b.units.push_back(U(chapter,"Rowan"));
 	std::set<std::string> sounds, seals;
 	for (Unit u : b.units)
 	{

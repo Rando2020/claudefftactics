@@ -3,7 +3,7 @@
 // Shared canvas and mouse coordinates. All pages are accessible even at narrow aspect ratios.
 namespace SFLabPicker
 {
-enum Action { NoHit=-1, Previous=-2, Next=-3, Browse=-4, Replay=-5, BackPage=-6, ForwardPage=-7, Rank1=-10 };
+enum Action { NoHit=-1, Previous=-2, Next=-3, Browse=-4, Replay=-5, BackPage=-6, ForwardPage=-7, Style=-8, Rank1=-10 };
 constexpr int Columns=4, Rows=12, PageSize=Rows*Columns;
 struct Box
 {
@@ -20,6 +20,7 @@ struct Layout
 		float mid=width/(2*scale);
 		switch(action)
 		{
+			case Style:return Rect(mid-165,28,330,53);
 			case Previous:return Rect(mid-428,108,118,53);
 			case Browse:return Rect(mid-302,108,204,53);
 			case Next:return Rect(mid-90,108,105,53);
@@ -33,6 +34,7 @@ struct Layout
 	int Hit(float x,float y,bool open,int page,int count,int ranks) const
 	{
 		if(scale<=0 || count<1) return NoHit;
+		if(Button(Style).Has(x,y)) return Style;
 		if(Rect(32,39,530,61).Has(x,y)) return Browse;
 		for(int a=Previous;a>=Replay;--a) if(Button(a).Has(x,y)) return a;
 		for(int i=0;i<3 && i<ranks;++i) if(Button(Rank1-i).Has(x,y)) return Rank1-i;

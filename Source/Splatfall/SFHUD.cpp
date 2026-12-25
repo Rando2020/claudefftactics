@@ -426,6 +426,11 @@ void ASFHUD::DrawHUD()
 				const float Size=FMath::Min(23*K,23*K*(B.w-14*K)/FMath::Max(1.f,float(Measure(Caption,Sans(),23*K).X)));
 				TxtCenter(Caption,B.x+B.w*.5f,B.y+(B.h-Size)*.45f,Sans(),Size,Selected ? Ink : Parch);
 			};
+			FString LookLabel = SFLookName(FX.Look);
+			if (FX.Look==ESFLook::Studio)
+				LookLabel = FX.StudioPackages ? FString::Printf(TEXT("Studio %d/4"),FX.StudioPackages) : TEXT("Studio unavailable / Hybrid");
+			if (FX.NextLook!=FX.Look) LookLabel += FString::Printf(TEXT("  >  %s"),SFLookName(FX.NextLook));
+			Button(Grid.Button(Picker::Style), LookLabel + TEXT("   [V]"));
 			Button(Grid.Button(Picker::Previous),TEXT("< Prev"));
 			Button(Grid.Button(Picker::Browse),FX.Browsing ? TEXT("Close   [Tab]") : TEXT("All skills   [Tab]"),FX.Browsing);
 			Button(Grid.Button(Picker::Next),TEXT("Next >"));

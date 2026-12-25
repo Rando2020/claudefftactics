@@ -4,6 +4,10 @@ void ASFBattleManager::OpenLab()
 {
 	if (UnitActors.Num() < 3 || Lab.Active) return;
 	Lab = FLab();
+	FString RequestedLook;
+	if (FParse::Value(FCommandLine::Get(),TEXT("FXLook="),RequestedLook))
+		for (int32 I=0;I<=int32(ESFLook::Studio);++I)
+			if (RequestedLook.Equals(SFLookName(ESFLook(I)),ESearchCase::IgnoreCase)) Lab.NextLook=ESFLook(I);
 	for (const auto& Pair : sf::Abilities())
 	{
 		if (Pair.second.levels.empty()) continue;
@@ -132,9 +136,21 @@ void ASFBattleManager::TickLab(float Dt)
 			Lab.Hold = .9f;
 			return;
 		}
-		UE_LOG(LogTemp, Display, TEXT("FXLab %s rank=%d hits=%d/%d peakSplats=%d avgMs=%.2f maxMs=%.2f"), *Lab.Ids[Lab.Pick], Lab.Rank, Lab.Hits, Lab.Expected, Lab.Peak, Lab.SumMs / FMath::Max(1, Lab.Frames), Lab.MaxMs);
+		UE_LOG(LogTemp, Display, TEXT("FXLab %s rank=%d hits=%d/%d peakSplats=%d avgMs=%.2f maxMs=%.2f look=%s packages=%d"), *Lab.Ids[Lab.Pick], Lab.Rank, Lab.Hits, Lab.Expected, Lab.Peak, Lab.SumMs / FMath::Max(1, Lab.Frames), Lab.MaxMs, SFLookName(SpellFX.Look), Lab.StudioPackages);
 		if (Lab.Auto)
 		{
+			if (FParse::Param(FCommandLine::Get(), TEXT("FXAllLooks")))
+			{
+				const FString& Skill = Lab.Ids[Lab.Pick];
+				const ESFLook Last = Skill==TEXT("fireball") || Skill==TEXT("frost") ? ESFLook::Studio : ESFLook::Unreal;
+				if (Lab.Look < Last)
+				{
+					Lab.NextLook = ESFLook(int32(Lab.Look)+1);
+					Lab.Queue = true;
+					return;
+				}
+				Lab.NextLook = ESFLook::Hybrid;
+			}
 			if (++Lab.Rank > Lab.Ranks[Lab.Pick]) { Lab.Rank = 1; ++Lab.Pick; }
 			if (Lab.Pick == Lab.Ids.Num())
 			{
@@ -165,6 +181,7 @@ void ASFBattleManager::TickLab(float Dt)
 		FieldStr = FieldTarget;
 		bFieldsDirty = true;
 		if (Lab.SquareTiles.IsValid()) Lab.SquareTiles->DestroyComponent();
+		SpellFX.Look = ESFLook::Hybrid;
 		Lab = FLab();
 		State = ESFState::Title;
 		SceneAge = 0.f;
@@ -333,7 +350,8 @@ void ASFBattleManager::CastLab()
 	FieldStr = FieldTarget;
 	bFieldsDirty = true;
 	const bool Cluster = Lab.Formation == 2 && Fx.Aoe > 0 && !Ability.leap && Id != TEXT("slam");
-	const int32 CountWanted = Lab.Formation == 1 ? 1 : Cluster ? 4 : 1 + Level.chain + Level.pierce;
+	const bool WindLine = Id == TEXT("windpiercer");
+	const int32 CountWanted = Lab.Formation == 1 ? 1 : WindLine ? 3 : Cluster ? 4 : 1 + Level.chain + Level.pierce;
 	const int32 Wanted = School==TEXT("guard") ? (Cluster ? 3 : 1) : (Id == TEXT("icewall") || Id == TEXT("beacon")) ? 0 : FMath::Min(UnitActors.Num() - 1, CountWanted);
 	if (School==TEXT("guard"))
 	{
@@ -350,7 +368,7 @@ void ASFBattleManager::CastLab()
 			const bool IsParty = Battle.units[I].team == sf::Team::Player;
 			if (I == Source || IsParty != (Pass == 0 ? PreferParty : !PreferParty)) continue;
 			const int32 J = Fx.Hits.Num();
-			const int32 X = Fx.Tx + (Cluster ? (J == 1 ? 1 : 0) : Ability.leap ? 1 : Level.pierce ? J : J % 2);
+			const int32 X = WindLine ? Fx.Tx - (Wanted-1-J) : Fx.Tx + (Cluster ? (J == 1 ? 1 : 0) : Ability.leap ? 1 : Level.pierce ? J : J % 2);
 			const int32 Z = Fx.Tz + (Cluster ? (J == 2 ? 1 : J == 3 ? -1 : 0) : Level.chain ? J / 2 : 0);
 			if (!sf::Battle::InBounds(X,Z)) continue;
 			auto& H = Fx.Hits.AddDefaulted_GetRef();
@@ -382,13 +400,20 @@ void ASFBattleManager::CastLab()
 		CasterActor->Leap(Origin, .35f, 55.f);
 	}
 	else if (Ability.leap) CasterActor->Leap(Aim);
-	else if (Close || Ability.line || Id == TEXT("bomb")) CasterActor->Lunge(Aim);
+	else if (Job == TEXT("ranger") || Close || Ability.line || Id == TEXT("bomb")) CasterActor->Lunge(Aim);
 	else CasterActor->Cast(.8f, Fx.Lv == 3);
 	if (!Wanted && Lab.Capture && !Lab.Record)
 	{
 		const FString File = FString::Printf(TEXT("Lab_%s_R%d_"), *Id, Lab.Rank);
 		After(.6f,[File]{ FScreenshotRequest::RequestScreenshot(File + TEXT(".png"),false,true); });
 	}
+	// Change styles only at cast boundaries. The same target list and callbacks serve every look.
+	if (Lab.NextLook==ESFLook::Studio && Id!=TEXT("fireball") && Id!=TEXT("frost"))
+		Lab.NextLook=ESFLook::Hybrid;
+	SpellFX.Look=Lab.Look=Lab.NextLook;
+	Lab.StudioPackages = Lab.Look==ESFLook::Studio ? SpellFX.StudioCast(Fx,TileSize) : 0;
+	if (Lab.Look==ESFLook::Studio && !Lab.StudioPackages) SpellFX.Look=ESFLook::Hybrid;
+	UE_LOG(LogTemp,Display,TEXT("FXLook %s %s %d"),SFLookName(SpellFX.Look),*Id,Fx.Lv);
 	SpellFX.RankSeal(Fx,Id);
 	auto ImpactOnce = [this, Id, Job, Rank=Fx.Lv, Played=MakeShared<bool>(false)] {
 		if (!Lab.Auto && !*Played && Audio) { *Played=true; Audio->SpellImpact(Id,Job,Rank); }
@@ -466,7 +491,7 @@ void ASFBattleManager::CastLab()
 				}
 		WhiteTiles.Reset();
 	}) : SpellFX.Play(Fx,OnHit);
-	if (Audio && !Lab.Auto) Audio->CastCue(Fx.Lv, Ability.leap || Ability.kind == sf::Kind::Phys || Ability.kind == sf::Kind::Thrown,
+	if (Audio && !Lab.Auto) Audio->CastCue(Id, Job, Fx.Lv, Ability.leap || Ability.kind == sf::Kind::Phys || Ability.kind == sf::Kind::Thrown,
 		Ability.kind == sf::Kind::Heal || Ability.kind == sf::Kind::Buff, SpellFX.LastChargeSeconds());
 	Lab.Peak = Lab.Frames = Lab.StageFrame = 0;
 	Lab.MaxMs = Lab.SumMs = 0.;

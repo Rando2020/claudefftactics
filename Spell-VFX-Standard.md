@@ -322,3 +322,148 @@ Also skip the photoreal sheets and `star_explosion`, as the research thread advi
   `charge` have many.
 - Test one piece at a time against the current version, with the same critic table. Keep it only if a row goes up and none goes down.
 - An exact package and parameter list comes first, for Ziah's OK, as the project rules require.
+
+# Part 5. Element map: which free pieces suit which element (reference, nothing imported)
+
+Written by the research thread. Same source and licence as Part 4: `brackeys_vfx_bundle.zip`, CC0, in the folder above this project.
+This is a shortlist to start from when a new spell is generated, not an approval to import anything. Part 4's verdicts win for fire and ice,
+so `wavy_blue` is reserved for fire and `electric_ring` stays with lightning.
+
+Splatfall's abilities use eight elements. `SFCore.cpp` was read for the list.
+
+| Element | Spells | Pieces to start from | State |
+|---|---|---|---|
+| Lightning, storm | Chain Lightning, Thundercrown, Sky Pierce, Static Arc, Storm Beacon, Conduction, Tempest | `spark_06` tall bolt, `spark_05` forked bolt, `spark_01` and `spark_03` branching arcs, `trace_05` clean beam, `trace_03` crackle, `electric_ring` sheet as the ground ring, `circle_02` ring, `scorch_03` strike burst | Best covered element in the pack |
+| Holy, light | Daybreak, Judgment, Sunlance, Final Revelation, Seraph's Embrace, Radiance, Hallowed Ground, Sanctuary, Renewal, Mend | `magic_01` and `magic_02` drawn rune circles, `magic_03` cross glint, `star_06` and `star_07` sparkles, `light_02` halo, `circle_01` ground halo, `symbol_01` heart for heals | Good, except the pillar below |
+| Earth, rubble | Rockfall, Earthsplitter, Earthbreaker, Ground Slam, Land's Wrath | `dirt_01` and `dirt_03` debris clusters, `scratch_01` cracks, `smoke_09` and `smoke_10` dust, `circle_04` shock ring | Covered. Debris clusters are hard-edged already |
+| Physical | Crescent Cleave, Shield Bash, Lionheart, Rune Edge, Shockwave, Sovereign's Wrath | `slash_01` to `slash_04` crescents, `muzzle_01` to `muzzle_05` burst flares, `effect_01` to `effect_03` speed rays | Covered |
+| Void, dark | Void Bolt, Hex Chains | `twirl_03` and `twirl_04` vortices, `smoke_05` dark cloud, `magic_02` binding circle, `spark_02` tendrils, `vortex` sheet | Partly. No chain shape for Hex Chains |
+| Fire | Fireball, Fire Wall, Detonate, Cinder Mark, Sunfall, Thermal Shock, Flare Ring, Firebomb | See Part 4. `wavy_blue` first, then `impact_white` | Being tried |
+| Ice | Frost Lance, Flash Freeze, Glacial Prison, Ice Wall, Winterhold, Whiteout, Rime Bind | See Part 4. `charge` for the wind-up | Being tried |
+| Wind, water | Gale, Tempest, Downpour | `twirl_01`, `twirl_02`, `slash_03`, `slash_04`, `smoke_03`, `smoke_06`; for water `circle_05`, `smoke_07`, `trace_01` | Thin. Both read through motion, not texture, so build them from stretched shapes rather than waiting for art |
+
+A preview of every piece above, grouped this way, is in `free-vfx-by-element.png` beside this file.
+
+## How to use a piece
+
+- The particle files are soft greyscale masks at 512 px. Part 4 is right that a hard cut-out of a soft blob keeps only its outline, so a mask
+  earns its place only when its outline is interesting: the bolts, debris, crescents, rune circles and rays above, not the round glows.
+- Per Part 4, import only the pieces actually being tried, at 1024 or smaller, into `/Game/VFX/Textures/`, convert colour sheets to greyscale,
+  and test one at a time against the current version with the same critic table.
+- Every piece here is CC0, so no credit line is needed in the game.
+
+## Two gaps, and one source that fills one
+
+- **Holy pillars** for Final Revelation and Sunlance. Nothing in the pack is a pillar. Either stretch `trace_06` into a beam with `magic_01`
+  at its base, or use the light pillar in vinish.dev's free magic VFX. That set is CC BY 4.0, so using it puts a credit line in the game's
+  credits, unlike everything else here. Ziah decides whether that trade is worth it.
+- **Hex Chains** has no chain art anywhere free that suits the style. Draw it, or build the chain from repeated links of one drawn shape.
+
+Pixel-art packs were checked and ruled out, because Splatfall's characters are painted, not pixelated.
+
+# Part 6. Dry run: Judgment, Chain Lightning, and drawn art for fire and ice
+
+Not approved yet. Nothing has been imported or built. Everything below would be built in the separate test copy (`Saved/VFXBuild`) first.
+Moving it into the project's `Content/VFX` is a second yes, after Ziah has seen the captures.
+
+## What the two skills play today
+
+Read from main at `77f9b53`. The pictures were taken on 2026-12-24 at 5:17 PM, before the latest merges.
+
+| Skill | In battle now | Verdict |
+|---|---|---|
+| Judgment | The code routes it to the shared White Mage effect. It plays Sunlance's burst with an orange tint and small wing strokes. A separate branch with a ground glyph and falling light exists for Judgment, but battles never reach it | **Biggest gap.** Its text promises pillars of light and none appear. In the Sunlance captures the hit is a few faint streaks, and the white flash on the units does most of the work |
+| Chain Lightning | Its own timeline: a violet bolt drawn from target to target, plus `NS_Spell_Lightning_ChainLightning` at each hit. First hit at 0.44 s, then one every 0.24 s | **Already reads well.** The bolt is clear at game distance. Keep it. The weak part is the contact, a soft violet ball |
+
+So Judgment is a full new spell, and Chain Lightning only gets a new contact and wind-up.
+
+## Art to bring in: 5 bundle images and 1 drawn seal
+
+The bundle images are CC0, from `brackeys_vfx_bundle.zip`. I tested each one as a hard cut-out, because that is how this style draws them.
+
+| New texture in `/Game/VFX/Textures/` | From | Used for |
+|---|---|---|
+| `T_VFX_HolySeal1` | Drawn for this spell, not from the bundle | Judgment ground seal: a solid long-armed cross inside a broken ring |
+| `T_VFX_HolyStar1` | `star_07` | Judgment glints |
+| `T_VFX_BoltFork1` | `spark_05` | Short forks at each lightning hit |
+| `T_VFX_BoltRing1` | `electric_ring`, one frame | Lightning contact ring. Thick on one side, thin on the other |
+| `T_VFX_Strike1` | `impact_white`, one frame | Extra strike lines in the fire and ice flash |
+| `T_VFX_FlameLick1` | `wavy_blue`, left half of one frame | Flame tongues at the base of the fire |
+
+- `electric_ring` and `wavy_blue` have blocky pixel edges when cut out. Their outlines are smoothed before import so they do not look like pixel art.
+- Single frames only. The shared shape material already accepts any image, so no material graph changes and no flipbooks.
+- Import as linear greyscale at 512 x 512.
+
+The seal was going to be `magic_03`. The spell visuals thread found that it stops reading as a cross once it lies flat on a tile. I checked it
+flattened at 110 and 70 pixels wide: it turns into an oval ring, soft or hard-cut, because its middle is empty. A drawn cross with solid arms
+still reads at both sizes. Any ground art should pass this flattened test before import.
+
+Checked and left out: `magic_03` (see above), `magic_01` and `magic_02` (their lines break up when cut out), `trace_06` (turns into a barrel, so the pillar is a mesh),
+`spark_01`, `spark_03`, `light_02` and `scorch_03` (turn into blobs), `circle_01` and `circle_02` (plain closed rings read as targeting markers).
+`spark_06` is a good tall bolt, but it belongs to Thundercrown.
+
+## Judgment (new)
+
+Idea: a seal is stamped on the ground, then hard-edged pillars of light drop on every foe at once and shatter into falling gold.
+Fire rises, so Judgment falls. White-gold core, gold middle, dark bronze edge, so it does not look like the current orange or like fire.
+
+| Package in `/Game/VFX/Spells/` | Emitter | Count | Life | Motion |
+|---|---|---|---|---|
+| `NS_Spell_Holy_JudgmentWindup` | Seal (ground quad) | 1 | 0.6 s | Cross seal draws itself on, then locks with a quarter turn |
+| | Motes (sprite) | 16 | 0.5 s | Rise and gather overhead |
+| `NS_Spell_Holy_JudgmentImpact` | Flash (sprite) | 2 | 0.07 s | At the centre tile |
+| | Shockwave (ground quad) | 1 | 0.37 s | Broken ring, stops 0.25 tile past the real area |
+| | Light | 1 | 0.5 s | Warm white |
+| `NS_Spell_Holy_Judgment` (body) | Pillars (mesh) | 1 per foe, up to 8 | 0.6 s | Slam down in 3 frames, hold, then split upward from the base |
+| | Seals (ground quad) | 1 per foe, up to 8 | 0.7 s | Small cross under each foe |
+| | Glints (sprite) | 4 per foe, up to 32 | 0.3 s | Four-point stars at the contact |
+| `NS_Spell_Holy_JudgmentAftermath` | Shards (chunk mesh) | 24 | 0.7 to 1.0 s | Gold pieces fall in uneven clumps |
+| | Dust (sprite) | 8 | 1.0 s | Slow and sparse |
+
+- Most live particles in one system is 48 of 64. One cast uses 4 systems, which is the limit.
+- The body needs a list of foe positions, `User.Targets`. That is the riskiest part, so it is tested first. If it does not work, the
+  fallback is one pillar system per foe, up to 2, with the rest drawn by the existing splats.
+- Also new: `SM_VFX_LightPillar`, `MI_Holy_Pillar` (from `M_StylizedSpell_Master`), and from `M_VFX_StylizedShape1`: `MI_Holy_Seal`,
+  `MI_Holy_Glint`, `MI_Holy_Flash`, `MI_Holy_Ring`, `MI_Holy_Shard`, `MI_Holy_Dust`.
+
+## Chain Lightning (contact and wind-up only)
+
+| Package in `/Game/VFX/Spells/` | Emitter | Count | Life | Motion |
+|---|---|---|---|---|
+| `NS_Spell_Lightning_ChainLightningWindup` | Sparks (sprite) | 12 | 0.4 s | Jitter in toward the hand, in uneven steps |
+| `NS_Spell_Lightning_ChainLightningImpact` | Forks (sprite) | 5 | 0.12 s | Drawn forks jump outward and redraw once in a new shape |
+| | Ring (ground quad) | 1 | 0.3 s | Uneven drawn ring snaps out under the target |
+| | Chips (sprite) | 14 | 0.35 s | Small angular sparks that stop dead, then vanish |
+
+- Everything ends within 0.4 s. Hits come 0.24 s apart, so a five-target chain never has more than two contacts on screen.
+- Also new: `MI_Lightning_Fork`, `MI_Lightning_Ring`, `MI_Lightning_Chip`.
+- The existing bolt and the existing system are not changed.
+
+## How far drawn art goes into fire and ice
+
+A light touch. The flame, ribbons and shards are what Ziah asked for, and drawn sheets would replace them, not improve them.
+
+| Package | Change |
+|---|---|
+| `NS_FireSpell_Hybrid` | New emitter `Licks`: 3 drawn tongues at the base, uneven in size and spacing. This is the first real attempt at the egg outline. It brings the system to 64 of 64 particles |
+| `NS_Spell_Fire_HybridImpact`, `NS_Spell_Ice_BurstImpact` | The drawn strike lines are added to the existing flash for its first frames |
+| New `MI_Fire_Lick`, `MI_Fire_Strike`, `MI_Ice_Strike` | Instances for the above |
+
+- Each change is captured beside the current version. It stays only if a critic row goes up and none goes down.
+- If the licks do not fix the egg, the next step is the notches from Part 4.
+- `charge` is left out for now. It only works as a flipbook.
+
+## What this does not do
+
+- **Players will not see any of this in a battle until the game code plays it.** That is also true of the finished fire and ice.
+  Judgment needs its own call in place of the shared White Mage burst, plus the list of foe positions. Chain Lightning needs its contact swapped. That code is
+  `SFSpellFX`, which Codex owns.
+- No changes to `Source/`, to `Content/Splatfall/VFX/`, or to damage, targeting or timing.
+
+## Procedure
+
+1. Build in the test copy, in this order: draw the seal and check it flat on a tile, pillar list test, Judgment, Chain Lightning, fire and ice additions.
+2. One separate critic agent, up to three rounds, with the same table as before. Every row should reach 4.
+3. Check the budget, half density, small tiles, all four camera rotations and stepped ground.
+4. Show Ziah captures at game distance, then ask before copying anything into `Content/VFX`.
+5. To undo, delete the new packages in the test copy and restore the edited fire and ice ones from a backup made before step 1.

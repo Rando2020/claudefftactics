@@ -344,7 +344,7 @@ void ASFUnitActor::SetFacing(int32 Fx, int32 Fz)
 void ASFUnitActor::Lunge(const FVector& Toward)
 {
 	LungeDir = (Toward - GetActorLocation()).GetSafeNormal2D();
-	LungeT = 0.f;
+	LungeT = Rig && Rig->ToolKind == 6 ? -1.f : 0.f;
 	SwingT = 0.f;
 	if (!LungeDir.IsNearlyZero()) FacingYaw = static_cast<float>(LungeDir.Rotation().Yaw);
 }

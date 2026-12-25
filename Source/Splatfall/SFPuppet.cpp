@@ -103,7 +103,8 @@ FSFPose SFPuppet::Pose(const FSFPuppetData& D, ESFAct Act, float T)
 	const bool bPole = D.ToolKind == 2 || D.ToolKind == 3, bMace = D.ToolKind == 4, bClub = D.ToolKind == 5, bDagger = D.ToolKind == 1;
 	FSFPose P;
 	auto Hold = [&P](float Fwd0, float Out0, float Fore0, float Tilt, float Roll) { P.ArmFwd[0] = Fwd0; P.ArmOut[0] = Out0; P.Fore[0] = Fore0; P.Tilt = Tilt; P.Roll = Roll; };
-	if (bPole) Hold(22.f, 26.f, 34.f, -16.f, 46.f);
+	if (D.ToolKind == 6) Hold(18.f, 26.f, 42.f, 4.f, 14.f);
+	else if (bPole) Hold(22.f, 26.f, 34.f, -16.f, 46.f);
 	else if (bMace) Hold(10.f, 24.f, 58.f, -8.f, 56.f);
 	else if (bClub) { Hold(14.f, 10.f, 40.f, -16.f, 4.f); P.ArmFwd[1] = 6.f; P.ArmOut[1] = 2.f; P.Fore[1] = 16.f; }
 	else if (bDagger) { Hold(18.f, 14.f, 50.f, 64.f, 8.f); P.ArmFwd[1] = 10.f; P.ArmOut[1] = 6.f; P.Fore[1] = 40.f; }
@@ -142,6 +143,15 @@ FSFPose SFPuppet::Pose(const FSFPuppetData& D, ESFAct Act, float T)
 	}
 	case ESFAct::Attack:
 	{
+		if (D.ToolKind == 6)
+		{
+			const float Draw = FMath::Min(1.f, FMath::Min(T / .32f, (1.f - T) / .35f));
+			Hold(18.f + 68.f * Draw, 26.f - 22.f * Draw, 42.f - 38.f * Draw, 4.f, 14.f);
+			P.ArmFwd[1] = 38.f * Draw;
+			P.Fore[1] = 14.f + 110.f * Draw;
+			P.Twist = -32.f * Draw;
+			break;
+		}
 		static const float At[5] = {0.f, .3f, .43f, .56f, 1.f};
 		static const float Af[5] = {95.f, 160.f, 104.f, 52.f, 26.f}, Ao[5] = {24.f, 26.f, 12.f, 2.f, 10.f}, Bf[5] = {20.f, 34.f, -14.f, -24.f, 0.f}, Bo[5] = {8.f, 14.f, 14.f, 12.f, 4.f};
 		static const float F0[5] = {60.f, 60.f, 18.f, 8.f, 24.f}, F1[5] = {30.f, 40.f, 26.f, 20.f, 16.f}, Ti[5] = {-20.f, -58.f, 42.f, 104.f, 112.f};

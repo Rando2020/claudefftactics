@@ -4,16 +4,23 @@ In a development build, press **F8 on the title screen**. For standalone playbac
 
 ```powershell
 .\Tools\Start-FXLab.ps1
+.\Tools\Start-FXLab.ps1 -Skill frost -Rank 3 -Look Unreal
+.\Tools\Start-FXLab.ps1 -AllLooks -Headless
 .\Tools\Start-FXLab.ps1 -Skill chain -Rank 3 -Capture
 .\Tools\Start-FXLab.ps1 -Suite -Headless
 .\Tools\Start-FXLab.ps1 -Suite -Capture
 ```
+
+Hybrid uses the normal combat presentation. Splat isolates the splat effects. Painted adds the illustrated casting and impact layers where available. Unreal keeps the splat timing and emphasizes Niagara and mesh effects. Fireball and Frost Lance also offer Studio. Its counter shows how many optional systems loaded from /Game/VFX/Spells out of four (windup, body, impact and aftermath). With none installed the cast uses Hybrid.
+
+Use -Look to start in one style. -AllLooks runs the whole suite across applicable styles. The CSV includes the effective look and Studio package count. Headless checks callbacks only. Use rendered playback to judge the image and sound.
 
 | Control | Action |
 |---|---|
 | All skills / Tab / click skill name | Open or close the list. Click a skill to queue it after the current cast. Looping waits while browsing. |
 | Page Up / Page Down | Switch list pages with the keys or page buttons |
 | Prev / Next, A / D or Left / Right | Queue the previous or next skill |
+| V / style button | Queue the selected skill and rank in the next style. The arrow shows a pending change. |
 | Rank buttons / Replay | Click an available rank or replay the selection |
 | 1 / 2 / 3 | Queue an available rank |
 | Space / L | Replay once / toggle looping |

@@ -1983,6 +1983,7 @@ void ASFBattleManager::StartNextTurn()
 FString ASFBattleManager::SkillsetName(const std::string& Cls) const
 {
 	if (Cls == "knight") return TEXT("Arts of War");
+	if (Cls == "ranger") return TEXT("Archery");
 	if (Cls == "mage") return TEXT("Black Magic");
 	if (Cls == "cleric") return TEXT("White Magic");
 	if (Cls == "goblin") return TEXT("Goblin Tricks");
@@ -2027,7 +2028,7 @@ void ASFBattleManager::OpenAct()
 	MenuDepth = 1;
 	MenuTitle = TEXT("Act");
 	Menu.Reset();
-	Menu.Add({TEXT("Attack"), TEXT(""), TEXT("attack"), !bActed});
+	Menu.Add({U.cls == "ranger" ? TEXT("Bow Shot") : TEXT("Attack"), TEXT(""), TEXT("attack"), !bActed});
 	if (!U.spells.empty()) Menu.Add({SkillsetName(U.cls), TEXT(""), TEXT("skills"), !bActed});
 	if (!U.job.second.empty() && U.job.second != U.cls) Menu.Add({SkillsetName(U.job.second), TEXT(""), TEXT("second"), !bActed});
 	for (const auto& Id : U.spells)
@@ -2198,7 +2199,7 @@ void ASFBattleManager::UpdateTargetHint()
 		return;
 	}
 	const std::vector<int> Aff = Battle.Affected(Targeting, U, HoverX, HoverZ);
-	if (Targeting.chain || Targeting.pierce || Targeting.line)
+	if (Targeting.chain || Targeting.pierce || (Targeting.line && Targeting.id!="windpiercer"))
 	{
 		for (int Id : Aff) AoeSet.Add(sf::Battle::Key(Battle.units[Id].x, Battle.units[Id].z));
 		AoeSet.Add(sf::Battle::Key(HoverX, HoverZ));
@@ -2393,7 +2394,7 @@ void ASFBattleManager::ExecuteAttack(int32 CasterIdx, const sf::Resolved& Ab, in
 	if (Ab.id == "gale") Fx.Id = TEXT("shockwave");
 	if (bGround) Fx.Id = TEXT("slam");
 	if (Fx.WhiteMagic() || sf::Battlefield(Ab.id) || sf::Ultimate(Ab.id)) Fx.Art = ToF(Ab.id);
-	Fx.Lv = sf::Ultimate(Ab.id) ? 3 : Ab.lv;
+	Fx.Lv = Ab.lv; // Ultimates use their learned rank for the seal, cast and impact too.
 	Fx.Aoe = Ab.aoe;
 	Fx.CasterClass = ToF(C.cls);
 	Fx.CasterFeet = bGround ? FVector3f(Target / 100.f) : FVector3f(CA->GetActorLocation() / 100.f);
@@ -2577,7 +2578,7 @@ void ASFBattleManager::ExecuteAttack(int32 CasterIdx, const sf::Resolved& Ab, in
 			if (Changed) SyncFields(true,Tx,Tz);
 		}) : bRain ? RainOver(Fx, Land) : SpellFX.Play(Fx, Land);
 	// Each family keeps its attack as higher ranks gain glass and weight.
-	if (Audio) Audio->CastCue(Fx.Lv, Ab.leap || Ab.kind == sf::Kind::Phys || Ab.kind == sf::Kind::Thrown,
+	if (Audio) Audio->CastCue(SpellId, Fx.CasterClass, Fx.Lv, Ab.leap || Ab.kind == sf::Kind::Phys || Ab.kind == sf::Kind::Thrown,
 		Ab.kind == sf::Kind::Heal || Ab.kind == sf::Kind::Buff, SpellFX.LastChargeSeconds());
 	if (Storm)
 	{

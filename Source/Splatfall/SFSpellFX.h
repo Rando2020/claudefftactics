@@ -3,6 +3,19 @@
 #include "CoreMinimal.h"
 #include "UObject/StrongObjectPtr.h"
 
+enum class ESFLook : uint8 { Hybrid, Splat, Painted, Unreal, Studio };
+inline const TCHAR* SFLookName(ESFLook Look)
+{
+	switch (Look)
+	{
+	case ESFLook::Splat: return TEXT("Splat");
+	case ESFLook::Painted: return TEXT("Painted");
+	case ESFLook::Unreal: return TEXT("Unreal");
+	case ESFLook::Studio: return TEXT("Studio");
+	default: return TEXT("Hybrid");
+	}
+}
+
 class UNiagaraComponent;
 class AActor;
 class APostProcessVolume;
@@ -59,6 +72,10 @@ public:
 	// Plays a cast. Land(i) is called when hit i connects. Returns how long the whole thing takes.
 	float White(const FSFFxCast& C, float Size, TFunction<void(int32)> Land, TFunction<void()> Ground);
 	float Storm(const FSFFxCast& C, float Size, TFunction<void(int32)> Land, TFunction<void()> Ground);
+	ESFLook Look = ESFLook::Hybrid;
+	bool UsesPaint() const { return Look==ESFLook::Hybrid || Look==ESFLook::Painted; }
+	bool UsesSystems() const { return Look!=ESFLook::Splat && Look!=ESFLook::Painted; }
+	int32 StudioCast(const FSFFxCast& C, float Size);
 	void RankSeal(const FSFFxCast& C, const FString& AbilityId);
 	float Play(const FSFFxCast& C, TFunction<void(int32)> Land);
 	float SquareFire(const FSFFxCast& C, float Size, TFunction<void(int32)> Land, TFunction<bool()> Impact);
@@ -137,6 +154,7 @@ private:
 	float Hex(const FSFFxCast& C, TFunction<void(int32)> Land);
 	float Slam(const FSFFxCast& C, TFunction<void(int32)> Land);
 	float Bomb(const FSFFxCast& C, TFunction<void(int32)> Land);
+	float Archery(const FSFFxCast& C, TFunction<void(int32)> Land);
 	float Melee(const FSFFxCast& C, TFunction<void(int32)> Land);
 
 	TArray<TWeakObjectPtr<UNiagaraComponent>> SpellPool;

@@ -1,6 +1,7 @@
 #include "SFArt.h"
 
 #include "Core/SFCore.h"
+#include "SFSpellStyle.h"
 
 #include "Engine/Texture2D.h"
 #include "ImageCore.h"
@@ -86,11 +87,52 @@ UTexture2D* Load(const FString& RelPath, bool bPixelArt)
 	return T;
 }
 
+// Small, mipmapped archery badges. Coordinates are centred on a 128 px disc.
+static UTexture2D* ArcheryBadge(const FString& Id)
+{
+	static TMap<FString,TStrongObjectPtr<UTexture2D>> Badges;
+	if (const auto* Found = Badges.Find(Id)) return Found->Get();
+	const auto* Style = sf::StyleFor(TCHAR_TO_UTF8(*Id),"ranger");
+	if (!Style) return nullptr;
+	const FLinearColor Tint = FLinearColor::FromSRGBColor(FColor::FromHex(UTF8_TO_TCHAR(Style->color)));
+	FImage Img(128,128,ERawImageFormat::BGRA8,EGammaSpace::sRGB);
+	auto Pixels = Img.AsBGRA8();
+	const bool Rain = Id==TEXT("arrowrain"), Eye = Id==TEXT("hawkeye"), Pin = Id==TEXT("pinshot");
+	auto Arrow = [](float Across,float Along) {
+		const float A = FMath::Abs(Across);
+		return (A<3.6f && Along>-36 && Along<24) ||
+			(Along>12 && Along<43 && A<(43-Along)*.49f && Along>20-A*.6f) ||
+			(A<10 && FMath::Abs(Along+24+A)<5);
+	};
+	for (int32 Y=0; Y<128; ++Y)
+		for (int32 X=0; X<128; ++X)
+		{
+			const float U=X-63.5f, V=Y-63.5f, R=FMath::Sqrt(U*U+V*V);
+			const float A=FMath::Abs(U), B=FMath::Abs(V);
+			bool Mark;
+			if (Rain) Mark=Arrow(U,V) || Arrow((A-24)*1.22f,(V+9)*1.24f);
+			else if (Eye) Mark=(FMath::Abs(B+U*U*.013f-25)<4 && A<46) || FMath::Abs(R-13)<4 || R<5;
+			else if (Pin) Mark=Arrow(U,V+6) || (FMath::Abs(V-36)<4 && A<32);
+			else Mark=Arrow(V,U) || (FMath::Abs(B-20)<3 && U>-34 && U<5);
+			FLinearColor BadgeColor=FLinearColor(.009f,.014f,.028f)+Tint*(.24f*(1.f-R/64.f));
+			if (Mark) BadgeColor=FLinearColor::White;
+			else if (R>54 && R<59) BadgeColor=Tint;
+			else if (R>60) BadgeColor=FLinearColor::Transparent;
+			BadgeColor.A=R>60?0.f:1.f;
+			Pixels[Y*128+X]=BadgeColor.ToFColor(true);
+		}
+	UTexture2D* Badge=WithMips(TEXT("archery/")+Id,Img);
+	Badges.Add(Id,TStrongObjectPtr<UTexture2D>(Badge));
+	return Badge;
+}
+
 UTexture2D* AbilityIcon(const FString& Id, int32 Rank)
 {
 	if (Rank >= 2)
 		if (UTexture2D* Ranked = Icon(Id + (Rank == 2 ? TEXT("_2") : TEXT("_3")))) return Ranked;
 	if (UTexture2D* Own = Icon(Id)) return Own;
+	if (Id==TEXT("pinshot") || Id==TEXT("arrowrain") || Id==TEXT("hawkeye") || Id==TEXT("windpiercer"))
+		return ArcheryBadge(Id);
 	// Landshaper skills wear a related painting until they have their own: drop in Icons/<ability id>.png.
 	static const TMap<FString, FString> StandIns = {{TEXT("downpour"), TEXT("conduction")}, {TEXT("flashfreeze"), TEXT("whiteout")},
 		{TEXT("gale"), TEXT("tempest")}, {TEXT("rockfall"), TEXT("slam")}, {TEXT("landswrath"), TEXT("thermal")}};

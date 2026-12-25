@@ -34,6 +34,8 @@ int main()
             assert(lab.NextPick==i && lab.NextRank==(lab.Ranks[i]<3?lab.Ranks[i]:3));
             assert(lab.Queue && !lab.Browsing);
         }
+        assert(hit(grid.Button(Style),false)==Style);
+        assert(hit(grid.Button(Style),true)==Style);
         for(int a=Previous;a>=ForwardPage;--a) assert(hit(grid.Button(a))==a);
         for(int r=0;r<3;++r) assert(hit(grid.Button(Rank1-r),false)==Rank1-r);
         assert(hit(grid.Button(Rank1-1),false,0,1)==NoHit);
