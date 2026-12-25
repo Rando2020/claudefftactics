@@ -1016,8 +1016,26 @@ FLinearColor FSFFxCast::WhiteTint() const
 	return L(TEXT("#6affc4"));
 }
 
+// Dedicated Niagara timelines bypass Play. Attach the same camera-facing brushwork
+// to their actual contacts without scheduling another hit or touching terrain.
+TFunction<void(int32)> FSFSpellFX::PaintedLanding(const FSFFxCast& C, TFunction<void(int32)> Land)
+{
+	if (!Splats || FParse::Param(FCommandLine::Get(),TEXT("FXNoParticles"))) return Land;
+	return [this, OnHit=MoveTemp(Land), Targets=C.Hits, Skill=C.Id, Rank=C.Lv](int32 Index)
+	{
+		if (Splats && Targets.IsValidIndex(Index) && !Targets[Index].bMiss)
+		{
+			FVector3f Right, Vertical;
+			CamBasis(Right, Vertical);
+			PaintImpact(*Splats, Skill, Rank, Targets[Index], Right, Vertical);
+		}
+		OnHit(Index);
+	};
+}
+
 float FSFSpellFX::White(const FSFFxCast& C, float Size, TFunction<void(int32)> Land, TFunction<void()> Ground)
 {
+	if (C.Id != TEXT("sunthread")) Land = PaintedLanding(C, MoveTemp(Land));
 	const bool Particles = !FParse::Param(FCommandLine::Get(),TEXT("FXNoParticles"));
 	const bool Thread = C.Id==TEXT("sunthread"), Shield = C.Id==TEXT("sanctuary"), Sun = C.Id==TEXT("sunlance");
 	const FVector3f Hand = C.Hand(C.Target);
@@ -1128,6 +1146,7 @@ void FSFSpellFX::SpellBurst(const FString& Package, FVector3f Contact, float Siz
 
 float FSFSpellFX::Storm(const FSFFxCast& C, float Size, TFunction<void(int32)> Land, TFunction<void()> Ground)
 {
+	Land = PaintedLanding(C, MoveTemp(Land));
 	const bool Ice = C.Id == TEXT("frost");
 	const bool Particles = !FParse::Param(FCommandLine::Get(),TEXT("FXNoParticles"));
 	const int32 Count = Ice ? C.LineTiles.Num() : C.Hits.Num();
@@ -1194,6 +1213,7 @@ float FSFSpellFX::Storm(const FSFFxCast& C, float Size, TFunction<void(int32)> L
 
 float FSFSpellFX::SquareFire(const FSFFxCast& C, float Size, TFunction<void(int32)> Land, TFunction<bool()> Impact)
 {
+	Land = PaintedLanding(C, MoveTemp(Land));
 	ChargeSeconds = .8f;
 	const FVector Start = FVector(C.Hand(C.Target))*100. + FVector(0,0,10);
 	const FVector End = FVector(C.Target)*100.+FVector(0,0,24);
@@ -1212,17 +1232,64 @@ float FSFSpellFX::SquareFire(const FSFFxCast& C, float Size, TFunction<void(int3
 		}
 		return NC;
 	};
-	At(.35f,[this,Spawn,Start,End,Size] {
+	const auto Arc = [Start,End,Size](float K) {
+		return FMath::Lerp(Start,End,K)+FVector(0,0,1.8f*Size*K*(1.f-K));
+	};
+	if (Splats && !FParse::Param(FCommandLine::Get(),TEXT("FXNoParticles")))
+	{
+		// Sample the same .80 to 1.10 second arc at fixed intervals, even on slow frames.
+		const int32 Steps = 10 + 4*FMath::Clamp(C.Lv,1,3);
+		for (int32 I=0; I<Steps; ++I)
+		{
+			const float K = float(I)/Steps;
+			const FVector3f P(Arc(K)*.01);
+			const FVector3f Axis((Arc(K+1.f/Steps)-Arc(K)).GetSafeNormal());
+			const float Delay = .8f+.3f*K;
+			Emit(FSplat(P).Delay(Delay).Lifetime(.16f).Rad(.095f,.016f).Stretch(2.6f,2,Axis)
+				.Color(L(TEXT("#ff5720"),2.2f)).Alpha(.78f).Fade(.06f,.75f));
+			Emit(FSplat(P).Delay(Delay).Lifetime(.09f).Rad(.042f,.012f).Stretch(4.f,2,Axis)
+				.Color(L(TEXT("#ffe499"),3.f)).Alpha(.95f).Fade(.03f,.7f));
+		}
+	}
+	At(.35f,[this,Spawn,Start,Arc] {
 		TWeakObjectPtr<UNiagaraComponent> Ball = Spawn(true,Start);
-		During(.45f,.3f,[Ball,Start,End,Size](float K,float) {
+		During(.45f,.3f,[Ball,Arc](float K,float) {
 			if (Ball.IsValid() && Ball->IsActive())
-				Ball->SetWorldLocation(FMath::Lerp(Start,End,K)+FVector(0,0,1.8f*Size*K*(1.f-K)));
+				Ball->SetWorldLocation(Arc(K));
 		});
 	});
-	At(1.1f,[Spawn,End,Impact,Land,Count=C.Hits.Num()] {
+	At(1.1f,[this,Spawn,End,Impact,Land,Count=C.Hits.Num(),Rank=C.Lv] {
 		// Gameplay and terrain still land when Niagara is disabled or culled.
 		if (!Impact()) return;
 		Spawn(false,End);
+		if (Splats && !FParse::Param(FCommandLine::Get(),TEXT("FXNoParticles")))
+		{
+			// One airborne burst per cast, including empty tiles. The board alone owns residue.
+			const FVector3f Center(End*.01);
+			const float Scale = LVS(Rank);
+			Flash(Center,.32f*Scale,L(TEXT("#ffcf74"),2.1f),.10f);
+			FLightDesc Glow;
+			Glow.Pos = Up(Center,.32f);
+			Glow.Color = L(TEXT("#ff7224"));
+			Glow.I = 19.f*Scale;
+			Glow.Life = .64f;
+			Glow.Attack = .025f;
+			Glow.Curve = 2.f;
+			Light(Glow);
+			const int32 Rays = 20+10*Rank;
+			for (int32 I=0; I<Rays; ++I)
+			{
+				const float A = UE_TWO_PI*I/Rays;
+				const FVector3f Out(FMath::Cos(A),FMath::Sin(A),0.f);
+				const FVector3f Side(-Out.Y,Out.X,0.f);
+				const FVector3f Base = Center+Out*.2f;
+				Emit(FSplat(Base).Vel(Out*(3.4f*Scale)).Damp(4.f).Lifetime(.42f)
+					.Rad(.055f,.012f).Stretch(2.6f,2,Side).Color(L(TEXT("#ff8b24"),2.5f)).Alpha(.86f).Fade(.02f,.55f));
+				const FVector3f V = Out*(1.6f+.32f*(I%5))+Side*(.3f*Rank);
+				Emit(FSplat(Base).Vel(Up(V,1.65f+.46f*((I*5)%7))).Grav(-8.f).Damp(1.1f)
+					.Lifetime(.38f+.055f*(I%6)).Rad(.035f,.007f).Stretch(5.f,1).WithRamp(Ramps().Fire).Alpha(.92f).Fade(.02f,.5f));
+			}
+		}
 		for (int32 I=0; I<Count; ++I) Land(I);
 	});
 	return 1.8f;

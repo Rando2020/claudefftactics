@@ -100,6 +100,7 @@ private:
 	void Fringe(float A) { FringeV += A; }
 	void DimEnv(float To, float Hold);
 	void CamBasis(FVector3f& Right, FVector3f& Up) const;
+	TFunction<void(int32)> PaintedLanding(const FSFFxCast& C, TFunction<void(int32)> Land);
 
 	// splat building blocks (same names as the web build)
 	void Emit(const FSplat& S);
