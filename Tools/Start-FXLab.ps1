@@ -20,8 +20,9 @@ if (!(Test-Path $exe)) { throw 'Pass -EngineRoot with the path to UE_5.9.' }
 if (!(Test-Path "$root\Binaries\Win64\UnrealEditor-Splatfall.dll")) { throw 'Build SplatfallEditor Development first.' }
 $logs = New-Item -ItemType Directory -Force -Path "$root\Saved\Logs"
 $log = Join-Path $logs.FullName ("FXLab-" + [guid]::NewGuid().ToString('N') + ".log")
-$options = @(('"'+$project+'"'), '/Engine/Maps/Entry', '-game', '-FXLab', "-FXSkill=$Skill", "-FXRank=$Rank", '-NoSound', '-windowed', '-ResX=1600', '-ResY=900', ('-abslog="' + $log + '"'))
+$options = @(('"'+$project+'"'), '/Engine/Maps/Entry', '-game', '-FXLab', "-FXSkill=$Skill", "-FXRank=$Rank", '-windowed', '-ResX=1600', '-ResY=900', ('-abslog="' + $log + '"'))
 $options += @("-FXBoard=$Board", "-FXField=$([array]::IndexOf(@('board','fire','ice','holy'),$Field.ToLowerInvariant()))", "-FXFormation=$([array]::IndexOf(@('skill','solo','area'),$Formation.ToLowerInvariant()))")
+if ($Suite -or $Headless -or $Record) { $options += '-NoSound' }
 if ($Profile) { $options += @('-ExecCmds="stat unit"', '-trace=cpu,gpu,frame,bookmark', ('-tracefile="' + $log.Replace('.log','.utrace') + '"')) }
 if ($Record) { $options += '-FXRecord' }
 if ($Capture) { $options += '-FXCapture' }

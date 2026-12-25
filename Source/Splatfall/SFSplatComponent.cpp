@@ -24,6 +24,7 @@
 #include "Materials/MaterialExpressionDivide.h"
 #include "Materials/MaterialExpressionMultiply.h"
 #include "Materials/MaterialExpressionScalarParameter.h"
+#include "Materials/MaterialExpressionParticleColor.h"
 #include "Materials/MaterialExpressionSceneTexture.h"
 #include "Materials/MaterialExpressionScreenPosition.h"
 #include "Materials/MaterialExpressionConstant.h"
@@ -355,8 +356,11 @@ static TWeakObjectPtr<UMaterialInterface> CachedPuppet;
 static const TCHAR* RingPackage = TEXT("/Game/Splatfall/Materials/M_UnitRing1");
 static const TCHAR* RingObject = TEXT("/Game/Splatfall/Materials/M_UnitRing1.M_UnitRing1");
 static TWeakObjectPtr<UMaterialInterface> CachedRing;
-static const TCHAR* PixelPackage = TEXT("/Game/Splatfall/Materials/PP_InkScenery1");
-static const TCHAR* PixelObject = TEXT("/Game/Splatfall/Materials/PP_InkScenery1.PP_InkScenery1");
+static const TCHAR* RunePackage = TEXT("/Game/Splatfall/Materials/M_VFX_CastRune1");
+static const TCHAR* RuneObject = TEXT("/Game/Splatfall/Materials/M_VFX_CastRune1.M_VFX_CastRune1");
+static TWeakObjectPtr<UMaterialInterface> CachedRune;
+static const TCHAR* PixelPackage = TEXT("/Game/Splatfall/Materials/PP_InkScenery2");
+static const TCHAR* PixelObject = TEXT("/Game/Splatfall/Materials/PP_InkScenery2.PP_InkScenery2");
 static TWeakObjectPtr<UMaterialInterface> CachedPixel;
 static const TCHAR* FacePackage = TEXT("/Game/Splatfall/UI/FF_Marcellus");
 static const TCHAR* FontPackage = TEXT("/Game/Splatfall/UI/F_Marcellus");
@@ -1008,7 +1012,38 @@ float3 c = Color.rgb * lerp(0.8, 1.7 + 0.4 * sin(Time * 5.0), Active);
 return float4(c * ra, max(shadow, ra) * Show);
 )HLSL");
 
-static UMaterial* BuildUnitMaterial(UObject* Outer, FName Name, EObjectFlags Flags, bool bRing)
+// Screen-facing seal. Only the charge clock drives the pen, so slow motion and pauses stay in sync.
+static const TCHAR* CastRuneHLSL = TEXT(R"HLSL(
+float2 p = (UV - .5) * 2.;
+float r = length(p);
+float a = atan2(p.y, p.x + .00001) + 1.5707963;
+float t = saturate(Progress);
+float aa = max(.006, fwidth(r) * .58);
+float lobes = ClassRow < .5 ? 6 : ClassRow < 1.5 ? 8 : ClassRow < 2.5 ? 3 : 4;
+float turn = (ClassRow == 2 ? -1. : 1.) * t * 1.25;
+float sector = frac((a + turn) * lobes / 6.2831853 + .5);
+float spoke = abs(sector * 2. - 1.);
+float crest = ClassRow < .5 ? .46 - .25*spoke :
+              ClassRow < 1.5 ? .20 + .27*sin(sector*3.141593) :
+              ClassRow < 2.5 ? .18 + .30*sector :
+              .29 / max(abs(cos(a+turn)),abs(sin(a+turn)));
+float pen = 1. - smoothstep(.022, .022+aa, abs(r-crest));
+float trace = smoothstep(-.08,.02, t*2.2 - abs(frac(a/6.2831853+.5)*2.-1.));
+float orbit = 1.-smoothstep(.019,.019+aa,abs(r-.56));
+float ticks = abs(frac((a-turn)*lobes/6.2831853+.5)-.5);
+float cuts = 1.-smoothstep(.025,.025+aa,abs(r-.70)+ticks*.15);
+float diamonds = abs(r-.85) + abs(sector-.5)*.56;
+float crown = 1.-smoothstep(.036,.036+aa,abs(diamonds-.094));
+float mark = max(pen,orbit)*trace;
+mark = max(mark,step(1.5,Rank)*cuts*smoothstep(.16,.56,t));
+mark = max(mark,step(2.5,Rank)*crown*smoothstep(.4,.78,t));
+float flare = smoothstep(.84,1.,t);
+float3 dye = Tint.rgb / max(.01,max(Tint.r,max(Tint.g,Tint.b)));
+float3 color = lerp(dye, float3(1.,.96,.79), saturate(.52*pen+.5*flare));
+return float4(color * (1.6+flare), saturate(mark)*min(.65,Opacity));
+)HLSL");
+
+static UMaterial* BuildUnitMaterial(UObject* Outer, FName Name, EObjectFlags Flags, bool bRing, bool bRune = false)
 {
 	UMaterial* M = NewObject<UMaterial>(Outer, Name, Flags);
 	M->MaterialDomain = MD_Surface;
@@ -1021,9 +1056,9 @@ static UMaterial* BuildUnitMaterial(UObject* Outer, FName Name, EObjectFlags Fla
 		if (const FBoolProperty* Anim = CastField<FBoolProperty>(UMaterial::StaticClass()->FindPropertyByName(TEXT("bHasPixelAnimation")))) Anim->SetPropertyValue_InContainer(M, true);
 
 	auto* Cu = AddExpr<UMaterialExpressionCustom>(M);
-	Cu->Description = bRing ? TEXT("UnitRing") : TEXT("Puppet");
+	Cu->Description = bRune ? TEXT("CastRune") : bRing ? TEXT("UnitRing") : TEXT("Puppet");
 	Cu->OutputType = CMOT_Float4;
-	Cu->Code = bRing ? RingHLSL : PuppetHLSL;
+	Cu->Code = bRune ? CastRuneHLSL : bRing ? RingHLSL : PuppetHLSL;
 	Cu->Inputs.Reset();
 	auto AddIn = [Cu](const TCHAR* InName, UMaterialExpression* E, int32 Out = 0) {
 		FCustomInput In;
@@ -1047,7 +1082,15 @@ static UMaterial* BuildUnitMaterial(UObject* Outer, FName Name, EObjectFlags Fla
 	auto* UV0 = AddExpr<UMaterialExpressionTextureCoordinate>(M);
 	UV0->CoordinateIndex = 0;
 	AddIn(TEXT("UV"), UV0);
-	if (bRing)
+	if (bRune)
+	{
+		Scalar(TEXT("Progress"), 0.f);
+		Scalar(TEXT("ClassRow"), 0.f);
+		Scalar(TEXT("Rank"), 1.f);
+		Scalar(TEXT("Opacity"), 0.f);
+		Vec(TEXT("Tint"), FLinearColor::White);
+	}
+	else if (bRing)
 	{
 		Vec(TEXT("Color"), FLinearColor(.3f, .7f, 1.f));
 		Scalar(TEXT("Active"), 0.f);
@@ -1074,7 +1117,7 @@ static UMaterial* BuildUnitMaterial(UObject* Outer, FName Name, EObjectFlags Fla
 		return E;
 	};
 	UMaterialExpression* Emissive = Mask(false);
-	if (UClass* EyeClass = FindObject<UClass>(nullptr, TEXT("/Script/Engine.MaterialExpressionEyeAdaptation")))
+	if (UClass* EyeClass = bRune ? nullptr : FindObject<UClass>(nullptr, TEXT("/Script/Engine.MaterialExpressionEyeAdaptation")))
 	{
 		UMaterialExpression* Eye = NewObject<UMaterialExpression>(M, EyeClass);
 		Eye->Material = M;
@@ -1092,55 +1135,45 @@ static UMaterial* BuildUnitMaterial(UObject* Outer, FName Name, EObjectFlags Fla
 	return M;
 }
 
-// HD-2D scenery: anything in custom stencil 1 (the units) is redrawn as chunky sprite pixels with a one-pixel ink outline,
-// the way Final Fantasy Resonance turns its 3D models into pixel art. Runs after tonemapping so the pixels stay crisp.
+// Painted scenery: anything in custom stencil 1 (trees, rocks, crystals) gets ink where the light turns sharply and a soft
+// outline around its silhouette. Line width follows the screen height, so 1080p and 4K look the same, only finer.
 static const TCHAR* PixelHLSL = TEXT(R"HLSL(
-// Scenery as pixel art, after a pixel-art diorama recipe: grade, a gated ordered dither, a limited palette, interior
-// ink lines where the light changes sharply, and a one-pixel outline around the silhouette.
 float2 vs = View.ViewSizeAndInvSize.xy;
-float B = max(1.0, round(Block * vs.y / 1080.0));
 float2 p = UV * vs;
-float2 cell = (floor(p / B) + 0.5) * B;
+float W = max(1.0, vs.y / 1080.0);
 float3 here = SceneTextureLookup(ViewportUVToSceneTextureUV(UV, 14), 14, false).rgb;
 
 #define SF_STENCIL(c) SceneTextureLookup(ViewportUVToSceneTextureUV((c) / vs, 25), 25, false).r
 #define SF_UNIT(c) (SF_STENCIL(c) > 0.5 && SceneTextureLookup(ViewportUVToSceneTextureUV((c) / vs, 13), 13, false).r <= SceneTextureLookup(ViewportUVToSceneTextureUV((c) / vs, 1), 1, false).r + 4.0)
 #define SF_COL(c) SceneTextureLookup(ViewportUVToSceneTextureUV((c) / vs, 14), 14, false).rgb
 #define SF_LUMA(c) dot(c, float3(0.299, 0.587, 0.114))
-if (SF_UNIT(cell))
+if (SF_UNIT(p))
 {
-	float3 col = SF_COL(cell);
+	float3 col = here;
 	float l = SF_LUMA(col);
-	// grade before quantising, or the snap flattens everything to mid tones
 	col = saturate((lerp(l.xxx, col, 1.07) - 0.5) * 1.03 + 0.5);
 	l = SF_LUMA(col);
-
-	// how sharply the light changes to the neighbouring sprite pixels (only those on the same sprite)
+	// how sharply the light changes nearby, on the same piece of scenery
 	float e = 0.0;
-	float2 o[4] = {float2(B, 0), float2(-B, 0), float2(0, B), float2(0, -B)};
-	for (int k = 0; k < 4; ++k)
-		if (SF_UNIT(cell + o[k])) e = max(e, abs(SF_LUMA(SF_COL(cell + o[k])) - l));
-
-	// ordered dither, strongest where the tone is changing so flat areas stay clean
-	const float bay[16] = {0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5};
-	int2 q = int2(fmod(floor(p / B), 4.0));
-	float d = bay[q.y * 4 + q.x] / 16.0 - 0.47;
-	col += d * Dither * (0.012 + 0.05 * smoothstep(0.004, 0.055, e));
-
-	col = floor(col * Levels + 0.5) / Levels;
+	for (int k = 0; k < 8; ++k)
+	{
+		float t = k * 0.7853982;
+		float2 c = p + float2(cos(t), sin(t)) * W;
+		if (SF_UNIT(c)) e = max(e, abs(SF_LUMA(SF_COL(c)) - l));
+	}
 	float ink = smoothstep(0.2, 0.42, pow(e, 0.4545)) * InkAmt;
 	return lerp(col, float3(0.085, 0.082, 0.076), 0.62 * ink);
 }
-// a soft ink line around the silhouette, about as thick as the characters' outline
 if (Outline > 0.5)
 {
+	// two rings of samples: how many land on scenery fades the line out instead of cutting it into steps
 	float R = max(1.0, vs.y / 720.0), hit = 0.0;
-	for (int a = 0; a < 8; ++a)
+	for (int a = 0; a < 16; ++a)
 	{
-		float t = a * 0.7853982;
-		if (SF_UNIT(cell + float2(cos(t), sin(t)) * R)) hit += 1.0;
+		float t = a * 0.3926991;
+		if (SF_UNIT(p + float2(cos(t), sin(t)) * R * (a % 2 ? 1.2 : 0.65))) hit += 1.0;
 	}
-	if (hit > 0.0) return lerp(here, here * 0.12 + float3(0.02, 0.015, 0.02), saturate(hit / 3.0));
+	if (hit > 0.0) return lerp(here, here * 0.12 + float3(0.02, 0.015, 0.02), smoothstep(0.0, 5.0, hit));
 }
 return here;
 )HLSL");
@@ -1171,10 +1204,7 @@ static UMaterial* BuildPixelUnits(UObject* Outer, FName Name, EObjectFlags Flags
 	};
 	auto* Screen = AddExpr<UMaterialExpressionScreenPosition>(M);
 	AddIn(TEXT("UV"), Screen, 0);
-	AddIn(TEXT("Block"), Scalar(TEXT("Block"), 1.f));
-	AddIn(TEXT("Levels"), Scalar(TEXT("Levels"), 64.f));
 	AddIn(TEXT("Outline"), Scalar(TEXT("Outline"), 1.f));
-	AddIn(TEXT("Dither"), Scalar(TEXT("Dither"), 1.f));
 	AddIn(TEXT("InkAmt"), Scalar(TEXT("InkAmt"), 1.f));
 	// reference each scene texture once so the material binds them for the lookups above
 	const ESceneTextureId Ids[4] = {PPI_PostProcessInput0, PPI_CustomStencil, PPI_CustomDepth, PPI_SceneDepth};
@@ -1268,6 +1298,13 @@ UMaterialInterface* Puppet()
 	return M;
 }
 
+UMaterialInterface* CastRune()
+{
+	if (!CachedRune.IsValid())
+		CachedRune = LoadObject<UMaterialInterface>(nullptr, RuneObject, nullptr, LOAD_NoWarn | LOAD_Quiet);
+	return CachedRune.Get();
+}
+
 UMaterialInterface* UnitRing()
 {
 	if (CachedRing.IsValid()) return CachedRing.Get();
@@ -1284,7 +1321,7 @@ UMaterialInterface* PixelUnits()
 	if (CachedPixel.IsValid()) return CachedPixel.Get();
 	UMaterialInterface* M = LoadObject<UMaterialInterface>(nullptr, PixelObject, nullptr, LOAD_NoWarn | LOAD_Quiet);
 #if WITH_EDITOR
-	if (!M) M = BuildPixelUnits(GetTransientPackage(), TEXT("PP_InkScenery1_Transient"), RF_Transient);
+	if (!M) M = BuildPixelUnits(GetTransientPackage(), TEXT("PP_InkScenery2_Transient"), RF_Transient);
 #endif
 	CachedPixel = M;
 	return M;
@@ -1300,6 +1337,127 @@ UFont* SerifFont()
 }
 
 #if WITH_EDITOR
+static void BuildSquareMaster(bool Tile)
+{
+	const FString Name = Tile ? TEXT("M_VFX_FireballTile1") : TEXT("M_VFX_FireballSprite1");
+	const FString Path = TEXT("/Game/Splatfall/VFX/Fireball/") + Name;
+	if (FPackageName::DoesPackageExist(Path)) return;
+	auto* Pkg = CreatePackage(*Path);
+	Pkg->FullyLoad();
+	auto* M = NewObject<UMaterial>(Pkg,*Name,RF_Public | RF_Standalone);
+	M->BlendMode = Tile ? BLEND_Translucent : BLEND_Additive;
+	M->SetShadingModel(MSM_Unlit);
+	M->TwoSided = true;
+	M->bEnableResponsiveAA = true;
+	M->SetUsageByFlag(Tile ? MATUSAGE_InstancedStaticMeshes : MATUSAGE_NiagaraSprites,true);
+	auto* Code = AddExpr<UMaterialExpressionCustom>(M);
+	Code->OutputType = CMOT_Float4;
+	Code->Inputs.Reset();
+	auto Pin = [Code](FName Key, UMaterialExpression* Expr, int32 Index=0) {
+		FCustomInput In;
+		In.InputName = Key;
+		In.Input.Connect(Index,Expr);
+		Code->Inputs.Add(In);
+	};
+	auto Scalar = [&](FName Key,float Value) {
+		auto* P = AddExpr<UMaterialExpressionScalarParameter>(M);
+		P->ParameterName = Key;
+		P->DefaultValue = Value;
+		Pin(Key,P);
+	};
+	auto Color = [&](FName Key,const TCHAR* Hex) {
+		auto* P = AddExpr<UMaterialExpressionVectorParameter>(M);
+		P->ParameterName = Key;
+		P->DefaultValue = FLinearColor::FromSRGBColor(FColor::FromHex(Hex));
+		Pin(Key,P);
+	};
+	Pin(TEXT("st"),AddExpr<UMaterialExpressionTextureCoordinate>(M));
+	Pin(TEXT("Seconds"),AddExpr<UMaterialExpressionTime>(M));
+	if (Tile)
+	{
+		Color(TEXT("Edge"),TEXT("FFE6AA"));
+		Color(TEXT("Ink"),TEXT("281C20"));
+		Color(TEXT("Ember"),TEXT("B76638"));
+		Scalar(TEXT("Width"),.055f);
+		Scalar(TEXT("Alpha"),.65f);
+		const TCHAR* Keys[] = { TEXT("Preview"), TEXT("WillBurn"), TEXT("Turns"), TEXT("Peak") };
+		for (int32 I=0; I<4; ++I)
+		{
+			auto* Data = AddExprOfClass(M,TEXT("/Script/Engine.MaterialExpressionPerInstanceCustomData"));
+			if (!Data) return;
+			auto* Prop = CastFieldChecked<FNumericProperty>(Data->GetClass()->FindPropertyByName(TEXT("DataIndex")));
+			Prop->SetIntPropertyValue(Prop->ContainerPtrToValuePtr<void>(Data),static_cast<int64>(I));
+			auto* Def = AddExpr<UMaterialExpressionScalarParameter>(M);
+			Def->ParameterName = Keys[I];
+			Def->DefaultValue = I==0 ? 1.f : 0.f;
+			Data->GetInput(0)->Expression = Def;
+			Pin(Keys[I],Data);
+		}
+		Code->Code = TEXT(R"(
+float2 p=abs(st-.5);
+float d=.5-max(p.x,p.y);
+float aa=max(.003,fwidth(d));
+float rim=1-smoothstep(Width*1.65-aa,Width*1.65+aa,d);
+float keyline=1-smoothstep(.32*Width,.55*Width,abs(d-Width*.8));
+float notch=step(abs(st.x-.5)+abs(st.y-.16),.06)*WillBurn;
+float ticks=step(abs(p.y-.32),.035)*step(abs(p.x-.08),.045)*step(1+step(.5,st.x),Turns);
+float gap=step(.14,frac((p.x+p.y)*6.5));
+float seam=gap*keyline*step(.5,Turns);
+float angle=atan2(st.y-.5,st.x-.5);
+float wave=length(p)+.045*cos(7*angle+Peak*3)+.025*sin(12*angle);
+float flare=saturate(1-abs(wave-.54*(1-Peak))/.12);
+
+float3 hot=Ember*(1+2*Peak);
+// Charred seams split towards the edge. Breathing embers stay under the unit.
+float radius=length(p);
+float fracture=abs(sin(angle*3+1.5*sin(radius*18)+.5*sin(angle*6)));
+float coal=(1-smoothstep(.08,.18,fracture))*smoothstep(.1,.22,radius)*(1-smoothstep(.31,.44,radius));
+float ash=(1-smoothstep(.29,.46,wave))*.65;
+float heat=.75+.25*sin(Seconds*4+angle*3);
+float3 col=lerp(Ink,Ember*float3(4,2,1),max(seam,coal*heat));
+col=lerp(col,Edge*2,ticks);
+col=lerp(col,lerp(Ink,Edge*2,keyline),Preview);
+col=lerp(col,hot*2,notch*Preview);
+float residue=max(.28*max(ash,max(seam,coal)),Alpha*ticks)*step(.5,Turns);
+float a=lerp(residue,Alpha*max(rim,notch),Preview);
+float3 flash=float3(6.0,.68,.05)*(1+flare*2)+Edge*(Peak+flare*2);
+return float4(lerp(col,flash,Peak),min(Alpha,max(a,Peak*(.1+.55*max(rim,flare)))));
+)");
+	}
+	else
+	{
+		Color(TEXT("Tint"),TEXT("CB9468"));
+		Scalar(TEXT("Gain"),.7f);
+		Scalar(TEXT("Opacity"),.55f);
+		Scalar(TEXT("Softness"),.35f);
+		auto* PC = AddExpr<UMaterialExpressionParticleColor>(M);
+		Pin(TEXT("rgbIn"),PC);
+		Pin(TEXT("alphaIn"),PC,4);
+		Code->Code = TEXT(R"(
+float2 q=st*2-1;
+float r=length(q);
+float theta=atan2(q.y,q.x);
+float flicker=.09*sin(5*theta-Seconds*12)+.055*sin(8*theta+Seconds*17);
+float shell=r+flicker*smoothstep(.1,.65,r);
+float core=1-smoothstep(.16,.5,shell);
+float3 fire=lerp(float3(1.6,.38,.14),float3(1.55,1.55,1.3),core);
+float halo=1-smoothstep(1-Softness,1,shell);
+return float4(rgbIn.rgb*Tint*Gain*fire,Opacity*alphaIn*halo);
+)");
+	}
+	auto Mask = [&](bool A) {
+		auto* C = AddExpr<UMaterialExpressionComponentMask>(M);
+		C->Input.Expression = Code;
+		C->R = C->G = C->B = !A;
+		C->A = A;
+		return C;
+	};
+	M->GetEditorOnlyData()->EmissiveColor.Expression = Mask(false);
+	M->GetEditorOnlyData()->Opacity.Expression = Mask(true);
+	M->PostEditChange();
+	SaveAsset(Pkg,M);
+}
+
 static void BuildStormMaster()
 {
 	const FString Name = TEXT("M_VFX_StormSprite1");
@@ -1360,6 +1518,19 @@ void EnsureAssets()
 #if WITH_EDITOR
 	if (!GIsEditor || IsRunningCommandlet()) return;
 	if (FParse::Param(FCommandLine::Get(),TEXT("StormAssets"))) BuildStormMaster();
+	if (FParse::Param(FCommandLine::Get(),TEXT("FXSquareFire")))
+	{
+		BuildSquareMaster(true);
+		BuildSquareMaster(false);
+	}
+	if (!CastRune())
+	{
+		UPackage* Pkg = CreatePackage(RunePackage);
+		Pkg->FullyLoad();
+		UMaterial* M = BuildUnitMaterial(Pkg, TEXT("M_VFX_CastRune1"), RF_Public | RF_Standalone, true, true);
+		SaveAsset(Pkg, M);
+		CachedRune = M;
+	}
 	if (!LoadObject<UMaterialInterface>(nullptr, SplatObject, nullptr, LOAD_NoWarn | LOAD_Quiet))
 	{
 		UPackage* Pkg = CreatePackage(SplatPackage);
@@ -1406,7 +1577,7 @@ void EnsureAssets()
 	{
 		UPackage* Pkg = CreatePackage(PixelPackage);
 		Pkg->FullyLoad();
-		UMaterial* M = BuildPixelUnits(Pkg, TEXT("PP_InkScenery1"), RF_Public | RF_Standalone);
+		UMaterial* M = BuildPixelUnits(Pkg, TEXT("PP_InkScenery2"), RF_Public | RF_Standalone);
 		SaveAsset(Pkg, M);
 	}
 	// the UI serif: built from RawAssets/Fonts/Marcellus-Regular.ttf (SIL Open Font License) when it's there

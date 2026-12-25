@@ -21,7 +21,8 @@ public:
 	virtual void TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction) override;
 
 	// Plays a synthesised effect by name (see SFAudio.cpp for the list). PitchJitter varies each play a little.
-	void Play(FName Id, float Volume = 1.f, float PitchJitter = .04f);
+	void Play(FName Id, float Volume = 1.f, float PitchJitter = .04f, float FitSeconds = 0.f, float Rate = 1.f);
+	void SpellImpact(const FString& AbilityId, const FString& Job, int32 Rank);
 	void ToggleMusic();
 	void EnterCombatMusic();
 	void UpdateScore(int32 Fire, int32 Ice, int32 Holy, bool bFallen, bool bLastEnemy);
@@ -32,7 +33,7 @@ public:
 	void AdjustMusic(float Change);
 	bool HasTrack(int32 Page) const;
 #endif
-	void CastCue(int32 Rank, bool bPhysical, bool bHoly);
+	void CastCue(int32 Rank, bool bPhysical, bool bHoly, float ChargeSeconds);
 #if !UE_BUILD_SHIPPING
 	bool bSoundLab = false;
 	int32 CueIndex = 0;

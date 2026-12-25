@@ -1,4 +1,4 @@
-// Ember Ridge presentation only. Gameplay and tile legality live in SFCore.
+// Ember Ridge flora and showers, plus wet ground on every map. Gameplay and tile legality live in SFCore.
 namespace SFRidge
 {
 struct FBatch
@@ -95,7 +95,7 @@ void ASFBattleManager::TickRidge(float Dt)
 		const FVector C=TileTop(X,Z);
 		FRandomStream R(SFVariation::Roll(DetailSeed,X,Z,42));
 		const bool Shore=Battle.IsShore(X,Z);
-		if (!Tile.water && !Tile.bridge && !Tile.blocked && !Tile.tree && !Tile.crystal &&
+		if (Battle.vegetated && !Tile.water && !Tile.bridge && !Tile.blocked && !Tile.tree && !Tile.crystal &&
 			(Shore || Battle.CanIgnite(X,Z)) && Tile.field!=sf::Field::Fire && Tile.field!=sf::Field::Ice)
 		{
 			const int32 Start=R.RandRange(0,3), Count=R.RandRange(2,4);
@@ -123,7 +123,7 @@ void ASFBattleManager::TickRidge(float Dt)
 			}
 		}
 		const int32 L=FieldLayer(Tile.field);
-		if (L<0 || L>1) continue;
+		if (L<0 || L>1 || !Battle.vegetated) continue;
 		const int32 K=L*sf::W*sf::D+Z*sf::W+X;
 		const FVector3f W=FieldWaves[K];
 		if (FieldStr[K]<=0 || (W.Z>=0 && W.Z<FMath::Sqrt(W.X*W.X+W.Y*W.Y))) continue;

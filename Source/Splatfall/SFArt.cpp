@@ -58,7 +58,19 @@ UTexture2D* Load(const FString& RelPath, bool bPixelArt)
 	if (const TStrongObjectPtr<UTexture2D>* Found = Cache.Find(RelPath)) return Found->Get();
 	UTexture2D* T = nullptr;
 	const FString File = FPaths::ProjectDir() / TEXT("RawAssets") / (RelPath + TEXT(".png"));
-	if (FPaths::FileExists(File)) T = FImageUtils::ImportFileAsTexture2D(File);
+	if (FPaths::FileExists(File))
+	{
+		// large paintings get smaller copies too, so they stay clean when a plate shows them at a fraction of their size
+		FImage Img;
+		if (!bPixelArt && FImageUtils::LoadImage(*File, Img) && FMath::Min(Img.SizeX, Img.SizeY) >= 300)
+		{
+			Img.ChangeFormat(ERawImageFormat::BGRA8, EGammaSpace::sRGB);
+			T = WithMips(RelPath, Img);
+			Cache.Add(RelPath, TStrongObjectPtr<UTexture2D>(T));
+			return T;
+		}
+		T = FImageUtils::ImportFileAsTexture2D(File);
+	}
 	if (!T)
 	{
 		const FString Indexed=FPaths::ChangeExtension(File,TEXT("xpm"));
@@ -79,6 +91,10 @@ UTexture2D* AbilityIcon(const FString& Id, int32 Rank)
 	if (Rank >= 2)
 		if (UTexture2D* Ranked = Icon(Id + (Rank == 2 ? TEXT("_2") : TEXT("_3")))) return Ranked;
 	if (UTexture2D* Own = Icon(Id)) return Own;
+	// Landshaper skills wear a related painting until they have their own: drop in Icons/<ability id>.png.
+	static const TMap<FString, FString> StandIns = {{TEXT("downpour"), TEXT("conduction")}, {TEXT("flashfreeze"), TEXT("whiteout")},
+		{TEXT("gale"), TEXT("tempest")}, {TEXT("rockfall"), TEXT("slam")}, {TEXT("landswrath"), TEXT("thermal")}};
+	if (const FString* Other = StandIns.Find(Id)) return Icon(*Other);
 	const FString Family = ToStr(sf::ElementFX(TCHAR_TO_UTF8(*Id)));
 	return Family == Id ? nullptr : Icon(Family);
 }

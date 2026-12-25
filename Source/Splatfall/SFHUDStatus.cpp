@@ -77,7 +77,8 @@ const TCHAR* KindName(const sf::Resolved& R)
 bool GroundEffect(const std::string& Id, FString& Text, FString& IconId, FLinearColor& Col)
 {
 	if (Id == "fireball" || Id == "bomb" || Id == "firewall" || Id == "sunfall") { Text = TEXT("Sets the ground on fire"); IconId = TEXT("fx_fire"); Col = FLinearColor(1.f, .5f, .2f); return true; }
-	if (Id == "frost" || Id == "tempest" || Id == "winterhold") { Text = TEXT("Freezes the ground: units slide"); IconId = TEXT("fx_ice"); Col = FLinearColor(.6f, .88f, 1.f); return true; }
+	if (Id == "downpour") { Text = TEXT("Soaks the ground: freezes and conducts"); IconId = TEXT("fx_ice"); Col = FLinearColor(.36f, .7f, 1.f); return true; }
+	if (Id == "frost" || Id == "flashfreeze" || Id == "tempest" || Id == "winterhold") { Text = TEXT("Freezes the ground: units slide"); IconId = TEXT("fx_ice"); Col = FLinearColor(.6f, .88f, 1.f); return true; }
 	if (Id == "sanctuary" || Id == "haven") { Text = TEXT("Consecrates the ground: heals your side"); IconId = TEXT("fx_holy"); Col = FLinearColor(1.f, .86f, .45f); return true; }
 	return false;
 }
@@ -173,7 +174,7 @@ void ASFHUD::DrawStatus(ASFBattleManager* M)
 	Hair(Xp(64.f), 928.f * s, 480.f * s, .9f, 0.f, bAlly ? Ally : Foe);
 
 	// title
-	const FString Title = St.bEdit ? TEXT("Prepare for battle") : TEXT("Status");
+	const FString Title = M->AtCamp() && St.bEdit ? TEXT("Party management") : St.bEdit ? TEXT("Prepare for battle") : TEXT("Status");
 	Txt(Title, Xp(64.f), 34.f * s, Sf, 50.f * s, Parch);
 	if (St.bEdit)
 	{
@@ -201,7 +202,8 @@ void ASFHUD::DrawStatus(ASFBattleManager* M)
 		const int32 Count=int32(Rows.size()), First=FMath::Clamp(St.Row-4,0,FMath::Max(0,Count-8));
 		Txt(FString::Printf(TEXT("%d JP    /    %d HP    %d MP    %d ATK    %d MAG"),U.job.jp,U.hpMax,U.mpMax,U.pa,U.ma),Xp(660),166*s,Sf,32*s,Gold);
 		const FString Second=U.job.secondary.empty()?FString(TEXT("None")):ToStr(sf::Abilities().at(U.job.secondary).name);
-		Txt(FString(TEXT("Secondary   "))+Second+TEXT("       Passive   ")+(U.job.passive.empty()?FString(TEXT("None")):ToStr(U.job.passive)),Xp(660),218*s,Sans(),23*s,Parch);
+		const FString Class2=U.job.second.empty()?FString():FString(TEXT("Second class   "))+(U.job.second=="shaper"?FString(TEXT("Landshaper")):ToStr(U.job.second))+TEXT("       ");
+		Txt(Class2+TEXT("Secondary   ")+Second+TEXT("       Passive   ")+(U.job.passive.empty()?FString(TEXT("None")):ToStr(U.job.passive)),Xp(660),218*s,Sans(),23*s,Parch);
 		for (int32 I=First;I<FMath::Min(Count,First+8);++I)
 		{
 			const auto& R=Rows[I];
@@ -210,7 +212,7 @@ void ASFHUD::DrawStatus(ASFBattleManager* M)
 			const auto RowInk=St.Academy==1?ClassColor(R.id):Cc;
 			DrawRect(WithA(RowInk,Pick?.31f:.085f),Xp(650),Y,1190*s,63*s);
 			if (Pick) DrawRect(WithA(Gold,.75f+.2f*FMath::Sin(HudTime*4)),Xp(650),Y,5*s,63*s);
-			const std::string Symbol=St.Academy==1?(R.id=="knight"?"guard":R.id=="mage"?"fireball":"renewal"):sf::ElementFX(R.id);
+			const std::string Symbol=R.id=="shaper"?"downpour":St.Academy==1?(R.id=="knight"?"guard":R.id=="mage"?"fireball":"renewal"):sf::ElementFX(R.id);
 			if (UTexture2D* Icon=AbilityIcon(ToStr(Symbol),1)) Tex(Icon,Xp(671),Y+6*s,50*s,50*s,FLinearColor::White);
 			else Diamond(Xp(696),Y+31*s,10*s,Pick?Gold:RowInk);
 			Txt(ToStr(R.label),Xp(745),Y+11*s,Sf,31*s,Pick?Gold:Parch);
@@ -223,7 +225,7 @@ void ASFHUD::DrawStatus(ASFBattleManager* M)
 			Txt(ToStr(R.detail),Xp(655),862*s,Sans(),21*s,Parch);
 			const TCHAR* Help=St.Armed>=0?TEXT("Confirm again to commit     /     Esc cancels"):
 				St.Academy==1?TEXT("Incompatible gear returns to the bag. Check Gear before battle."):
-				St.Academy==3?TEXT("Buy a skill in another job first. Field arts and finishers stay with their job."):
+				St.Academy==3?TEXT("Take a second class whole, or borrow one skill you bought in another job."):
 				St.Academy==4?TEXT("Buy a passive in Learn, then equip it on any job."):TEXT("Spend JP earned by using skills. Purchased ranks remain selectable.");
 			Txt(Help,Xp(655),909*s,Sans(),23*s,Gold);
 		}
@@ -246,7 +248,7 @@ void ASFHUD::DrawStatus(ASFBattleManager* M)
 		Quad(Bx, By, Bw, Bh, WithA(GoldDeep, .25f * Pulse), WithA(Gold, .95f * Pulse), WithA(GoldDeep, .95f * Pulse), WithA(GoldDeep, .2f * Pulse));
 		Hair(Bx, By, Bw, 0.f, 1.f, Gold);
 		Hair(Bx, By + Bh, Bw, 0.f, 1.f, Gold);
-		TxtRight(TEXT("Begin battle"), Bx + Bw - 26.f * s, By + 9.f * s, Sf, 36.f * s, bSel ? FLinearColor(1.f, .97f, .88f) : Parch);
+		TxtRight(M->AtCamp() ? TEXT("Party roster") : TEXT("Begin battle"), Bx + Bw - 26.f * s, By + 9.f * s, Sf, 36.f * s, bSel ? FLinearColor(1.f, .97f, .88f) : Parch);
 		HitBox(Code, Bx, By, Bw, Bh);
 	}
 
@@ -263,7 +265,7 @@ void ASFHUD::DrawStatus(ASFBattleManager* M)
 	Key(TEXT("Q"), nullptr);
 	Key(TEXT("E"), TEXT("Next unit"));
 	if (St.bEdit) Key(TEXT("Enter"), St.bPicker ? TEXT("Equip") : TEXT("Change"));
-	if (!St.bEdit || St.bPicker) Key(TEXT("Esc"), TEXT("Back"));
+	Key(TEXT("Esc"), TEXT("Back"));
 }
 
 void ASFHUD::StatusTabs(ASFBattleManager* M, float RightX, float Y)
@@ -273,8 +275,9 @@ void ASFHUD::StatusTabs(ASFBattleManager* M, float RightX, float Y)
 	const float s = UIScale, Sz = (St.bEdit ? 42.f : 74.f) * s, Gap = (St.bEdit ? 4.f : 10.f) * s;
 	const int32 N = static_cast<int32>(B.units.size());
 	float X = RightX - N * Sz - (N - 1) * Gap - 26.f * s; // a wider gap between the sides
-	for (int32 i = 0; i < N; ++i)
+	for (int32 Tab = 0; Tab < N; ++Tab)
 	{
+		const int32 i = M->AtCamp() ? M->Camp.Allies[Tab] : Tab;
 		const sf::Unit& U = B.units[i];
 		if (i > 0 && U.team != B.units[i - 1].team) X += 26.f * s;
 		const bool bSel = i == St.Unit;
@@ -466,7 +469,7 @@ void ASFHUD::StatusSkills(ASFBattleManager* M, float X, float Y, float W)
 				if (Levels > 1) for (int32 p = 0; p < Levels; ++p) Diamond(X + 370.f * s + p * 23.f * s, Yy + Rh * .5f, 8.f * s, p < Known ? WithA(Gold, In) : FLinearColor(.22f, .21f, .2f, In));
 				TxtRight(FString::Printf(TEXT("%d MP"), R.mp), X + List - 14.f * s, Yy + 9.f * s, Sf, 25.f * s, MpCol);
 			}
-			else if (Cost > 0) TxtRight(FString::Printf(TEXT("%s   %d JP"), B.Prerequisite(U, Id) ? TEXT("Learn") : TEXT("Locked"), Cost), X + List - 14.f * s, Yy + 10.f * s, Sf, 23.f * s, WithA(U.job.jp >= Cost && B.Prerequisite(U, Id) ? UpGreen : ParchDim, In));
+			else if (Cost > 0) TxtRight(FString::Printf(TEXT("%s   %d JP"), B.Prerequisite(U, Id) ? TEXT("Camp") : TEXT("Locked"), Cost), X + List - 14.f * s, Yy + 10.f * s, Sf, 23.f * s, WithA(U.job.jp >= Cost && B.Prerequisite(U, Id) ? UpGreen : ParchDim, In));
 			continue;
 		}
 		Txt(ToStr(R.name), Tx, Yy + 6.f * s, Sf, 32.f * s, WithA(Parch, Lit));

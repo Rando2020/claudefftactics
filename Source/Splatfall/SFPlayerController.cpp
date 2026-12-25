@@ -114,6 +114,29 @@ void ASFPlayerController::PlayerTick(float DeltaTime)
 	}
 #endif
 
+	if (M->AtCamp() && !M->IsStatusOpen())
+	{
+		float XPos = 0, YPos = 0;
+		int32 Code = -1;
+		if (const ASFHUD* Hud = Cast<ASFHUD>(GetHUD()))
+			if (GetMousePosition(XPos, YPos)) Code = Hud->StatusHitAt({XPos, YPos});
+		const FVector2D Point(XPos, YPos);
+		if (Code >= 0 && !LastStatusMouse.Equals(Point, 1.)) M->CampSelect(Code, false);
+		LastStatusMouse = Point;
+		auto Press = [this](FKey Key) { return WasInputKeyJustPressed(Key); };
+		if (Press(EKeys::Escape) || Press(EKeys::BackSpace) || Press(EKeys::RightMouseButton)) M->CampBack();
+		else if (Press(EKeys::LeftMouseButton) && Code >= 0) M->CampSelect(Code, true);
+		else if (Press(EKeys::Enter) || Press(EKeys::SpaceBar)) M->CampSelect(-1, true);
+		else if (Press(EKeys::Up) || Press(EKeys::W) || Press(EKeys::MouseScrollUp)) M->CampMove(0,-1);
+		else if (Press(EKeys::Down) || Press(EKeys::S) || Press(EKeys::MouseScrollDown)) M->CampMove(0,1);
+		else if (M->GetState() == ESFState::Learning && (Press(EKeys::Q) || Press(EKeys::E)))
+			M->CampSelect(Press(EKeys::Q) ? ASFBattleManager::FStudy::Prev : ASFBattleManager::FStudy::Next,true);
+		else if (Press(EKeys::Left) || Press(EKeys::A) || Press(EKeys::Q)) M->CampMove(-1,0);
+		else if (Press(EKeys::Right) || Press(EKeys::D) || Press(EKeys::E)) M->CampMove(1,0);
+		else if (Press(EKeys::M)) M->ToggleMusic();
+		return;
+	}
+
 	FHitResult Hit;
 	int32 X = -1, Z = -1;
 	if (GetHitResultUnderCursor(ECC_Visibility, false, Hit) && M->WorldToTile(Hit.Location, X, Z)) M->HoverTile(X, Z);
