@@ -41,7 +41,7 @@ template<class T> static T* Node(UMaterial* Mat)
 	return Expr;
 }
 
-static UMaterial* Ink(const FString& Kind, const FString& Pattern)
+static UMaterial* InkMaterial(const FString& Kind, const FString& Pattern)
 {
 	const FString Name = TEXT("M_SF_") + Kind;
 	const FString Path = TEXT("/Game/Splatfall/VFX/") + Name;
@@ -93,7 +93,7 @@ static void Create(const FString& Kind, const FString& Source, const FString& Pa
 	const FString TemplatePath = TEXT("/Niagara/DefaultAssets/Templates/Systems/") + Source + TEXT(".") + Source;
 	auto* Original = LoadObject<UNiagaraSystem>(nullptr, *TemplatePath);
 	if (!Original) { UE_LOG(LogSplatfall, Error, TEXT("Missing %s"), *TemplatePath); return; }
-	auto* Mat = Ink(Kind, Pattern);
+	auto* Mat = InkMaterial(Kind, Pattern);
 	auto* Pkg = CreatePackage(*Path);
 	Pkg->FullyLoad();
 	auto* FX = DuplicateObject<UNiagaraSystem>(Original, Pkg, *Name);
