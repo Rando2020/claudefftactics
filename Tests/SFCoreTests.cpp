@@ -779,6 +779,42 @@ static void TestElementVariants()
 	}
 }
 
+static void TestRiverArt()
+{
+	using namespace SFHighlands;
+	using SFVariation::Atlas;
+	Battle board = Battle::FromStage(Stages()[0],17);
+	int faces=0;
+	for (int z=0; z<D; ++z)
+		for (int x=0; x<W; ++x)
+			if (SFVariation::Outlets(board,x,z)) ++faces;
+	EXPECT(faces==4,"Ember Ridge has four outlets");
+	EXPECT(SFVariation::Outlets(board,W-1,3)==2,"east river spills");
+	EXPECT(!SFVariation::Outlets(board,7,3),"inland water stays level");
+	EXPECT(!SFVariation::Outlets(board,0,0),"dry perimeter stays rock");
+	board.tiles[0][0].water=true;
+	board.tiles[D-1][W-1].water=true;
+	EXPECT(SFVariation::Outlets(board,0,0)==5,"northwest corner spills on two walls");
+	EXPECT(SFVariation::Outlets(board,W-1,D-1)==10,"southeast corner spills on two walls");
+	board.tiles[D-1][2].bridge=true;
+	EXPECT(SFVariation::Outlets(board,2,D-1)==8,"water flows under a perimeter bridge");
+	int kinds[W*D]{};
+	Atlas a(board,kinds,Region::Ridge,19);
+	std::vector<uint32_t> row(Atlas::Detail), replay(Atlas::Detail);
+	EXPECT(row.size()==4096,"4K board width");
+	for (int v : {0,2047,4095})
+	{
+		a.DetailRow(v,row.data(),kinds,19);
+		a.DetailRow(v,replay.data(),kinds,19);
+		EXPECT(row==replay,"4K texture is deterministic");
+		a.DetailRow(v,replay.data(),kinds,22);
+		EXPECT(row!=replay,"4K grain uses the art seed");
+		bool opaque=true;
+		for (auto pixel : row) opaque &= (pixel>>24)==255;
+		EXPECT(opaque,"opaque terrain across atlas wrap");
+	}
+}
+
 static void TestTileKit()
 {
 	using namespace SFHighlands;
@@ -1599,6 +1635,7 @@ int main()
 	TestShower();
 	TestValorGrace();
 	TestElementVariants();
+	TestRiverArt();
 	TestTileKit();
 	TestMap();
 	TestMovement();

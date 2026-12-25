@@ -12,6 +12,15 @@ inline uint32_t Roll(uint32_t Seed, int X, int Z, unsigned Channel)
     return A ^ (A >> 16);
 }
 
+// Outward face bits: west, east, north, south. Bridge decks have water underneath.
+inline int Outlets(const sf::Battle& Board, int X, int Z)
+{
+    const auto* T = Board.TileAt(X,Z);
+    if (!T || (!T->water && !T->bridge)) return 0;
+    return (X==0 ? 1 : 0) | (X==sf::W-1 ? 2 : 0) |
+           (Z==0 ? 4 : 0) | (Z==sf::D-1 ? 8 : 0);
+}
+
 // Resolve a straight run from its deck neighbours, then opposite landings.
 inline bool AcrossX(const sf::Battle& Board, int X, int Z)
 {
@@ -92,6 +101,43 @@ struct Atlas
                 const bool Fringe=(L && I<Rim) || (N && J<Rim) || (R && I>=Cell-Rim) || (S && J>=Cell-Rim);
                 Pixels[V*Width+U] = Fringe ? Paint[Sand].Pixels[Base] : Art[Inside ? Alt : Base];
             }
+        }
+    }
+    // Sample the continuous underpainting at texel centres, then lay down
+    // fine directional marks in 4K space. Each row can be painted independently.
+    static constexpr int Detail = 4096;
+    void DetailRow(int V, uint32_t* Dest, const int* Kinds, unsigned Seed) const
+    {
+        // Width / Detail = 3/16. Fixed point keeps the half-texel wrap exact.
+        static_assert(Width * 16 == Detail * 3);
+        const int Y = (6*V + 3 - 16 + Width*32) % (Width*32);
+        const int B = Y/32, Fy = Y%32;
+        const int Z = (((6*V+3)/32 + (sf::D-1)*Cell/2) % Width)/Cell;
+        for (int U=0; U<Detail; ++U)
+        {
+            const int X = (6*U + 3 - 16 + Width*32) % (Width*32);
+            const int A = X/32, Fx = X%32;
+            const int Col = (((6*U+3)/32 + (sf::W-1)*Cell/2) % Width)/Cell;
+            const int K = Kinds[Z*sf::W+Col];
+            const bool Wet = K == SFHighlands::Water;
+            const bool Green = K <= SFHighlands::Grass;
+            const int Across = Green ? U+V/2 : V+U/(Wet ? 16 : 4);
+            const int Along = Green ? V : U;
+            const unsigned Stroke = Roll(Seed,Across/3,Along/(Wet ? 29 : Green ? 13 : 7),31);
+            const int Grain = int(Roll(Seed,U,V,32)%7)-3;
+            const int Tint = Grain + int(Stroke%13)-6 + ((Stroke>>8)%29==0 ? 13 : 0);
+            const int Right = (A+1)%Width, Next = (B+1)%Height;
+            const unsigned P = Pixels[B*Width+A], Q = Pixels[B*Width+Right];
+            const unsigned R = Pixels[Next*Width+A], S = Pixels[Next*Width+Right];
+            unsigned Ink = 0xff000000u;
+            for (int Shift=0; Shift<=16; Shift+=8)
+            {
+                const int Top = int((P>>Shift)&255)*(32-Fx) + int((Q>>Shift)&255)*Fx;
+                const int Bottom = int((R>>Shift)&255)*(32-Fx) + int((S>>Shift)&255)*Fx;
+                const int Value = ((Top*(32-Fy)+Bottom*Fy+512)>>10) + Tint;
+                Ink |= unsigned(Value<0 ? 0 : Value>255 ? 255 : Value)<<Shift;
+            }
+            Dest[U] = Ink;
         }
     }
 };
