@@ -77,29 +77,30 @@ void ASFBattleManager::TickRidge(float Dt)
 		ShowerAge+=Dt;
 		SFRidge::FBatch Rain;
 		FRandomStream Dice(DetailSeed);
-		const int32 Count=FMath::Clamp(128/ShowerCells.Num(),1,24);
+		const bool Reduced=Scalability::GetQualityLevels().EffectsQuality<2;
+		const int32 Count=FMath::Clamp((Reduced ? 64 : 128)/ShowerCells.Num(),1,Reduced ? 12 : 24);
 		for (const FVector3f& Cell : ShowerCells)
 		{
 			for (int32 I=0; I<Count; ++I)
 			{
 				const FVector Hit=FVector(Cell)*100.+FVector(Dice.FRandRange(-38,38),Dice.FRandRange(-38,38),2);
-				const float Arrival=Dice.FRandRange(.34f,.98f);
+				const float Arrival=.34f+.64f*(I+Dice.FRand())/Count;
 				const float Speed=Dice.FRandRange(560,850);
-				const float Width=Dice.FRandRange(.55f,1.25f);
+				const float Width=Dice.FRandRange(1.05f,1.95f);
 				const float Age=ShowerAge-Arrival;
 				const FVector Wind(64+28*FMath::Sin(Arrival*9),-22,-Speed);
 				if (Age<0 && Age>-.33f)
 				{
-					const FVector Half=Wind*FMath::Min(.019f*Width,-Age*.5f);
+					const FVector Half=Wind*FMath::Min(.016f*Width,-Age*.5f);
 					const float Fade=FMath::Clamp((Age+.33f)*12,0.f,1.f);
-					Rain.Card(Hit+Wind*Age,Side*Width,Half,FColor(0,0,0,uint8(220*Fade)));
+					Rain.Card(Hit+Wind*Age,Side*Width,Half,FColor(0,0,uint8(255*Fade)));
 				}
 				else if (Age>=0 && Age<.29f)
 				{
 					const float U=Age/.29f, Radius=2+10*U;
-					Rain.Card(Hit,FVector(Radius,0,0),FVector(0,Radius,0),FColor(255,0,0,uint8(210*(1-U))));
+					Rain.Card(Hit,FVector(Radius,0,0),FVector(0,Radius,0),FColor(255,0,uint8(210*(1-U))));
 					if (U<.5f)
-						Rain.Card(Hit+FVector(0,0,4),Side*8,FVector(0,0,5),FColor(128,uint8(510*U),0,uint8(235*(1-2*U))));
+						Rain.Card(Hit+FVector(0,0,4),Side*8,FVector(0,0,5),FColor(128,uint8(510*U),uint8(235*(1-2*U))));
 				}
 			}
 		}

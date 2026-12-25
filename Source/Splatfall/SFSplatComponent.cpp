@@ -876,7 +876,7 @@ if (Kind > 11.5)
 		ink=1-smoothstep(.05,.35,length(arc*float2(1.6,.8)));
 	}
 	else ink=1-smoothstep(.035,.22,abs(length(p)-.76));
-	return float4(lerp(float3(.29,.76,1.36),float3(1.15,1.82,2.1),ink),ink*Facet.a);
+	return float4(lerp(float3(.29,.76,1.36),float3(1.15,1.82,2.1),ink),ink*Facet.b);
 }
 if (Kind > 10.5)
 {

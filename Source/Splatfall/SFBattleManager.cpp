@@ -1,5 +1,6 @@
 #include "SFBattleManager.h"
 #include "SFVariation.h"
+#include "Scalability.h"
 #include "Async/ParallelFor.h"
 #include "SFArt.h"
 #include "Engine/Texture2D.h"
@@ -123,6 +124,18 @@ void ASFBattleManager::BeginPlay()
 	Gear = GI ? GI->Gear : sf::StartingGear();
 	Battle = sf::Battle::FromStage(GetStage(), static_cast<uint32_t>(FMath::Rand()), GI ? &GI->PartyXp : nullptr, GI ? &GI->Gear : nullptr);
 #if !UE_BUILD_SHIPPING
+	// The slide regression needs seven level tiles even when a campaign map changes.
+	if (FParse::Param(FCommandLine::Get(), TEXT("LandshaperTest")))
+	{
+		const int32 Row = sf::D / 2;
+		for (int32 X = 1; X <= 7; ++X)
+		{
+			auto& Tile = Battle.tiles[Row][X];
+			Tile = sf::Tile{};
+			Tile.x = X;
+			Tile.z = Row;
+		}
+	}
 	if (GI && GI->bShowTitle && GI->PartyXp.empty() && FParse::Param(FCommandLine::Get(), TEXT("LevelPreview")))
 	{
 		for (auto& Hero : Battle.units)
