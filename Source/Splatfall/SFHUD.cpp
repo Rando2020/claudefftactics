@@ -1,4 +1,5 @@
 #include "SFHUD.h"
+#include "SFLabPicker.h"
 #include "SFAudio.h"
 
 #include "CanvasItem.h"
@@ -411,12 +412,47 @@ void ASFHUD::DrawHUD()
 		TxtRight(FString::Printf(TEXT("Loop %s    Camera %s    Capture %s    Runs %d"), FX.Loop ? TEXT("on") : TEXT("off"), FX.Cinema ? TEXT("III") : TEXT("fixed"), FX.Capture ? TEXT("on") : TEXT("off"), FX.Runs), WidthPx-42*K, 56*K, Sans(), 20*K, Parch);
 		const TCHAR* Grounds[] = {TEXT("Board"), TEXT("Fire"), TEXT("Ice"), TEXT("Holy")};
 		const TCHAR* Groups[] = {TEXT("Skill"), TEXT("Solo"), TEXT("Area")};
-		FadeH(0, 104*K, 560*K, 85*K, Ink, .8f, 0.f);
-		Txt(FString::Printf(TEXT("G   %s      F   %s      Peak %d splats"), Grounds[FX.Surface], Groups[FX.Formation], FX.Peak), 42*K, 114*K, Sans(), 20*K, Parch);
-		Txt(FString::Printf(TEXT("%.1f ms avg    %.1f ms max    %.2f s"), FX.SumMs / FMath::Max(FX.Frames,1), FX.MaxMs, FX.Clock), 42*K, 148*K, Sans(), 19*K, Gold);
+		if (!FX.Auto && !FX.Exit)
+		{
+			namespace Picker = SFLabPicker;
+			const Picker::Layout Grid(WidthPx,HeightPx);
+			float MouseX=-1, MouseY=-1;
+			if (PlayerOwner) PlayerOwner->GetMousePosition(MouseX,MouseY);
+			auto Button=[&](Picker::Box B,const FString& Caption,bool Selected=false)
+			{
+				const bool Hot=B.Has(MouseX,MouseY);
+				DrawRect(WithA(Selected ? Gold : Hot ? Parch : Gold,Hot || Selected ? 1.f : .56f),B.x,B.y,B.w,B.h);
+				DrawRect(Selected ? Gold : Hot ? FLinearColor(.15f,.105f,.055f) : Ink,B.x+K,B.y+K,B.w-2*K,B.h-2*K);
+				const float Size=FMath::Min(23*K,23*K*(B.w-14*K)/FMath::Max(1.f,float(Measure(Caption,Sans(),23*K).X)));
+				TxtCenter(Caption,B.x+B.w*.5f,B.y+(B.h-Size)*.45f,Sans(),Size,Selected ? Ink : Parch);
+			};
+			Button(Grid.Button(Picker::Previous),TEXT("< Prev"));
+			Button(Grid.Button(Picker::Browse),FX.Browsing ? TEXT("Close   [Tab]") : TEXT("All skills   [Tab]"),FX.Browsing);
+			Button(Grid.Button(Picker::Next),TEXT("Next >"));
+			Button(Grid.Button(Picker::Replay),TEXT("Replay"));
+			Txt(TEXT("Rank"),WidthPx*.5f+156*K,122*K,Sans(),21*K,Gold);
+			for(int32 R=0;R<3 && R<FX.Ranks[FX.NextPick];++R)
+				Button(Grid.Button(Picker::Rank1-R),FString::FromInt(R+1),FX.NextRank==R+1);
+			if (FX.Browsing)
+			{
+				DrawRect(WithA(Ink,.97f),WidthPx*.5f-680*K,192*K,1360*K,755*K);
+				Button(Grid.Button(Picker::BackPage),TEXT("< Page up"));
+				Button(Grid.Button(Picker::ForwardPage),TEXT("Page down >"));
+				TxtCenter(FString::Printf(TEXT("Select a skill     %d / %d"),FX.BrowserPage+1,1+(FX.Ids.Num()-1)/Picker::PageSize),WidthPx*.5f,217*K,Serif(),30*K,Gold);
+				for(int32 I=0;I<Picker::PageSize;++I)
+				{
+					const int32 Idx=FX.BrowserPage*Picker::PageSize+I;
+					if(!FX.Names.IsValidIndex(Idx)) break;
+					Button(Grid.Cell(I),FX.Names[Idx],Idx==FX.NextPick);
+				}
+			}
+		}
+		FadeH(0, 164*K, 560*K, 30*K, Ink, .8f, 0.f);
+		Txt(FString::Printf(TEXT("G   %s      F   %s      Peak %d splats"), Grounds[FX.Surface], Groups[FX.Formation], FX.Peak), 42*K, 166*K, Sans(), 18*K, Parch);
+		Txt(FString::Printf(TEXT("%.1f ms avg    %.1f ms max    %.2f s"), FX.SumMs / FMath::Max(FX.Frames,1), FX.MaxMs, FX.Clock), WidthPx-430*K, 166*K, Sans(), 18*K, Gold);
 		DrawRect(Gold, 0, HeightPx-4*K, WidthPx*FMath::Clamp(FX.Clock / FX.Duration,0.f,1.f), 4*K);
 		FadeV(0, HeightPx-112*K, WidthPx, 112*K, WithA(Ink,0.f), WithA(Ink,.98f));
-		TxtCenter(TEXT("Left / Right   Skill       1 / 2 / 3   Rank       Space   Replay       L   Loop       T   Slow motion       C   Camera"), WidthPx*.5f, HeightPx-77*K, Sans(), 23*K, Parch);
+		TxtCenter(TEXT("A / D or arrows   Skill       1 / 2 / 3   Rank       Space   Replay       L   Loop       T   Slow motion       C   Camera"), WidthPx*.5f, HeightPx-77*K, Sans(), 23*K, Parch);
 		TxtCenter(TEXT("Q / E   Rotate       Wheel   Zoom       P   Auto capture       H   Hide panel       F8   Title"), WidthPx*.5f, HeightPx-39*K, Sans(), 20*K, Gold);
 		return;
 	}

@@ -11,7 +11,10 @@ In a development build, press **F8 on the title screen**. For standalone playbac
 
 | Control | Action |
 |---|---|
-| Left / Right | Browse abilities alphabetically. The next cast waits for the current one to finish. |
+| All skills / Tab / click skill name | Open or close the list. Click a skill to queue it after the current cast. Looping waits while browsing. |
+| Page Up / Page Down | Switch list pages with the keys or page buttons |
+| Prev / Next, A / D or Left / Right | Queue the previous or next skill |
+| Rank buttons / Replay | Click an available rank or replay the selection |
 | 1 / 2 / 3 | Queue an available rank |
 | Space / L | Replay once / toggle looping |
 | T | Toggle quarter speed |
