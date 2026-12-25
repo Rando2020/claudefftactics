@@ -18,6 +18,9 @@ Run `Tools\Play-AimArena.cmd` with the Unreal editor closed. It builds the proje
 | B | Debug drawing: path, bounces, dummies, well, game speed |
 | Q / E / wheel | Rotate / zoom |
 
+`Tools\Play-AimArena.cmd -AimTest` plays 12 shots by itself, checks them and the time rules, saves pictures in
+`Saved/Screenshots`, writes `AimTest done` to the log and quits.
+
 In a normal battle, P pauses and T slows. Choosing a tile resumes time. Aiming Fireball draws its flight.
 
 To use an editor level instead, open a new empty level and run `Tools/setup_aim_arena.py`. It saves nothing.

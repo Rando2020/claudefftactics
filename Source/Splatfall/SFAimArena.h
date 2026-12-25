@@ -23,6 +23,7 @@ class SPLATFALL_API ASFAimArena : public AActor
 public:
 	ASFAimArena();
 	virtual void BeginPlay() override;
+	virtual void Tick(float DeltaSeconds) override;
 
 	UFUNCTION(BlueprintCallable, Category = "Aim arena")
 	void SetSpell(int32 Index); // 0 lob, 1 ricochet, 2 lob through the gravity well
@@ -63,6 +64,15 @@ private:
 	int32 Spell = 0;
 	FIntPoint Target = FIntPoint(-1, -1);
 	FString Report;
+
+	// -AimTest on the command line plays every spell at several tiles, checks preview against landing and the time rules,
+	// saves a picture of each aim, logs the result and quits.
+	void TestStep();
+	void Check(bool bOk, const FString& What);
+	bool bTesting = false, bShotLanded = false;
+	int32 TestCase = -1, Passed = 0, Failed = 0;
+	double TestNext = 0.0;
+	FSpellImpact Expected, Landed;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UStaticMesh> CubeMesh;

@@ -10,17 +10,26 @@
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
+#include "HAL/PlatformTime.h"
 #include "InputCoreTypes.h"
+#include "Kismet/GameplayStatics.h"
 #include "Materials/MaterialInstanceDynamic.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
 #include "SFCameraPawn.h"
 #include "SpellFXComponent.h"
 #include "Splatfall.h"
 #include "TacticalTimeComponent.h"
 #include "UObject/ConstructorHelpers.h"
+#include "UnrealClient.h"
+#if WITH_EDITOR
+#include "ShaderCompiler.h"
+#endif
 
 // ------------------------------------------------------------------ arena
 ASFAimArena::ASFAimArena()
 {
+	PrimaryActorTick.bCanEverTick = true;
 	RootComponent = CreateDefaultSubobject<USceneComponent>(TEXT("Root"));
 	Aim = CreateDefaultSubobject<UTacticalTrajectoryComponent>(TEXT("Aim"));
 	Aim->SetupAttachment(RootComponent);
@@ -107,6 +116,16 @@ void ASFAimArena::BeginPlay()
 	Aim->SetBodies(Bodies);
 	Aim->OnLanded.AddUniqueDynamic(this, &ASFAimArena::HandleLanded);
 	SetSpell(0);
+#if !UE_BUILD_SHIPPING
+	bTesting = FParse::Param(FCommandLine::Get(), TEXT("AimTest"));
+	TestNext = FPlatformTime::Seconds() + 5.0;
+#endif
+}
+
+void ASFAimArena::Tick(float DeltaSeconds)
+{
+	Super::Tick(DeltaSeconds);
+	if (bTesting) TestStep();
 }
 
 void ASFAimArena::SetSpell(int32 Index)
@@ -139,7 +158,7 @@ void ASFAimArena::Hover(const FVector& World)
 {
 	const FVector P = World - Board.Origin;
 	const FIntPoint Tile(FMath::FloorToInt32(P.X / Board.TileSize + Side * .5), FMath::FloorToInt32(P.Y / Board.TileSize + Side * .5));
-	if (Tile == Target || Aim->IsFlying() || !OnBoard(Tile)) return;
+	if (bTesting || Tile == Target || Aim->IsFlying() || !OnBoard(Tile)) return;
 	Target = Tile;
 	AimAgain();
 }
@@ -152,9 +171,9 @@ void ASFAimArena::AimAgain()
 
 void ASFAimArena::Fire()
 {
-	const FSpellImpact Expected = Aim->GetImpact();
+	const FSpellImpact Preview = Aim->GetImpact();
 	if (Aim->Launch())
-		Report = FString::Printf(TEXT("Preview says tile %d, %d after %d ricochets"), Expected.Tile.X, Expected.Tile.Y, Expected.Bounces);
+		Report = FString::Printf(TEXT("Preview says tile %d, %d after %d ricochets"), Preview.Tile.X, Preview.Tile.Y, Preview.Bounces);
 }
 
 void ASFAimArena::HandleLanded(const FSpellImpact& Impact)
@@ -165,7 +184,90 @@ void ASFAimArena::HandleLanded(const FSpellImpact& Impact)
 	Report = Impact.End == ESpellPathEnd::Lost ? FString(TEXT("Left the board"))
 		: FString::Printf(TEXT("Landed on tile %d, %d after %d ricochets. Hit:%s"), Impact.Tile.X, Impact.Tile.Y, Impact.Bounces, Struck.IsEmpty() ? TEXT(" nobody") : *Struck);
 	UE_LOG(LogSplatfall, Display, TEXT("AimArena %s"), *Report);
+	Landed = Impact;
+	bShotLanded = true;
 	AimAgain();
+}
+
+// ------------------------------------------------------------------ self test
+void ASFAimArena::Check(bool bOk, const FString& What)
+{
+	++(bOk ? Passed : Failed);
+	UE_LOG(LogSplatfall, Display, TEXT("AimTest %s  %s"), bOk ? TEXT("ok  ") : TEXT("FAIL"), *What);
+}
+
+void ASFAimArena::TestStep()
+{
+	const double Now = FPlatformTime::Seconds();
+	UTacticalTimeComponent* Clock = UTacticalTimeComponent::Find(this);
+	if (Now < TestNext || !IsValid(Clock)) return;
+#if WITH_EDITOR
+	if (TestCase < 0 && GShaderCompilingManager && GShaderCompilingManager->IsCompiling()) return;
+#endif
+	const FIntPoint Aims[] = {FIntPoint(8, 5), FIntPoint(9, 9), FIntPoint(4, 10), FIntPoint(6, 1)};
+	const int32 Each = static_cast<int32>(UE_ARRAY_COUNT(Aims)), Total = 3 * Each;
+	auto Scale = [this] { return UGameplayStatics::GetGlobalTimeDilation(this); };
+
+	if (TestCase < 0)
+	{
+		Clock->SetSlow(true);
+		Check(FMath::IsNearlyEqual(Scale(), Clock->SlowScale), TEXT("slow motion sets the speed"));
+		Clock->HitStop(.05f);
+		Check(FMath::IsNearlyEqual(Scale(), Clock->HitStopScale), TEXT("a hit stop beats slow motion"));
+		Clock->SetPaused(true);
+		Check(Scale() < .001f, TEXT("pause beats a hit stop"));
+		Clock->SetPaused(false);
+		TestCase = 0;
+		TestNext = Now + .5;
+		return;
+	}
+	if (TestCase == 0 && Clock->IsSlow() && !Clock->IsPaused())
+	{
+		Check(FMath::IsNearlyEqual(Scale(), Clock->SlowScale), TEXT("slow motion returns after a hit stop"));
+		Clock->SetSlow(false);
+	}
+	if (bShotLanded)
+	{
+		bShotLanded = false;
+		Check(Landed.Tile == Expected.Tile && Landed.Bounces == Expected.Bounces && Landed.UnitId == Expected.UnitId,
+			FString::Printf(TEXT("spell %d landed on %d,%d after %d ricochets, preview said %d,%d after %d"), Spell + 1, Landed.Tile.X,
+				Landed.Tile.Y, Landed.Bounces, Expected.Tile.X, Expected.Tile.Y, Expected.Bounces));
+		++TestCase;
+	}
+	else if (Aim->IsFlying())
+	{
+		if (Now > TestNext + 20.0)
+		{
+			Check(false, FString::Printf(TEXT("case %d never landed"), TestCase));
+			TestCase = Total;
+		}
+		else return;
+	}
+	else if (Clock->IsPaused())
+	{
+		// The aim has been on screen during a pause for a moment: let go, then fire.
+		Clock->SetPaused(false);
+		if (!Aim->Launch())
+		{
+			Check(false, FString::Printf(TEXT("case %d had no path"), TestCase));
+			++TestCase;
+		}
+		else return;
+	}
+	if (TestCase >= Total)
+	{
+		UE_LOG(LogSplatfall, Display, TEXT("AimTest done: %d passed, %d failed"), Passed, Failed);
+		bTesting = false;
+		FPlatformMisc::RequestExit(false);
+		return;
+	}
+	SetSpell(TestCase / Each);
+	Target = Aims[TestCase % Each];
+	Clock->SetPaused(true);
+	AimAgain();
+	Expected = Aim->GetImpact();
+	FScreenshotRequest::RequestScreenshot(FString::Printf(TEXT("AimTest_%02d.png"), TestCase + 1), true, false);
+	TestNext = Now + .8;
 }
 
 // ------------------------------------------------------------------ input

@@ -11,7 +11,7 @@ echo Aim arena project "%PROJECT%"
 if /i "%~1"=="check" exit /b 0
 call "%BUILD%" SplatfallEditor Win64 Development -Project="%PROJECT%" -WaitMutex -NoHotReloadFromIDE
 if errorlevel 1 exit /b 1
-start "" "%EDITOR%" "%PROJECT%" "/Engine/Maps/Entry?game=/Script/Splatfall.SFAimGameMode" -game -windowed -ResX=1600 -ResY=900
+start "" "%EDITOR%" "%PROJECT%" "/Engine/Maps/Entry?game=/Script/Splatfall.SFAimGameMode" -game -windowed -ResX=1600 -ResY=900 %*
 exit /b %errorlevel%
 :missing
 echo Check the project path and set UE59_ROOT to your UE_5.9 installation.
