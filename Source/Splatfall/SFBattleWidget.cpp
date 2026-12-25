@@ -30,11 +30,11 @@ const FLinearColor OffFill(.03f, .04f, .1f, .6f);
 const FLinearColor OffRim(.3f, .35f, .5f, .4f);
 const FLinearColor TabFill(.62f, .09f, .14f, .96f);
 const FLinearColor Navy(.04f, .07f, .24f, 1.f);
-const FLinearColor Ink(.94f, .95f, 1.f, 1.f);
+const FLinearColor TextInk(.94f, .95f, 1.f, 1.f);
 const FLinearColor Dim(.6f, .64f, .78f, 1.f);
-const FLinearColor Gold(1.f, .86f, .5f, 1.f);
-const FLinearColor Ally(.4f, .95f, .6f, 1.f);
-const FLinearColor Foe(1.f, .45f, .4f, 1.f);
+const FLinearColor TextGold(1.f, .86f, .5f, 1.f);
+const FLinearColor TextAlly(.4f, .95f, .6f, 1.f);
+const FLinearColor TextFoe(1.f, .45f, .4f, 1.f);
 const FLinearColor MPBlue(.35f, .65f, 1.f, 1.f);
 
 FString Str(const std::string& In) { return FString(UTF8_TO_TCHAR(In.c_str())); }
@@ -125,7 +125,7 @@ void USFBattleWidget::Build()
 		MenuRoot = Stack;
 		Place(Root, Stack, FVector2D(0.f, 1.f), FVector2D(0.f, 1.f), FVector2D(36.f, -48.f));
 
-		MenuTitle = MakeText(13, Ink);
+		MenuTitle = MakeText(13, TextInk);
 		UBorder* Tab = MakeBorder(Round(TabFill, 9.f, FLinearColor(1.f, .75f, .7f, .9f), 1.5f), FMargin(14.f, 3.f, 18.f, 3.f));
 		Tab->SetContent(MenuTitle);
 		UVerticalBoxSlot* TabSlot = Stack->AddChildToVerticalBox(Tab);
@@ -143,13 +143,13 @@ void USFBattleWidget::Build()
 			UHorizontalBox* Row = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
 			Frame->SetContent(Row);
 
-			UTextBlock* RowCursor = MakeText(18, Gold);
+			UTextBlock* RowCursor = MakeText(18, TextGold);
 			RowCursor->SetText(FText::FromString(TEXT("»")));
 			UHorizontalBoxSlot* CS = Row->AddChildToHorizontalBox(RowCursor);
 			CS->SetVerticalAlignment(VAlign_Center);
 			CS->SetPadding(FMargin(0.f, 0.f, 8.f, 2.f));
 
-			UTextBlock* Label = MakeText(16, Ink);
+			UTextBlock* Label = MakeText(16, TextInk);
 			UHorizontalBoxSlot* LS = Row->AddChildToHorizontalBox(Label);
 			LS->SetVerticalAlignment(VAlign_Center);
 			LS->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
@@ -180,7 +180,7 @@ void USFBattleWidget::Build()
 		Place(Root, Strip, FVector2D(.5f, 0.f), FVector2D(.5f, 0.f), FVector2D(0.f, 14.f));
 		for (int32 i = 0; i < MaxChips; ++i)
 		{
-			UTextBlock* Name = MakeText(i == 0 ? 15 : 12, Ink);
+			UTextBlock* Name = MakeText(i == 0 ? 15 : 12, TextInk);
 			UBorder* Chip = MakeBorder(Round(PanelFill, 11.f, PanelRim, 1.5f), FMargin(12.f, 4.f));
 			Chip->SetContent(Name);
 			UHorizontalBoxSlot* S = Strip->AddChildToHorizontalBox(Chip);
@@ -203,7 +203,7 @@ void USFBattleWidget::Build()
 		UVerticalBox* Col = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
 		Frame->SetContent(Col);
 
-		UnitName = MakeText(22, Gold);
+		UnitName = MakeText(22, TextGold);
 		Col->AddChildToVerticalBox(UnitName);
 		UnitClass = MakeText(11, Dim, false);
 		Col->AddChildToVerticalBox(UnitClass)->SetPadding(FMargin(0.f, 0.f, 0.f, 8.f));
@@ -220,7 +220,7 @@ void USFBattleWidget::Build()
 			UHorizontalBoxSlot* GS = Row->AddChildToHorizontalBox(OutGauge.Root);
 			GS->SetVerticalAlignment(VAlign_Center);
 			GS->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
-			OutNum = MakeText(13, Ink);
+			OutNum = MakeText(13, TextInk);
 			UHorizontalBoxSlot* NS = Row->AddChildToHorizontalBox(OutNum);
 			NS->SetVerticalAlignment(VAlign_Center);
 			NS->SetPadding(FMargin(10.f, 0.f, 0.f, 0.f));
@@ -229,7 +229,7 @@ void USFBattleWidget::Build()
 		};
 		UTextBlock* HPNum = nullptr;
 		UTextBlock* MPNum = nullptr;
-		GaugeRow(TEXT("HP"), Ally, HPNum, HPGauge);
+		GaugeRow(TEXT("HP"), TextAlly, HPNum, HPGauge);
 		MPRow = GaugeRow(TEXT("MP"), MPBlue, MPNum, MPGauge);
 		UnitHP = HPNum;
 		UnitMP = MPNum;
@@ -240,7 +240,7 @@ void USFBattleWidget::Build()
 
 	// ---- hint pill (under the turn order)
 	{
-		HintText = MakeText(13, Ink, false);
+		HintText = MakeText(13, TextInk, false);
 		HintPill = MakeBorder(Round(PanelFill, 13.f, PanelRim, 1.f), FMargin(16.f, 5.f));
 		HintPill->SetContent(HintText);
 		Place(Root, HintPill, FVector2D(.5f, 0.f), FVector2D(.5f, 0.f), FVector2D(0.f, 60.f));
@@ -272,11 +272,11 @@ void USFBattleWidget::Build()
 		Col->SetVisibility(ESlateVisibility::HitTestInvisible);
 		BannerRoot = Col;
 		Place(Root, Col, FVector2D(.5f, .38f), FVector2D(.5f, .5f), FVector2D::ZeroVector);
-		BannerText = MakeText(44, Gold);
+		BannerText = MakeText(44, TextGold);
 		BannerText->SetJustification(ETextJustify::Center);
 		BannerText->SetShadowOffset(FVector2D(2.f, 3.f));
 		Col->AddChildToVerticalBox(BannerText)->SetHorizontalAlignment(HAlign_Center);
-		BannerSub = MakeText(17, Ink, false);
+		BannerSub = MakeText(17, TextInk, false);
 		BannerSub->SetJustification(ETextJustify::Center);
 		Col->AddChildToVerticalBox(BannerSub)->SetHorizontalAlignment(HAlign_Center);
 	}
@@ -336,14 +336,14 @@ void USFBattleWidget::UpdateMenu(float Dt)
 			if (Look == 1) SlotFrames[i]->SetBrush(Round(SelFill, 14.f, SelRim, 2.f));
 			else if (Look == 2) SlotFrames[i]->SetBrush(Round(OffFill, 14.f, OffRim, 1.5f));
 			else SlotFrames[i]->SetBrush(Round(PanelFill, 14.f, PanelRim, 1.5f));
-			SlotLabels[i]->SetColorAndOpacity(FSlateColor(Look == 1 ? Navy : (Look == 2 ? FLinearColor(.55f, .58f, .7f, .6f) : Ink)));
+			SlotLabels[i]->SetColorAndOpacity(FSlateColor(Look == 1 ? Navy : (Look == 2 ? FLinearColor(.55f, .58f, .7f, .6f) : TextInk)));
 			SlotLabels[i]->SetShadowColorAndOpacity(FLinearColor(0.f, 0.f, 0.f, Look == 1 ? 0.f : .6f));
 			SlotDetails[i]->SetColorAndOpacity(FSlateColor(Look == 1 ? FLinearColor(.15f, .2f, .45f, 1.f) : (Look == 2 ? FLinearColor(.5f, .52f, .62f, .5f) : Dim)));
 		}
 		SlotLabels[i]->SetText(FText::FromString(E.Label));
 		SlotDetails[i]->SetText(FText::FromString(E.Detail));
 		SlotCursors[i]->SetRenderOpacity(bSel ? Pulse : 0.f);
-		SlotCursors[i]->SetColorAndOpacity(FSlateColor(bSel ? FLinearColor(.95f, .55f, .1f, 1.f) : Gold));
+		SlotCursors[i]->SetColorAndOpacity(FSlateColor(bSel ? FLinearColor(.95f, .55f, .1f, 1.f) : TextGold));
 
 		SlotOffsets[i] = FMath::Lerp(SlotOffsets[i], bSel ? SlotSlide : 0.f, K);
 		SlotLayout[i]->SetPadding(FMargin(SlotOffsets[i], 0.f, 0.f, 5.f));
@@ -366,8 +366,8 @@ void USFBattleWidget::UpdateTurnOrder()
 		const sf::Unit& U = B.units[Order[i]];
 		const bool bAlly = U.team == sf::Team::Player;
 		OrderNames[i]->SetText(FText::FromString(Str(U.name)));
-		OrderNames[i]->SetColorAndOpacity(FSlateColor(i == 0 ? Gold : (bAlly ? Ally : Foe)));
-		const FLinearColor Rim = i == 0 ? Gold : (bAlly ? FLinearColor(.4f, .95f, .6f, .6f) : FLinearColor(1.f, .45f, .4f, .6f));
+		OrderNames[i]->SetColorAndOpacity(FSlateColor(i == 0 ? TextGold : (bAlly ? TextAlly : TextFoe)));
+		const FLinearColor Rim = i == 0 ? TextGold : (bAlly ? FLinearColor(.4f, .95f, .6f, .6f) : FLinearColor(1.f, .45f, .4f, .6f));
 		OrderChips[i]->SetBrush(Round(i == 0 ? FLinearColor(.08f, .1f, .28f, .95f) : PanelFill, 11.f, Rim, i == 0 ? 2.f : 1.f));
 	}
 }

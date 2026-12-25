@@ -200,7 +200,7 @@ public:
 
 	// Draws the flight of the spell being aimed. Only Fireball has a path so far.
 	UPROPERTY(VisibleAnywhere, Category = "Splatfall|FX")
-	TObjectPtr<UTacticalTrajectoryComponent> Aim;
+	TObjectPtr<UTacticalTrajectoryComponent> SpellAim;
 
 	void ToggleMusic();
 

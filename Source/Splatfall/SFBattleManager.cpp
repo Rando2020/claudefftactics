@@ -62,8 +62,8 @@ ASFBattleManager::ASFBattleManager()
 	Splats = CreateDefaultSubobject<USFSplatComponent>(TEXT("Splats"));
 	Splats->SetupAttachment(RootComponent);
 	Audio = CreateDefaultSubobject<USFAudioComponent>(TEXT("Audio"));
-	Aim = CreateDefaultSubobject<UTacticalTrajectoryComponent>(TEXT("Aim"));
-	Aim->SetupAttachment(RootComponent);
+	SpellAim = CreateDefaultSubobject<UTacticalTrajectoryComponent>(TEXT("Aim"));
+	SpellAim->SetupAttachment(RootComponent);
 	static ConstructorHelpers::FObjectFinder<UStaticMesh> CubeF(TEXT("/Engine/BasicShapes/Cube.Cube"));
 	static ConstructorHelpers::FObjectFinder<UStaticMesh> SphereF(TEXT("/Engine/BasicShapes/Sphere.Sphere"));
 	static ConstructorHelpers::FObjectFinder<UStaticMesh> CylF(TEXT("/Engine/BasicShapes/Cylinder.Cylinder"));
@@ -2262,14 +2262,14 @@ void ASFBattleManager::BeginTarget(const std::string& AbilityId, int32 Rank)
 // The rules let it pass over scenery, so the preview does too.
 void ASFBattleManager::UpdateAim()
 {
-	if (!Aim) return;
+	if (!SpellAim) return;
 	const ASFUnitActor* Caster = State == ESFState::SelectTarget && Targeting.id == "fireball" && !AoeSet.IsEmpty() ? GetUnitActor(Active) : nullptr;
-	if (!IsValid(Caster) || !sf::Battle::InBounds(HoverX, HoverZ)) { Aim->Clear(); return; }
+	if (!IsValid(Caster) || !sf::Battle::InBounds(HoverX, HoverZ)) { SpellAim->Clear(); return; }
 	FSFFxCast Pose;
 	Pose.CasterFeet = FVector3f(Caster->GetActorLocation() / 100.f);
 	Pose.CasterH = Caster->GetHeight() / 100.f;
 	const FVector Top = TileTop(HoverX, HoverZ);
-	Aim->ShowArc(FVector(Pose.Hand(FVector3f(Top / 100.f))) * 100. + FVector(0, 0, 10), Top + FVector(0, 0, 24), .45f * TileSize, .3f);
+	SpellAim->ShowArc(FVector(Pose.Hand(FVector3f(Top / 100.f))) * 100. + FVector(0, 0, 10), Top + FVector(0, 0, 24), .45f * TileSize, .3f);
 }
 
 void ASFBattleManager::UpdateTargetHint()
