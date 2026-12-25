@@ -2,6 +2,10 @@
 #include "SFVariation.h"
 #include "SFArt.h"
 #include "Engine/Texture2D.h"
+#include "SFArt.h"
+#include "NiagaraSystem.h"
+#include "NiagaraFunctionLibrary.h"
+#include "SFRidgeAtlas.h"
 #include "UnrealClient.h"
 #include "ProceduralMeshComponent.h"
 
@@ -922,7 +926,7 @@ void ASFBattleManager::BuildBoard()
 			}
 			else if (T.crystal) Kit.Crystal(KitCenter);
 			else if (T.blocked) Kit.Rock(KitCenter, 39, 37, 46, SFEnvironment::FKit::Slate);
-			else if (T.field == sf::Field::None && R.FRand() < (bAbbey ? .11f : bFrost ? .18f : .45f))
+			else if (T.field == sf::Field::None && R.FRand() < (bAbbey ? .11f : bFrost ? .18f : Battle.CanIgnite(X,Z) ? 0.f : .22f))
 			{
 				// little set dressing, kept low so it never hides a unit
 				const int32 Kind = static_cast<int32>(K);
@@ -1003,6 +1007,7 @@ void ASFBattleManager::BuildBoard()
 
 // ------------------------------------------------------------------ splat terrain on the board
 #include "SFFieldDetail.inl"
+#include "SFRidge.inl"
 
 void ASFBattleManager::BuildFieldLayers()
 {
@@ -1030,6 +1035,7 @@ void ASFBattleManager::BuildFieldLayers()
 		FieldISMs.Add(I);
 	}
 	if (!Mat) return;
+	if (FCStringAnsi::Strcmp(GetStage().id,"ember_ridge")==0) BuildRidge(Mat);
 	FieldDetail = NewObject<UProceduralMeshComponent>(this);
 	FieldDetail->SetupAttachment(RootComponent);
 	FieldDetail->SetCollisionEnabled(ECollisionEnabled::NoCollision);
@@ -1068,7 +1074,7 @@ void ASFBattleManager::PreviewFire(const sf::Battle& Board, const std::vector<sf
 	{
 		const int32 Key = sf::Battle::Key(Cell.x, Cell.z);
 		FireArea.Add(Key);
-		if (Board.CanPaint(Cell.x, Cell.z, sf::Field::Fire) && Board.FieldAt(Cell.x, Cell.z) != sf::Field::Ice)
+		if (Board.CanPaint(Cell.x, Cell.z, sf::Field::Fire) && Board.FieldAt(Cell.x, Cell.z) != sf::Field::Ice && Board.FieldAt(Cell.x, Cell.z) != sf::Field::Wet)
 			FireNotches.Add(Key);
 	}
 	DrawFire();
@@ -1131,6 +1137,7 @@ void ASFBattleManager::DrawFire()
 void ASFBattleManager::SyncFields(bool bFromSpell, int32 HitX, int32 HitZ)
 {
 	DrawFire();
+	bRidgeDirty = true;
 	RefreshScore(Audio.Get(), Battle);
 	if (FieldTarget.Num() != 3 * sf::W * sf::D) return;
 	const int32 N = sf::W * sf::D;
@@ -1166,6 +1173,7 @@ void ASFBattleManager::SyncFields(bool bFromSpell, int32 HitX, int32 HitZ)
 
 void ASFBattleManager::FieldBurst(int32 X, int32 Z, int32 Layer, bool bSteam)
 {
+	if (Layer == 0 || bSteam) RidgeBurst(X,Z,bSteam);
 	if (!Splats) return;
 	const FVector3f C(TileTop(X, Z) / 100.f);
 	const float Tm = TileSize / 100.f;
@@ -1206,6 +1214,8 @@ void ASFBattleManager::TickFields(float Dt)
 			const float Previous = Wave.Z;
 			Wave.Z += Dt * (L == 0 ? 4.8f : 3.9f);
 			const float Trigger = FMath::Max(.025f, Distance - .17f);
+			// Sprite frames run on the GPU. Only rebuild cards as a wave reaches a tile centre.
+			if (Previous < Distance && Wave.Z >= Distance) bRidgeDirty = true;
 			if (Previous < Trigger && Wave.Z >= Trigger)
 				FieldBurst(K % sf::W, K / sf::W, L, Tg <= 0.f);
 			bFieldsDirty = true;
@@ -1217,6 +1227,7 @@ void ASFBattleManager::TickFields(float Dt)
 		S = Tg > S ? FMath::Min(Tg, S + Rate * Dt) : FMath::Max(Tg, S - Rate * Dt);
 		bFieldsDirty = true;
 	}
+	if (RidgeCards) TickRidge(Dt);
 	UpdateFieldDetail(Dt, bFieldsDirty);
 	if (bFieldsDirty) RebuildFieldInstances();
 	for (int32 L = 0; L < 3; ++L)
@@ -1311,6 +1322,9 @@ FString ASFBattleManager::FieldLabel(int32 X, int32 Z, FLinearColor& Color) cons
 		Color = IceTint;
 		if (T.water && T.fieldTurns == 1 && Battle.UnitAt(X,Z)) return TEXT("Thin ice: holds until vacated");
 		return FString::Printf(TEXT("Ice  \u00B7  slides  \u00B7  %s"), *Turns);
+	case sf::Field::Wet:
+		Color = FLinearColor(.36f,.84f,1.f);
+		return FString::Printf(TEXT("Wet  \u00B7  conducts lightning  \u00B7  %s"), *Turns);
 	case sf::Field::Holy:
 		Color = HolyTint;
 		return FString::Printf(TEXT("Holy ground  \u00B7  +%d %s  \u00B7  %s"), T.fieldPower, T.fieldTeam == sf::Team::Player ? TEXT("allies") : TEXT("foes"), *Turns);
@@ -1983,13 +1997,14 @@ void ASFBattleManager::UpdateTargetHint()
 	{
 		const auto FieldElement = sf::ElementFX(Targeting.id);
 		const bool bFire = FieldElement == "fireball" || Targeting.id == "bomb", bIce = FieldElement == "frost" || Targeting.id == "tempest";
-		int32 Melts = 0, Painted = 0, Crossings = 0, Held = 0;
+		int32 Dries = 0, Melts = 0, Painted = 0, Crossings = 0, Held = 0;
 		const sf::Field Kind = bFire ? sf::Field::Fire : bIce ? sf::Field::Ice : sf::Field::Holy;
 		for (const sf::Step& Cell : Battle.FieldFootprint(Targeting, U, HoverX, HoverZ))
 		{
 			if (!Battle.CanPaint(Cell.x, Cell.z, Kind)) continue;
 			const sf::Tile& Ground = Battle.tiles[Cell.z][Cell.x];
-			if (bFire && Ground.field == sf::Field::Ice && Ground.water && Battle.UnitAt(Cell.x,Cell.z)) ++Held;
+			if (bFire && Ground.field == sf::Field::Wet) ++Dries;
+			else if (bFire && Ground.field == sf::Field::Ice && Ground.water && Battle.UnitAt(Cell.x,Cell.z)) ++Held;
 			else if ((bFire && Ground.field == sf::Field::Ice) || (bIce && Ground.field == sf::Field::Fire)) ++Melts;
 			else if (bIce && Ground.water) ++Crossings;
 			else ++Painted;
@@ -1997,9 +2012,10 @@ void ASFBattleManager::UpdateTargetHint()
 		if (Painted && Targeting.id == "fireball") Line += TEXT("  3x3 / 2 unit turns");
 		if (Painted) Line += FString::Printf(TEXT("  %s %d"), bFire ? TEXT("ignites") : bIce ? TEXT("freezes") : TEXT("blesses"), Painted);
 		if (Crossings) Line += FString::Printf(TEXT("  freezes %d water"), Crossings);
+		if (Dries) Line += FString::Printf(TEXT("  dries %d"), Dries);
 		if (Melts) Line += FString::Printf(TEXT("  %s %d"), bFire ? TEXT("melts") : TEXT("extinguishes"), Melts);
 		if (Held) Line += TEXT("  ice holds until vacated");
-		if (!Painted && !Crossings && !Melts && !Held) Line += TEXT("  no terrain change");
+		if (!Painted && !Crossings && !Dries && !Melts && !Held) Line += TEXT("  no terrain change");
 	}
 	if (Targeting.id=="runeblade" || Targeting.id=="prismatic")
 		Line += Targeting.burn ? TEXT("   Absorb fire") : Targeting.slow ? TEXT("   Absorb ice") : TEXT("   Uninfused");
@@ -2244,8 +2260,11 @@ void ASFBattleManager::ExecuteAttack(int32 CasterIdx, const sf::Resolved& Ab, in
 		Fx.AoeTiles = WhiteTiles;
 	}
 	const float Duration = Fireball ? SpellFX.SquareFire(Fx, TileSize, Land,
-		[this, Tx, Tz, Impact, GroundOnly = Hits.IsEmpty(), Changed = !R.fields.empty()] {
+		[this, Tx, Tz, Impact, GroundOnly = Hits.IsEmpty(), Changes = R.fields] {
 			LandFire();
+			const bool Changed = !Changes.empty();
+			for (const auto& Change : Changes)
+				if (Change.before==sf::Field::Wet && Change.after==sf::Field::None) FieldBurst(Change.x,Change.z,0,true);
 			if (Changed) SyncFields(true, Tx, Tz);
 			if (Changed) Sfx(TEXT("terrain"), GroundOnly ? .85f : .44f);
 			if (GroundOnly) Sfx(Impact, .78f);
@@ -2267,8 +2286,11 @@ void ASFBattleManager::ExecuteAttack(int32 CasterIdx, const sf::Resolved& Ab, in
 		if (ASFCameraPawn* Cam = CameraPawn())
 			Cam->FrameSkill(FVector(Fx.CasterChest()) * 100., FVector(Fx.Target) * 100. + FVector(0,0,55), Duration);
 	// the ground takes the paint as the spell lands
-	if (!White && !Storm && !Fireball && !R.fields.empty()) After(Duration * .5f, [this, Impact, Tx, Tz, bGroundOnly = Hits.IsEmpty()]() {
+	if (!White && !Storm && !Fireball && !R.fields.empty()) After(Duration * .5f, [this, Impact, Tx, Tz, Changes = R.fields, bGroundOnly = Hits.IsEmpty()]() {
 		SyncFields(true, Tx, Tz);
+		for (const auto& Change : Changes)
+			if (Change.before==sf::Field::Wet && Change.after==sf::Field::None)
+				FieldBurst(Change.x,Change.z,0,true);
 		Sfx(TEXT("terrain"), bGroundOnly ? .85f : .44f);
 		if (bGroundOnly && !Impact.IsNone()) Sfx(Impact, .78f);
 	});

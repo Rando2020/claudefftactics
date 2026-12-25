@@ -1332,10 +1332,45 @@ static void TestTraining()
 	EXPECT(!Train(b,foe,gear,1,0),"enemies cannot change jobs");
 }
 
+static void TestShower()
+{
+	Battle b=FlatBoard();
+	Unit& m=U(b,"Seren");
+	Put(m,2,5);
+	b.Paint(3,5,Field::Fire,4,3,m.team);
+	b.Rain(4,5,1,4);
+	EXPECT(b.FieldAt(3,5)==Field::Wet && b.tiles[5][3].fieldPower==0,"shower puts out fire");
+	EXPECT(b.PathTo(m,3,5).size()==1,"wet ground permits a normal stop");
+	m.job.learned["conduction"]=1;
+	auto arc=b.AbFor(m,"conduction");
+	bool bank=false, beyond=false;
+	for (auto s : b.AoeTiles(arc,3,5))
+	{
+		bank |= s.x==6 && s.z==5;
+		beyond |= s.x==7 && s.z==5;
+	}
+	EXPECT(bank && !beyond,"lightning follows rain to first dry bank");
+	b.Paint(3,5,Field::Ice,5,0,m.team);
+	EXPECT(b.PathTo(m,4,5).size()==2 && b.PathTo(m,3,5).empty(),"freezing rain creates slippery ground");
+	b.Rain(3,5,0,8);
+	EXPECT(b.FieldAt(3,5)==Field::Ice,"rain cannot overwrite ice");
+	b.Paint(4,5,Field::Fire,6,3,m.team);
+	EXPECT(b.FieldAt(4,5)==Field::None,"first flame dries grass");
+	b.Paint(4,5,Field::Fire,6,3,m.team);
+	EXPECT(b.FieldAt(4,5)==Field::Fire,"dry meadow ignites");
+	for (int i=0;i<4;++i) b.AgeFields();
+	EXPECT(b.FieldAt(5,5)==Field::None,"wet ground dries naturally");
+	auto ridge=Battle::FromStage(Stages()[0],117);
+	EXPECT(ridge.FieldAt(2,6)==Field::Wet,"Ember Ridge shower");
+	ridge.Rain(8,3,1,9);
+	EXPECT(ridge.FieldAt(8,3)==Field::None && ridge.tiles[3][9].blocked,"rain preserves bridge and stream");
+}
+
 int main()
 {
 	TestTraining();
 	TestCutIn();
+	TestShower();
 	TestValorGrace();
 	TestElementVariants();
 	TestTileKit();
