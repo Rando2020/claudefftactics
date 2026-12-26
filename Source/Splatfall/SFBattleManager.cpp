@@ -51,6 +51,7 @@ FString ToF(const std::string& In) { return FString(UTF8_TO_TCHAR(In.c_str())); 
 
 const FLinearColor DmgColor(1.f, .93f, .78f), HealColor(.55f, 1.f, .65f), BuffColor(1.f, .85f, .45f), MissColor(.7f, .7f, .78f);
 const FLinearColor FireTint(1.f, .52f, .2f), IceTint(.6f, .88f, 1.f), HolyTint(1.f, .86f, .45f);
+const FLinearColor DebuffTint(1.f, .9f, .4f); // thunder: numb and paralyzed
 
 int32 FieldLayer(sf::Field F) { return F == sf::Field::Fire ? 0 : F == sf::Field::Ice ? 1 : F == sf::Field::Holy ? 2 : -1; }
 } // namespace
@@ -2145,6 +2146,16 @@ void ASFBattleManager::StartNextTurn()
 		WaitT = 1.f;
 		return;
 	}
+	if (U.st.paralyzed)
+	{
+		// Either side: the turn passes. The planner returns an empty plan, so nothing moves or acts.
+		AddFloater(Active, TEXT("PARALYZED"), DebuffTint);
+		AddLog(FString::Printf(TEXT("%s is paralyzed and loses the turn."), *ToF(U.name)));
+		Hint = FString::Printf(TEXT("%s is paralyzed"), *ToF(U.name));
+		State = ESFState::EnemyThink;
+		WaitT = 1.2f;
+		return;
+	}
 	if (U.team == sf::Team::Player) OpenMenu();
 	else
 	{
@@ -2177,7 +2188,7 @@ void ASFBattleManager::OpenMenu()
 	Status.bOpen = false;
 	MenuTitle = ToF(U.name);
 	Menu.Reset();
-	Menu.Add({TEXT("Move"), TEXT(""), TEXT("move"), !bMoved && !Battle.units[Active].st.prison});
+	Menu.Add({TEXT("Move"), TEXT(""), TEXT("move"), !bMoved && !U.st.prison && !U.st.paralyzed});
 	Menu.Add({TEXT("Act"), TEXT(""), TEXT("act"), !bActed});
 	Menu.Add({TEXT("Wait"), TEXT(""), TEXT("wait"), true});
 	Menu.Add({TEXT("Status"), TEXT(""), TEXT("status"), true});
@@ -2261,6 +2272,8 @@ void ASFBattleManager::OpenMagic(bool Variants, bool Arts, bool Ultimates)
 				if (School == "sunlance") E.Desc += TEXT("   Sunfire gives +30% vs burning foes.");
 				if (School == "sanctuary") E.Desc += TEXT("   Stormguard restores 3 MP to allies.");
 			}
+			if (School=="fireball") E.Desc += TEXT("   Pushes one tile.");
+			if (School=="chain") E.Desc += FString::Printf(TEXT("   Move -%d for a turn. Paralyzes on wet ground."), sf::NUMB_MOVE);
 			Menu.Add(E);
 		}
 	}
@@ -2422,17 +2435,23 @@ void ASFBattleManager::UpdateTargetHint()
 		Line += (Reactions || Battle.units[Aff.front()].st.burn) ? TEXT("  Ward 8") : TEXT("  Ward 4");
 	if (Aff.empty() && sf::Battlefield(Targeting.id)) Line = ToF(Targeting.desc);
 	else if (Aff.empty()) Line += Targeting.leap ? TEXT("  leap here") : TEXT("  no one there");
-	if (Targeting.id == "gale" || Targeting.id == "bash")
+	if (sf::Battle::Pushes(Targeting) && !Aff.empty())
 	{
-		// Try it on a copy of the board to show where each foe ends up.
+		// Shove them on a copy of the board to show where each one ends up. No dice are rolled.
 		sf::Battle Trial = Battle;
-		const sf::ActionResult Tried = Trial.Perform(Trial.units[Active], Targeting, HoverX, HoverZ);
-		for (const sf::Shove& Push : Tried.shoves)
+		if (Targeting.id == "thermal")
+			for (int Id : Aff) Trial.units[Id].st.prison = 0; // the shatter frees them first
+		for (const sf::Shove& Push : Trial.Push(Targeting, Trial.units[Active], HoverX, HoverZ, Aff))
 		{
 			for (const sf::Step& Cell : Push.path) AoeSet.Add(sf::Battle::Key(Cell.x, Cell.z));
 			Line += FString::Printf(TEXT("  %s pushed %d"), *ToF(Battle.units[Push.unit].name), static_cast<int32>(Push.path.size()));
 		}
 	}
+	if (sf::ElementFX(Targeting.id) == "chain")
+		for (int Id : Aff)
+			Line += Battle.WouldParalyze(Battle.units[Id])
+				? FString::Printf(TEXT("  paralyzes %s"), *ToF(Battle.units[Id].name))
+				: FString::Printf(TEXT("  %s Move -%d"), *ToF(Battle.units[Id].name), sf::NUMB_MOVE);
 	if (Battle.PaintsField(Targeting))
 	{
 		const sf::Field Kind = Battle.PaintKind(Targeting);
@@ -2723,7 +2742,10 @@ void ASFBattleManager::ExecuteAttack(int32 CasterIdx, const sf::Resolved& Ab, in
 	TSharedPtr<TSet<int32>> LandedHits = MakeShared<TSet<int32>>();
 	const auto Shoves = R.shoves;
 	const FString BuffLabel = ToF(Ab.name).ToUpper();
-	auto Land = [this, Hits, Deaths, LandedHits, ImpactOnce, Ranked, Shoves, BuffLabel, Exp = R.expEarned, Jp = R.jpEarned](int32 I) {
+	TSet<int32> Stunned, Numbed;
+	for (int Id : R.paralyzed) Stunned.Add(Id);
+	for (int Id : R.numbed) Numbed.Add(Id);
+	auto Land = [this, Hits, Deaths, LandedHits, ImpactOnce, Ranked, Shoves, BuffLabel, Stunned, Numbed, Exp = R.expEarned, Jp = R.jpEarned](int32 I) {
 		if (!Hits.IsValidIndex(I) || LandedHits->Contains(I)) return;
 		LandedHits->Add(I);
 		ImpactOnce();
@@ -2760,6 +2782,10 @@ void ASFBattleManager::ExecuteAttack(int32 CasterIdx, const sf::Resolved& Ab, in
 			AddFloater(H.unit, FString::FromInt(H.amount), DmgColor, H.critical ? FString(TEXT("CRITICAL")) : H.dir == "front" || H.dir.empty() ? FString() : ToF(H.dir).ToUpper());
 			UnitActors[H.unit]->Flash();
 			const sf::Unit& Struck = Battle.units[H.unit];
+			if (Stunned.Contains(H.unit) || Numbed.Contains(H.unit))
+				After(.45f, [this, Id = H.unit, bStun = Stunned.Contains(H.unit)]() {
+					AddFloater(Id, bStun ? FString(TEXT("PARALYZED")) : FString::Printf(TEXT("MOVE -%d"), sf::NUMB_MOVE), DebuffTint);
+				});
 			for (const sf::Shove& Push : Shoves)
 				if (Push.unit == H.unit)
 				{
@@ -2884,6 +2910,7 @@ void ASFBattleManager::FinishTurn()
 		UnitActors[Bolt.unit]->Flash();
 		AddLog(FString::Printf(TEXT("Storm Beacon hit %s for %d."), *ToF(Victim.name), Bolt.amount));
 		if (!Victim.alive) DissolveUnit(Bolt.unit);
+		else if (Victim.st.paralyzed) AddLog(FString::Printf(TEXT("%s is paralyzed."), *ToF(Victim.name)));
 	}
 	SyncFields(false); // a unit turn passed: fields age and wear off
 	if (bFacingChosen && U.alive)

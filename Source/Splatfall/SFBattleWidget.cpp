@@ -396,7 +396,7 @@ void USFBattleWidget::UpdateUnitPanel()
 	}
 	else
 		MPRow->SetVisibility(ESlateVisibility::Collapsed);
-	UnitStats->SetText(FText::FromString(FString::Printf(TEXT("PA %d   MA %d   Move %d   Jump %d   Spd %d"), U.pa, U.ma, U.move, U.jump, sf::Battle::EffSpd(U))));
+	UnitStats->SetText(FText::FromString(FString::Printf(TEXT("PA %d   MA %d   Move %d   Jump %d   Spd %d"), U.pa, U.ma, sf::Battle::EffMove(U), U.jump, sf::Battle::EffSpd(U))));
 }
 
 void USFBattleWidget::UpdateTexts()
