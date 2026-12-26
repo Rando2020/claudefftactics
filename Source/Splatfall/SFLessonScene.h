@@ -29,6 +29,9 @@ struct Scene
 		case 80: return {38,21}; // Gale
 		case 81: return {44,41}; // Rockfall
 		case 82: return {48,44}; // Land's Wrath
+		case 83: return {58,38}; // Haste
+		case 84: return {9,62};  // Slow
+		case 85: return {43,20}; // Gravity Well
 		default: return {index,-1};
 		}
 	}
@@ -50,7 +53,8 @@ struct Scene
 			{"rebirth",66},{"seraph",67},{"celestial",68},{"revelation",69},{"daybreak",70},
 			{"judgment",71},{"haven",72},{"trinity",73},
 			{"anchorfall",75},{"stormdebt",76},{"sunthread",77},{"downpour",78},
-			{"flashfreeze",79},{"gale",80},{"rockfall",81},{"landswrath",82}
+			{"flashfreeze",79},{"gale",80},{"rockfall",81},{"landswrath",82},
+			{"haste",83},{"slow",84},{"gravwell",85}
 		};
 		const auto found=cells.find(id);
 		if (found==cells.end()) return -1;
@@ -82,7 +86,7 @@ struct Scene
 		caster.spells={id};
 		caster.job.learned[id]=rank;
 		spell=before.AbFor(caster,id,rank);
-		const bool aid=spell.kind==sf::Kind::Heal || spell.kind==sf::Kind::Buff;
+		const bool aid=(spell.kind==sf::Kind::Heal || spell.kind==sf::Kind::Buff) && id!="slow";
 		const std::string ally=role=="knight" ? "cleric" : "knight";
 		const bool extended=id=="cinder" || id=="rime" || id=="prison" || id=="split" || id=="rush";
 		const int reach=id=="flare" ? 0 : id=="fulgur" ? 5 : extended ? std::min(5,spell.range) :

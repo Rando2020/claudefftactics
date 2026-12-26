@@ -67,6 +67,7 @@ struct Status
 	int coverRange = 0, wardTarget = -1;
 	int shell = 0, barrier = 0, broken = 0, iron = 0, sentinel = 0, charged = 0;
 	int slow = 0;                // turns left; halves speed
+	int haste = 0;               // turns left; speed x1.5. Haste and Slow cancel each other
 	int protect = 0;             // turns left; damage taken x0.6
 	int regen = 0, regenAmt = 0; // turns left, heal per tick
 };
@@ -300,6 +301,8 @@ bool Ultimate(const std::string& id);
 bool Mastery(const std::string& id);
 bool Battlefield(const std::string& id);
 bool Landshaping(const std::string& id); // the Landshaper's skills: they work the ground and spare allies
+bool TimeMagic(const std::string& id);   // the Time Mage's spells: turn order and gravity
+std::string SecondKit(const std::string& id); // the second class a skill belongs to, or empty
 std::string ElementFX(const std::string& id);
 
 class Battle
@@ -383,7 +386,11 @@ public:
 	ActionResult Perform(Unit& caster, const Resolved& ab, int tx, int tz); // resolve + apply + xp
 
 	// turns
-	static int EffSpd(const Unit& u) { return u.st.slow > 0 ? std::max(1, (u.spd + 1) / 2) : u.spd; }
+	static int EffSpd(const Unit& u) { return u.st.slow > 0 ? std::max(1, (u.spd + 1) / 2) : u.st.haste > 0 ? (u.spd * 3 + 1) / 2 : u.spd; }
+	// Slow only delays turns; it never touches movement. On a hasted unit it clears the Haste instead, and the reverse.
+	// Returns true when anything changed. stack: a unit that is already slow stays slow one turn longer.
+	static bool ApplySlow(Unit& u, int turns, bool stack = false);
+	static bool ApplyHaste(Unit& u, int turns);
 	int NextTurn();                                   // returns unit index of who acts next
 	std::vector<int> PredictOrder(int activeIdx, int n) const;
 	void BeginTurn(Unit& u);                          // mp regen

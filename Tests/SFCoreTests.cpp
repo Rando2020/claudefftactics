@@ -1592,6 +1592,84 @@ static void TestPull()
 	}
 }
 
+static void TestTimeMage()
+{
+	{
+		Battle b = FlatBoard();
+		Unit& lys = U(b, "Lys");
+		EXPECT(lys.job.second == "chrono" && b.AbFor(lys, "haste").lv == 1 && b.AbFor(lys, "gravwell").lv == 1, "Lys sets out as a Time Mage too");
+		EXPECT(b.AbFor(lys, "renewal").lv == 1, "main class kept");
+		EXPECT(SecondKit("slow") == "chrono" && SecondKit("gale") == "shaper" && SecondKit("fireball").empty(), "each second kit knows its own skills");
+	}
+	// haste and slow change the clock and clear each other; neither touches movement
+	{
+		Battle b = FlatBoard();
+		Unit& lys = U(b, "Lys");
+		Unit& ally = U(b, "Aldric");
+		Unit& foe = U(b, "Snik");
+		Put(lys, 3, 5);
+		Put(ally, 4, 5);
+		Put(foe, 6, 5);
+		lys.mp = lys.mpMax = 200;
+		const int spd = b.EffSpd(ally), foeSpd = b.EffSpd(foe);
+		const size_t tiles = b.Reachable(foe).size();
+		b.Perform(lys, b.AbFor(lys, "haste"), 4, 5);
+		EXPECT(ally.st.haste == 3 && b.EffSpd(ally) == (spd * 3 + 1) / 2, "haste is half again as fast");
+		b.Perform(lys, b.AbFor(lys, "slow"), 6, 5);
+		EXPECT(foe.st.slow == 2 && b.EffSpd(foe) < foeSpd, "slow drags a foe's clock");
+		EXPECT(b.Reachable(foe).size() == tiles, "slow leaves movement alone");
+		for (int k = 0; k < 4; ++k) b.Perform(lys, b.AbFor(lys, "slow"), 6, 5);
+		EXPECT(foe.st.slow == 4, "more slow lasts longer, up to four turns");
+		Battle::ApplyHaste(foe, 3);
+		EXPECT(foe.st.slow == 0 && foe.st.haste == 0, "haste only clears a slow");
+		Battle::ApplySlow(ally, 2);
+		EXPECT(ally.st.slow == 0 && ally.st.haste == 0, "slow only clears a haste");
+		Battle::ApplyHaste(ally, 1);
+		b.TickStatus(ally);
+		EXPECT(ally.st.haste == 0, "haste runs down on the unit's own turn");
+		const int mp = lys.mp;
+		b.Perform(lys, b.AbFor(lys, "haste"), 6, 5);
+		b.Perform(lys, b.AbFor(lys, "slow"), 4, 5);
+		EXPECT(foe.st.haste == 0 && ally.st.slow == 0 && lys.mp == mp, "wrong side: nothing happens and nothing is spent");
+	}
+	// the forecast lets a condition run out where it really will
+	{
+		Battle b = FlatBoard();
+		for (Unit& u : b.units) u.alive = u.name == "Aldric" || u.name == "Snik";
+		Unit& ally = U(b, "Aldric");
+		Unit& foe = U(b, "Snik");
+		ally.spd = foe.spd = 8;
+		ally.ct = foe.ct = 0;
+		auto Turns = [&](int id) { const auto order = b.PredictOrder(-1, 24); return static_cast<int>(std::count(order.begin(), order.end(), id)); };
+		EXPECT(Turns(ally.id) == 12, "even clocks share the turns");
+		ally.st.haste = 3;
+		const int brief = Turns(ally.id);
+		ally.st.haste = 99;
+		EXPECT(brief == 13 && Turns(ally.id) > brief, "three hasted turns buy one more turn, then the clock is normal");
+		ally.st.haste = 0;
+		foe.st.slow = 2;
+		EXPECT(Turns(foe.id) == 11, "two slowed turns cost one, then the clock is normal");
+	}
+	// Gravity Well hurts, then gathers
+	{
+		Battle b = FlatBoard();
+		Unit& lys = U(b, "Lys");
+		Unit& ally = U(b, "Aldric");
+		Unit& one = U(b, "Snik");
+		Unit& two = U(b, "Grub");
+		Put(lys, 2, 5);
+		Put(ally, 5, 6);
+		Put(one, 4, 5);
+		Put(two, 7, 5);
+		one.hp = one.hpMax = two.hp = two.hpMax = 300;
+		const int allyHp = ally.hp;
+		const ActionResult r = b.Perform(lys, b.AbFor(lys, "gravwell"), 5, 5);
+		EXPECT(r.hits.size() == 2 && r.shoves.size() == 2 && r.pushed.size() == 2, "both foes are hit and pulled");
+		EXPECT(one.x == 5 && two.x == 6 && one.hp < 300 && two.hp < 300, "they end up side by side");
+		EXPECT(ally.hp == allyHp && ally.z == 6, "allies are spared");
+	}
+}
+
 static void TestLandshaper()
 {
 	// Seren sets out with the second class, on top of everything she already had
@@ -1733,6 +1811,7 @@ static void TestLandshaper()
 int main()
 {
 	TestPull();
+	TestTimeMage();
 	TestLandshaper();
 	TestTraining();
 	TestRankEffects();

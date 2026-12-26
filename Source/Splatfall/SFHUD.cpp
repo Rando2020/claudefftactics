@@ -490,7 +490,7 @@ void ASFHUD::DrawHUD()
 	OrderNumber.Reset();
 	if (ActiveIdx >= 0)
 	{
-		const std::vector<int> Order = B.PredictOrder(ActiveIdx, 9);
+		const std::vector<int> Order = M->TurnOrder(9);
 		for (size_t k = 0; k < Order.size(); ++k)
 			if (!OrderNumber.Contains(Order[k])) OrderNumber.Add(Order[k], static_cast<int32>(k) + 1);
 	}
@@ -690,6 +690,7 @@ void ASFHUD::DrawWorldOverlays(ASFBattleManager* M)
 		if (U.st.prison) StatusTags += TEXT("Frozen ");
 		if (U.st.burn > 0) StatusTags += TEXT("Burn ");
 		if (U.st.slow > 0) StatusTags += TEXT("Slow ");
+		if (U.st.haste > 0) StatusTags += TEXT("Haste ");
 		if (U.st.protect > 0) StatusTags += TEXT("Protect ");
 		if (U.st.regen > 0) StatusTags += TEXT("Regen ");
 		const float TagWidth = StatusTags.IsEmpty() ? 0.f : Measure(StatusTags,Sans(),15.f*s).X;
@@ -807,8 +808,25 @@ void ASFHUD::DrawTimeline(ASFBattleManager* M, int32 Highlight)
 	const sf::Battle& B = M->GetBattle();
 	const int32 ActiveIdx = M->GetActive();
 	if (ActiveIdx < 0 || M->GetState() == ESFState::Intro) return;
-	const std::vector<int> Order = B.PredictOrder(ActiveIdx, 8);
+	const std::vector<int> Order = M->TurnOrder(8);
 	if (Order.empty()) return;
+	// While Haste or Slow is aimed, mark the turns of its targets that come sooner or later than they do now.
+	TArray<int32> Shift;
+	Shift.Init(0, static_cast<int32>(Order.size()));
+	if (M->ForecastsTurns())
+	{
+		const std::vector<int> Now = B.PredictOrder(ActiveIdx, 24);
+		TMap<int32, int32> Seen;
+		for (int32 k = 0; k < Shift.Num(); ++k)
+		{
+			const int32 Idx = Order[k], Nth = Seen.FindOrAdd(Idx)++;
+			if (!M->GetPreview().Recipients.ContainsByPredicate([Idx](const FSFRecipient& P) { return P.Unit == Idx; })) continue;
+			int32 Was = static_cast<int32>(Now.size()), Count = 0;
+			for (int32 j = 0; j < static_cast<int32>(Now.size()); ++j)
+				if (Now[j] == Idx && Count++ == Nth) { Was = j; break; }
+			Shift[k] = FMath::Sign(Was - k);
+		}
+	}
 	// Project a protected region for each visible figure and its overhead badge.
 	// Reflow from the bottom up so the active turn stays closest to the commands.
 	const float s = UIScale;
@@ -864,6 +882,12 @@ void ASFHUD::DrawTimeline(ASFBattleManager* M, int32 Highlight)
 		Portrait(Idx,X,Y,64*Scale,72*Scale);
 		DrawRect(bAlly ? Ally : Foe,X,Y+68*Scale,64*Scale,4*Scale);
 		TurnBadge(k+1,bAlly,k==0,X-23*Scale,Centers[k],1.14f*Scale);
+		if (Shift[k] != 0)
+		{
+			const float Ax = X+76*Scale, Up = Shift[k]*9.f*Scale;
+			Tri(FVector2D(Ax-1*Scale,Centers[k]+Up*1.3f),FVector2D(Ax+21*Scale,Centers[k]+Up*1.3f),FVector2D(Ax+10*Scale,Centers[k]-Up*1.5f),Ink);
+			Tri(FVector2D(Ax+2*Scale,Centers[k]+Up),FVector2D(Ax+18*Scale,Centers[k]+Up),FVector2D(Ax+10*Scale,Centers[k]-Up),Shift[k] > 0 ? HpB : Foe);
+		}
 	}
 }
 

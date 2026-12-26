@@ -46,6 +46,7 @@ const std::map<std::string, ClassDef>& Classes()
 			"firewall", "detonate", "prison", "icewall", "beacon", "conduction", "thermal", "tempest", "sunfall", "winterhold", "thundercrown"}}},
 		{"cleric", {"Cleric", 34, 40, 7, 12, 4, 8, 6, 4, 2, 1.f, {"renewal", "sunlance", "sanctuary", "sunthread", "mend", "purify", "protect", "shell", "radiance", "hallow", "veil", "rebirth", "seraph", "celestial", "revelation", "trinity", "daybreak", "judgment", "haven"}}},
 		{"shaper", {"Landshaper", 34, 40, 7, 13, 5, 6, 7, 4, 3, 1.f, {"downpour", "flashfreeze", "gale", "rockfall", "landswrath"}}},
+		{"chrono", {"Time Mage", 32, 42, 5, 13, 4, 7, 7, 3, 3, 1.f, {"haste", "slow", "gravwell"}}},
 		{"goblin", {"Goblin", 34, 12, 11, 0, 4, 2, 9, 4, 3, .86f, {"bomb"}}},
 		{"brute", {"Ogre Brute", 56, 12, 16, 0, 8, 2, 5, 3, 2, 1.22f, {"slam"}}},
 		{"hexer", {"Hexer", 34, 50, 5, 13, 3, 7, 7, 3, 2, 1.f, {"voidbolt", "hex"}}},
@@ -152,6 +153,22 @@ const std::map<std::string, Ability>& Abilities()
 				Lv(8, 1.2f, "Turn a foe's ground on them. Fire burns, ice roots, water slows, rubble breaks armor."),
 				Lv(11, 1.4f, "A stronger strike from a foe's ground. Fire burns, ice roots, water slows, rubble breaks armor."),
 				Lv(14, 1.65f, "The land's full strength. Fire burns, ice roots, water slows, rubble breaks armor.")});
+		}
+		{
+			// Time Mage: haste and slow move turns, gravity moves bodies.
+			m["haste"] = Make("haste", "Haste", Kind::Buff, 4, 0, 0, {
+				Lv(8, 1.f, "Speed up an ally's clock for 3 of their turns. Clears Slow."),
+				Lv(10, 1.f, "Speed up an ally's clock for 4 of their turns. Clears Slow."),
+				Lv(16, 1.f, "Speed up a cross of allies for 3 of their turns. Clears Slow.")});
+			m["haste"].levels[2].aoe = 1;
+			AbilityLevel s1 = Lv(7, 1.f, "A foe's turns come half as often, twice. One turn longer if already slow."); s1.slow = 2;
+			AbilityLevel s2 = Lv(10, 1.f, "Slow a cross of foes for 2 turns. One turn longer if already slow."); s2.slow = 2; s2.aoe = 1;
+			AbilityLevel s3 = Lv(13, 1.f, "Slow a cross of foes for 3 turns. One turn longer if already slow."); s3.slow = 3; s3.aoe = 1;
+			m["slow"] = Make("slow", "Slow", Kind::Buff, 5, 1, 0, {s1, s2, s3});
+			AbilityLevel g1 = Lv(8, .5f, "Suck foes within 2 tiles one step in. Ice carries them to the center."); g1.aoe = 2;
+			AbilityLevel g2 = Lv(11, .7f, "Suck foes within 2 tiles two steps in. Ice carries them to the center."); g2.aoe = 2;
+			AbilityLevel g3 = Lv(15, .8f, "Suck foes within 3 tiles two steps in. Ice carries them to the center."); g3.aoe = 3;
+			m["gravwell"] = Make("gravwell", "Gravity Well", Kind::Mag, 5, 1, 2, {g1, g2, g3});
 		}
 		{
 			AbilityLevel sun = Lv(26, 2.25f, "Wide solar blast. Burns for three turns and ignites grass. Hits allies.");
@@ -540,6 +557,7 @@ Battle BuildBattle(uint32_t seed, const char* const* rows, const std::vector<std
 		if (u.name == "Vael") for (const char* skill : {"downpour", "flashfreeze"}) u.spells.push_back(skill);
 		// Seren sets out as a Landshaper too. The party can hand it to anyone before a battle.
 		if (r.team == Team::Player && u.name == "Seren") { u.job.second = "shaper"; AddSecond(u); }
+		if (r.team == Team::Player && u.name == "Lys") { u.job.second = "chrono"; AddSecond(u); }
 		b.units.push_back(u);
 	}
 	return b;
@@ -1123,6 +1141,16 @@ bool Landshaping(const std::string& id)
 	return id == "downpour" || id == "flashfreeze" || id == "gale" || id == "rockfall" || id == "landswrath";
 }
 
+bool TimeMagic(const std::string& id)
+{
+	return id == "haste" || id == "slow" || id == "gravwell";
+}
+
+std::string SecondKit(const std::string& id)
+{
+	return Landshaping(id) ? "shaper" : TimeMagic(id) ? "chrono" : "";
+}
+
 std::string ElementFX(const std::string& id)
 {
 	if (id=="anchorfall") return "shockwave";
@@ -1255,17 +1283,20 @@ std::vector<TrainingRow> Training(const Battle& b,const Unit& u,int page)
 		{"mage","Black Mage","deepwell","Deep Well","+8 MP and +1 magic",{"steam","sleet","plasma"}},
 		{"cleric","White Mage","dawnstep","Dawn Step","+1 movement and +1 magic defense",{"grace","vigil","refuge"}},
 		{"ranger","Ranger",nullptr,nullptr,nullptr,{nullptr,nullptr,nullptr}},
-		{"shaper","Landshaper","landstride","Land Stride","+1 movement and burning ground does no harm",{nullptr,nullptr,nullptr}}};
+		{"shaper","Landshaper","landstride","Land Stride","+1 movement and burning ground does no harm",{nullptr,nullptr,nullptr}},
+		{"chrono","Time Mage",nullptr,nullptr,nullptr,{nullptr,nullptr,nullptr}}};
 	if (page==3 || page==4) rows.push_back({"","Unequip","Leave this slot open.","",true});
 	for (const auto& school:schools)
 	{
 		const auto& c=Classes().at(school.key);
-		const bool shaper=std::string(school.key)=="shaper"; // no character art yet, so it is taken as a second class
-		const bool current=u.cls==school.key || (shaper && u.job.second==school.key);
-		if (page==3 && shaper) rows.push_back({school.key,std::string(school.name)+"   second class",
+		const std::string key=school.key;
+		const bool extra=key=="shaper" || key=="chrono"; // no character art yet, so these are taken as a second class
+		const bool current=u.cls==key || (extra && u.job.second==key);
+		if (page==3 && extra) rows.push_back({school.key,std::string(school.name)+"   second class",
+			key=="chrono" ? "Adds Haste, Slow and Gravity Well. Select again to take it off." :
 			"Adds Downpour, Flash Freeze, Gale, Rockfall and Land's Wrath. Select again to take it off.",current?"Active":"Equip",true});
 		const bool known=school.perk && u.job.learned.count(school.perk)>0;
-		if (page==1 && !shaper) rows.push_back({school.key,school.name,
+		if (page==1 && !extra) rows.push_back({school.key,school.name,
 			"Standard kit   HP "+std::to_string(c.hp)+"   MP "+std::to_string(c.mp)+"   Attack "+std::to_string(c.pa)+"   Magic "+std::to_string(c.ma),
 			current?"Active":"Change",!current});
 		if ((school.perk && page==2 && current && !known) || (page==4 && known))
@@ -1623,6 +1654,8 @@ std::vector<int> Battle::Affected(const Resolved& ab, const Unit& caster, int tx
 		}),list.end());
 	if (Landshaping(ab.id) || Archery(ab.id))
 		list.erase(std::remove_if(list.begin(),list.end(),[&](int i){return units[i].team==caster.team;}),list.end());
+	if (TimeMagic(ab.id))
+		list.erase(std::remove_if(list.begin(),list.end(),[&](int i){return (units[i].team==caster.team)!=(ab.id=="haste");}),list.end());
 	// Redirect only direct attacks. Area effects and chains keep their original footprint.
 	if (list.size()==1 && primary && primary->team!=caster.team && ab.kind!=Kind::Buff && ab.kind!=Kind::Heal &&
 		!ab.aoe && !ab.chain && !ab.line && !ab.pierce && !ab.leap && !Battlefield(ab.id))
@@ -1728,6 +1761,22 @@ bool Battle::ShouldCutIn(const Resolved& ab, const Unit& caster, int tx, int tz)
 	return hits.size() == 1 && hits.front().critical;
 }
 
+bool Battle::ApplySlow(Unit& u, int turns, bool stack)
+{
+	if (u.st.haste > 0) { u.st.haste = 0; return true; }
+	const int was = u.st.slow;
+	u.st.slow = std::max(was, stack && was > 0 ? std::max(turns, std::min(4, was + 1)) : turns);
+	return u.st.slow != was;
+}
+
+bool Battle::ApplyHaste(Unit& u, int turns)
+{
+	if (u.st.slow > 0) { u.st.slow = 0; return true; }
+	const int was = u.st.haste;
+	u.st.haste = std::max(was, turns);
+	return u.st.haste != was;
+}
+
 std::vector<Shove> Battle::PullToward(int cx, int cz, int radius, int steps, Team spare, bool centerCatches)
 {
 	std::vector<Shove> out;
@@ -1802,7 +1851,7 @@ ActionResult Battle::Perform(Unit& caster, const Resolved& ab, int tx, int tz)
 	ActionResult res;
 	if (!ab.lv || ab.lv > SpellLv(caster, ab.id) || ab.mp > caster.mp) return res;
 	if (!caster.alive || !ReadyFocus(caster,ab.id)) return res;
-	if ((Archery(ab.id) || ElementFX(ab.id)!=ab.id || Battlefield(ab.id) || Ultimate(ab.id) || ab.id=="guard" || ab.leap) && !ValidTarget(ab,caster,tx,tz)) return res;
+	if ((Archery(ab.id) || ElementFX(ab.id)!=ab.id || Battlefield(ab.id) || Ultimate(ab.id) || TimeMagic(ab.id) || ab.id=="guard" || ab.leap) && !ValidTarget(ab,caster,tx,tz)) return res;
 	FaceToward(caster, tx, tz);
 	res.hits = Resolve(ab, caster, tx, tz);
 	const bool paints = CanCastOnGround(ab, caster, tx, tz);
@@ -1907,6 +1956,13 @@ ActionResult Battle::Perform(Unit& caster, const Resolved& ab, int tx, int tz)
 			if (id=="shell" || id=="celestial") u.st.shell=std::max(u.st.shell,id=="shell"?2+ab.lv:3);
 			if (id=="veil" || id=="celestial" || id=="eternal") u.st.barrier=std::max(u.st.barrier,14+6*(ab.lv-1));
 			if (id=="hallow") { u.st.regen=3; u.st.regenAmt=5+2*(ab.lv-1); }
+			if (id=="haste") ApplyHaste(u,ab.lv==2 ? 4 : 3);
+			if (id=="slow")
+			{
+				if (ApplySlow(u,ab.slow,true)) res.slowed.push_back(u.id);
+				earned=true;
+				continue;
+			}
 			if (u.team==caster.team) earned=true;
 			u.st.protect = std::max(u.st.protect,ab.protect);
 			if ((ab.id=="guard" || ab.id=="bastion") && Concord(caster,"sanctuary"))
@@ -1947,7 +2003,7 @@ ActionResult Battle::Perform(Unit& caster, const Resolved& ab, int tx, int tz)
 		if (id=="stormdebt" && u.st.charged)
 		{
 			u.st.charged=0;
-			u.st.slow=std::max(2,u.st.slow);
+			ApplySlow(u,2);
 			res.mpReturned=std::min(5,caster.mpMax-caster.mp);
 			caster.mp+=res.mpReturned;
 		}
@@ -1969,7 +2025,7 @@ ActionResult Battle::Perform(Unit& caster, const Resolved& ab, int tx, int tz)
 			const Tile& ground = tiles[u.z][u.x];
 			if (ground.rubble) u.st.broken = std::max(u.st.broken,2);
 			if (ground.field == Field::Ice) u.st.prison = 1;
-			if (ground.field == Field::Wet) { u.st.slow = std::max(u.st.slow,2); res.slowed.push_back(u.id); }
+			if (ground.field == Field::Wet) { ApplySlow(u,2); res.slowed.push_back(u.id); }
 			if (ground.field == Field::Fire)
 			{
 				u.st.burn = std::max(u.st.burn,2);
@@ -2003,9 +2059,14 @@ ActionResult Battle::Perform(Unit& caster, const Resolved& ab, int tx, int tz)
 		}
 		if (ab.slow > 0 && (u.st.slow <= 0 || ((ab.id=="runeblade" || ab.id=="prismatic") && ab.slow>u.st.slow)))
 		{
-			u.st.slow = ab.slow;
+			ApplySlow(u,ab.slow);
 			res.slowed.push_back(u.id);
 		}
+	}
+	if (id=="gravwell")
+	{
+		res.shoves = PullToward(tx,tz,ab.aoe,ab.lv>=2 ? 2 : 1,caster.team);
+		for (const Shove& shove : res.shoves) res.pushed.push_back(shove.unit);
 	}
 	if (id=="split" || id=="earthbreaker" || id=="shockwave")
 	{
@@ -2031,7 +2092,7 @@ ActionResult Battle::Perform(Unit& caster, const Resolved& ab, int tx, int tz)
 		{
 			Unit& foe = units[it->unit];
 			if (it->miss || !foe.alive || foe.team==caster.team || foe.st.iron) continue;
-			if (id!="gale" && Concord(caster,"chain")) foe.st.slow=std::max(foe.st.slow,2);
+			if (id!="gale" && Concord(caster,"chain")) ApplySlow(foe,2);
 			const int dx=Sign(tx-caster.x), dz=Sign(tz-caster.z);
 			Shove shove;
 			shove.unit=foe.id;
@@ -2159,6 +2220,7 @@ int Battle::NextTurn()
 std::vector<int> Battle::PredictOrder(int activeIdx, int n) const
 {
 	std::vector<float> ct(units.size());
+	std::vector<Unit> clocks = units; // Slow and Haste run down as each turn comes up, so look ahead on a copy
 	for (size_t i = 0; i < units.size(); ++i) ct[i] = units[i].ct;
 	std::vector<int> out;
 	if (activeIdx >= 0 && units[activeIdx].alive) { out.push_back(activeIdx); ct[activeIdx] -= 100.f; }
@@ -2170,8 +2232,14 @@ std::vector<int> Battle::PredictOrder(int activeIdx, int n) const
 			if (!units[i].alive || ct[i] < 100.f) continue;
 			if (best < 0 || ct[i] > ct[best]) best = static_cast<int>(i);
 		}
-		if (best >= 0) { out.push_back(best); ct[best] -= 100.f; continue; }
-		for (size_t i = 0; i < units.size(); ++i) if (units[i].alive) ct[i] += static_cast<float>(EffSpd(units[i]));
+		if (best >= 0)
+		{
+			out.push_back(best);
+			ct[best] -= 100.f;
+			for (int* timer : {&clocks[best].st.slow,&clocks[best].st.haste}) if (*timer > 0) --*timer;
+			continue;
+		}
+		for (size_t i = 0; i < units.size(); ++i) if (units[i].alive) ct[i] += static_cast<float>(EffSpd(clocks[i]));
 	}
 	return out;
 }
@@ -2207,6 +2275,7 @@ TickResult Battle::TickStatus(Unit& u)
 	}
 	for (int* timer : {&u.st.shell,&u.st.broken,&u.st.iron,&u.st.charged}) if (*timer>0) --*timer;
 	if (u.st.slow > 0) --u.st.slow;
+	if (u.st.haste > 0) --u.st.haste;
 	if (u.st.protect > 0) --u.st.protect;
 	if (u.hp <= 0 && u.alive) { u.alive = false; r.died = true; }
 	return r;
@@ -2363,6 +2432,13 @@ AIPlan Battle::PlanAI(int unitIdx)
 					const Calc r = CalcHit(ab, u, xu, s.x, s.z, static_cast<int>(i));
 					const float same = xu.team == u.team ? 1.f : -1.f;
 					if (ab.id=="rebirth") v+=60.f;
+					else if (TimeMagic(ab.id) && r.buff)
+					{
+						// Time is worth what its owner does with a turn: buy turns for strong allies, take them from strong foes.
+						const float worth = std::max(xu.pa,xu.ma) * .9f;
+						if (ab.id=="haste") v += xu.st.haste > 0 ? 0.f : xu.id == u.id ? worth * .5f : worth;
+						else v += xu.st.slow > 0 ? 3.f : worth;
+					}
 					else if (r.buff) v += same * (xu.st.protect > 0 ? 1.f : 9.f);
 					else if (r.heal) v += same * static_cast<float>(std::min(r.amount, xu.hpMax - xu.hp));
 					else if (xu.team != u.team)
@@ -2372,6 +2448,7 @@ AIPlan Battle::PlanAI(int unitIdx)
 				}
 				// At rank I use the free strike unless there is an infusion to spend.
 				if (ab.id=="runeblade" && ab.lv==1 && !ab.burn && !ab.slow) continue;
+				if (ab.id=="gravwell") v += 3.f * static_cast<float>(aff.size() - 1); // a cluster is a target
 				v += posPen - s.d * .05f;
 				if (!found || v > bestV) { found = true; bestV = v; bestSpot = s; bestAb = ab.id; bestTx = t.x; bestTz = t.z; }
 			}

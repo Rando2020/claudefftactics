@@ -64,6 +64,7 @@ bool Trial(const FSFStatusScreen& St, const sf::Unit& U, sf::Unit& Out)
 
 const TCHAR* KindName(const sf::Resolved& R)
 {
+	if (R.id == "haste" || R.id == "slow") return TEXT("Time");
 	switch (R.kind)
 	{
 	case sf::Kind::Mag: return TEXT("Magic");
@@ -202,7 +203,7 @@ void ASFHUD::DrawStatus(ASFBattleManager* M)
 		const int32 Count=int32(Rows.size()), First=FMath::Clamp(St.Row-4,0,FMath::Max(0,Count-8));
 		Txt(FString::Printf(TEXT("%d JP    /    %d HP    %d MP    %d ATK    %d MAG"),U.job.jp,U.hpMax,U.mpMax,U.pa,U.ma),Xp(660),166*s,Sf,32*s,Gold);
 		const FString Second=U.job.secondary.empty()?FString(TEXT("None")):ToStr(sf::Abilities().at(U.job.secondary).name);
-		const FString Class2=U.job.second.empty()?FString():FString(TEXT("Second class   "))+(U.job.second=="shaper"?FString(TEXT("Landshaper")):ToStr(U.job.second))+TEXT("       ");
+		const FString Class2=U.job.second.empty()?FString():FString(TEXT("Second class   "))+(U.job.second=="shaper"?FString(TEXT("Landshaper")):U.job.second=="chrono"?FString(TEXT("Time Mage")):ToStr(U.job.second))+TEXT("       ");
 		Txt(Class2+TEXT("Secondary   ")+Second+TEXT("       Passive   ")+(U.job.passive.empty()?FString(TEXT("None")):ToStr(U.job.passive)),Xp(660),218*s,Sans(),23*s,Parch);
 		for (int32 I=First;I<FMath::Min(Count,First+8);++I)
 		{
@@ -212,7 +213,7 @@ void ASFHUD::DrawStatus(ASFBattleManager* M)
 			const auto RowInk=St.Academy==1?ClassColor(R.id):Cc;
 			DrawRect(WithA(RowInk,Pick?.31f:.085f),Xp(650),Y,1190*s,63*s);
 			if (Pick) DrawRect(WithA(Gold,.75f+.2f*FMath::Sin(HudTime*4)),Xp(650),Y,5*s,63*s);
-			const std::string Symbol=R.id=="shaper"?"downpour":St.Academy==1?(R.id=="knight"?"guard":R.id=="mage"?"fireball":"renewal"):sf::ElementFX(R.id);
+			const std::string Symbol=R.id=="shaper"?"downpour":R.id=="chrono"?"haste":St.Academy==1?(R.id=="knight"?"guard":R.id=="mage"?"fireball":"renewal"):sf::ElementFX(R.id);
 			if (UTexture2D* Icon=AbilityIcon(ToStr(Symbol),1)) Tex(Icon,Xp(671),Y+6*s,50*s,50*s,FLinearColor::White);
 			else Diamond(Xp(696),Y+31*s,10*s,Pick?Gold:RowInk);
 			Txt(ToStr(R.label),Xp(745),Y+11*s,Sf,31*s,Pick?Gold:Parch);
@@ -351,6 +352,7 @@ void ASFHUD::StatusStats(ASFBattleManager* M, float X, float Y, float W)
 	if (U.st.prison > 0) Conds.Add({TEXT("Frozen in place"), TEXT("fx_ice"), FLinearColor(.65f, .9f, 1.f)});
 	if (U.st.burn > 0) Conds.Add({Turns(TEXT("Burn"), U.st.burn), TEXT("fx_fire"), FLinearColor(1.f, .5f, .25f)});
 	if (U.st.slow > 0) Conds.Add({Turns(TEXT("Slow"), U.st.slow), TEXT("st_slow"), FLinearColor(.7f, .75f, .9f)});
+	if (U.st.haste > 0) Conds.Add({Turns(TEXT("Haste"), U.st.haste), TEXT("stat_spd"), FLinearColor(1.f, .8f, .4f)});
 	if (U.st.protect > 0) Conds.Add({Turns(TEXT("Protect"), U.st.protect), TEXT("st_protect"), FLinearColor(1.f, .85f, .45f)});
 	if (U.st.regen > 0) Conds.Add({Turns(TEXT("Regen"), U.st.regen), TEXT("st_regen"), FLinearColor(.55f, 1.f, .6f)});
 	if (bTry ? Try.fireproof : U.fireproof) Conds.Add({TEXT("Fireproof"), TEXT("fx_fire"), FLinearColor(1.f, .7f, .4f)});

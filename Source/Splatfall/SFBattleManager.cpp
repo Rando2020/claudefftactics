@@ -2164,6 +2164,7 @@ FString ASFBattleManager::SkillsetName(const std::string& Cls) const
 	if (Cls == "brute") return TEXT("Brute Force");
 	if (Cls == "hexer") return TEXT("Dark Arts");
 	if (Cls == "shaper") return TEXT("Landshaping");
+	if (Cls == "chrono") return TEXT("Time Magic");
 	return TEXT("Skills");
 }
 
@@ -2233,7 +2234,7 @@ void ASFBattleManager::OpenMagic(bool Variants, bool Arts, bool Ultimates)
 	Menu.Reset();
 	for (const std::string& Id : U.spells)
 	{
-		if (!Variants && !Arts && !Ultimates && !U.job.second.empty() && sf::Landshaping(Id) != bSecondKit) continue;
+		if (!Variants && !Arts && !Ultimates && !U.job.second.empty() && (sf::SecondKit(Id) == U.job.second) != bSecondKit) continue;
 		const auto& Ability = sf::Abilities().at(Id);
 		const int32 Known = Battle.SpellLv(U, Id);
 		if (Ultimates != sf::Ultimate(Id) || Arts != sf::Battlefield(Id)) continue;
@@ -2355,8 +2356,15 @@ void ASFBattleManager::BeginTarget(const std::string& AbilityId, int32 Rank)
 	RefreshHighlights();
 }
 
+std::vector<int> ASFBattleManager::TurnOrder(int32 Count) const
+{
+	if (!ForecastsTurns()) return Battle.PredictOrder(Active, Count);
+	return std::vector<int>(TurnForecast.begin(), TurnForecast.begin() + FMath::Min(Count, static_cast<int32>(TurnForecast.size())));
+}
+
 void ASFBattleManager::UpdateTargetHint()
 {
+	TurnForecast.clear();
 	if (State == ESFState::SelectTarget) { StormRoute.Reset(); WhiteTiles.Reset(); }
 	AoeSet.Reset();
 	Preview = FSFPreview();
@@ -2397,7 +2405,9 @@ void ASFBattleManager::UpdateTargetHint()
 	{
 		const sf::Unit& T = Battle.units[Aff[i]];
 		const sf::Calc C = Battle.CalcHit(Targeting, U, T, U.x, U.z, static_cast<int>(i));
-		if (C.buff) Line += FString::Printf(TEXT("  %s Protect"), *ToF(T.name));
+		if (C.buff) Line += FString::Printf(TEXT("  %s %s"), *ToF(T.name),
+			Targeting.id == "haste" ? (T.st.slow > 0 ? TEXT("Slow cleared") : TEXT("Haste")) :
+			Targeting.id == "slow" ? (T.st.haste > 0 ? TEXT("Haste cleared") : TEXT("Slow")) : TEXT("Protect"));
 		else Line += FString::Printf(TEXT("  %s %s%d%s"), *ToF(T.name), C.heal ? TEXT("+") : TEXT(""), C.amount,
 			C.hit < 100 ? *FString::Printf(TEXT(" (%d%% %s)"), C.hit, *ToF(C.dir)) : TEXT(""));
 	}
@@ -2422,7 +2432,14 @@ void ASFBattleManager::UpdateTargetHint()
 		Line += (Reactions || Battle.units[Aff.front()].st.burn) ? TEXT("  Ward 8") : TEXT("  Ward 4");
 	if (Aff.empty() && sf::Battlefield(Targeting.id)) Line = ToF(Targeting.desc);
 	else if (Aff.empty()) Line += Targeting.leap ? TEXT("  leap here") : TEXT("  no one there");
-	if (Targeting.id == "gale" || Targeting.id == "bash")
+	if ((Targeting.id == "haste" || Targeting.id == "slow") && !Aff.empty())
+	{
+		// Cast it on a copy so the turn order can show who moves up and who drops back.
+		sf::Battle Trial = Battle;
+		Trial.Perform(Trial.units[Active], Targeting, HoverX, HoverZ);
+		TurnForecast = Trial.PredictOrder(Active, 9);
+	}
+	if (Targeting.id == "gale" || Targeting.id == "bash" || Targeting.id == "gravwell")
 	{
 		// Try it on a copy of the board to show where each foe ends up.
 		sf::Battle Trial = Battle;
@@ -2430,7 +2447,7 @@ void ASFBattleManager::UpdateTargetHint()
 		for (const sf::Shove& Push : Tried.shoves)
 		{
 			for (const sf::Step& Cell : Push.path) AoeSet.Add(sf::Battle::Key(Cell.x, Cell.z));
-			Line += FString::Printf(TEXT("  %s pushed %d"), *ToF(Battle.units[Push.unit].name), static_cast<int32>(Push.path.size()));
+			Line += FString::Printf(TEXT("  %s %s %d"), *ToF(Battle.units[Push.unit].name), Targeting.id == "gravwell" ? TEXT("pulled") : TEXT("pushed"), static_cast<int32>(Push.path.size()));
 		}
 	}
 	if (Battle.PaintsField(Targeting))
@@ -2575,6 +2592,11 @@ void ASFBattleManager::ExecuteAttack(int32 CasterIdx, const sf::Resolved& Ab, in
 	if (Ab.id == "flashfreeze") Fx.Id = TEXT("frost");
 	if (Ab.id == "gale") Fx.Id = TEXT("shockwave");
 	if (bGround) Fx.Id = TEXT("slam");
+	// Time magic borrows the ward and the void effects until it has its own.
+	const bool bWell = Ab.id == "gravwell";
+	if (Ab.id == "haste") Fx.Id = TEXT("guard");
+	if (Ab.id == "slow") Fx.Id = TEXT("hex");
+	if (bWell) Fx.Id = TEXT("voidbolt");
 	if (Fx.WhiteMagic() || sf::Battlefield(Ab.id) || sf::Ultimate(Ab.id)) Fx.Art = ToF(Ab.id);
 	Fx.Lv = Ab.lv; // Ultimates use their learned rank for the seal, cast and impact too.
 	Fx.Aoe = Ab.aoe;
@@ -2695,6 +2717,16 @@ void ASFBattleManager::ExecuteAttack(int32 CasterIdx, const sf::Resolved& Ab, in
 		Fh.bMiss = H.miss;
 		Fx.Hits.Add(Fh);
 	}
+	if (bWell && !Fx.Hits.IsEmpty())
+	{
+		// The well opens over the chosen tile, not on the first foe it catches.
+		FSFFxHit Center = Fx.Hits[0];
+		Center.Feet = Fx.Target;
+		Center.Tx = Tx;
+		Center.Tz = Tz;
+		Center.bMiss = false;
+		Fx.Hits = {Center};
+	}
 
 	// caster body language, timed to the splat timelines
 	if (Ab.id=="rush") CA->Leap(TileTop(C.x,C.z),.32f,24.f);
@@ -2773,6 +2805,9 @@ void ASFBattleManager::ExecuteAttack(int32 CasterIdx, const sf::Resolved& Ab, in
 		}
 		if (Deaths.Contains(H.unit)) After(.12f, [this, U = H.unit]() { DissolveUnit(U); });
 	};
+	TFunction<void(int32)> LandAll = Land;
+	if (bWell || Ab.id == "slow") // one pulse reaches everyone in it
+		LandAll = [Land, N = Hits.Num()](int32) { for (int32 I = 0; I < N; ++I) Land(I); };
 	const bool White = Fx.WhiteMagic();
 	if (White)
 	{
@@ -2800,7 +2835,7 @@ void ASFBattleManager::ExecuteAttack(int32 CasterIdx, const sf::Resolved& Ab, in
 		}) : White ? SpellFX.White(Fx,TileSize,Land,[this,Tx,Tz,Changed=!R.fields.empty()] {
 			WhiteTiles.Reset();
 			if (Changed) SyncFields(true,Tx,Tz);
-		}) : bRain ? RainOver(Fx, Land) : SpellFX.Play(Fx, Land);
+		}) : bRain ? RainOver(Fx, Land) : SpellFX.Play(Fx, LandAll);
 	// Each family keeps its attack as higher ranks gain glass and weight.
 	if (Audio) Audio->CastCue(SpellId, Fx.CasterClass, Fx.Lv, Ab.leap || Ab.kind == sf::Kind::Phys || Ab.kind == sf::Kind::Thrown,
 		Ab.kind == sf::Kind::Heal || Ab.kind == sf::Kind::Buff, SpellFX.LastChargeSeconds());
@@ -2824,6 +2859,14 @@ void ASFBattleManager::ExecuteAttack(int32 CasterIdx, const sf::Resolved& Ab, in
 	// Placement casts can have neither a victim nor a field delta (Ice Wall, Storm Beacon).
 	if (Hits.IsEmpty() && Ranked)
 		After(sf::Battlefield(Ab.id) ? .4f : Duration*.5f, ImpactOnce);
+	// a shoved unit that took no hit of its own (someone covered it) still has to travel
+	for (const sf::Shove& Push : Shoves)
+		if (!Hits.ContainsByPredicate([&Push](const sf::Hit& H) { return H.unit == Push.unit && !H.miss; }))
+			After(Duration * .6f, [this, Push]() {
+				TArray<bool> Glide;
+				Glide.Init(true, static_cast<int32>(Push.path.size()));
+				UnitActors[Push.unit]->PlayPath(PathWorld(Push.path), Glide);
+			});
 	// safety net: anything a timeline didn't land, lands at the end
 	After(Duration, [Land, N = Hits.Num()]() { for (int32 i = 0; i < N; ++i) Land(i); });
 	for (int Id : R.deaths) if (!Hits.ContainsByPredicate([Id](const sf::Hit& H) { return H.unit == Id; })) After(Duration * .6f, [this, Id]() { DissolveUnit(Id); });
@@ -2831,7 +2874,8 @@ void ASFBattleManager::ExecuteAttack(int32 CasterIdx, const sf::Resolved& Ab, in
 	FString Line = FString::Printf(TEXT("%s: %s%s."), *ToF(C.name), *ToF(Ab.name), Ab.maxLv > 1 ? *FString::Printf(TEXT(" Lv%d"), Ab.lv) : TEXT(""));
 	for (const sf::Hit& H : R.hits)
 		Line += H.miss ? FString::Printf(TEXT(" %s dodges"), *ToF(Battle.units[H.unit].name))
-			: H.buff   ? FString::Printf(TEXT(" %s protected"), *ToF(Battle.units[H.unit].name))
+			: H.buff   ? FString::Printf(TEXT(" %s %s"), *ToF(Battle.units[H.unit].name),
+				Ab.id == "haste" ? TEXT("quickens") : Ab.id == "slow" ? TEXT("slows") : TEXT("protected"))
 					   : FString::Printf(TEXT(" %s %s%d"), *ToF(Battle.units[H.unit].name), H.heal ? TEXT("+") : TEXT("-"), H.amount);
 	if (R.mpReturned) Line += FString::Printf(TEXT("  +%d MP"),R.mpReturned);
 	
@@ -3043,7 +3087,8 @@ void ASFBattleManager::Cancel()
 	else if (State == ESFState::SelectTarget)
 	{
 		StormRoute.Reset();
-		bSecondKit = sf::Landshaping(Targeting.id) && !Battle.units[Active].job.second.empty();
+		const std::string& Second = Battle.units[Active].job.second;
+		bSecondKit = !Second.empty() && sf::SecondKit(Targeting.id) == Second;
 		WhiteTiles.Reset();
 		if (Targeting.id == "attack") OpenAct();
 		else OpenMagic(sf::ElementFX(Targeting.id) != Targeting.id, sf::Battlefield(Targeting.id), sf::Ultimate(Targeting.id));

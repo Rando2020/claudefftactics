@@ -354,7 +354,7 @@ void USFBattleWidget::UpdateTurnOrder()
 {
 	ASFBattleManager* M = Manager.Get();
 	const sf::Battle& B = M->GetBattle();
-	const std::vector<int> Order = B.units.empty() ? std::vector<int>() : B.PredictOrder(M->GetActive(), MaxChips);
+	const std::vector<int> Order = B.units.empty() ? std::vector<int>() : M->TurnOrder(MaxChips);
 	for (int32 i = 0; i < MaxChips; ++i)
 	{
 		if (i >= static_cast<int32>(Order.size()))

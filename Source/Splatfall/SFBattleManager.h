@@ -311,6 +311,9 @@ public:
 	void StatusConfirm();
 	void StatusCancel();
 	const FSFPreview& GetPreview() const { return Intent.bValid ? Intent : Preview; }
+	// The next turns. While a clock spell is being aimed these are the turns the cast would leave.
+	std::vector<int> TurnOrder(int32 Count) const;
+	bool ForecastsTurns() const { return State == ESFState::SelectTarget && !TurnForecast.empty(); }
 	const FSFMovePreview& GetMovePreview() const { return MovePreview; }
 	// short description of the splat terrain on a tile ("Burning, 4 turns"), empty if none; Color gets its tint
 	FString FieldLabel(int32 X, int32 Z, FLinearColor& Color) const;
@@ -426,6 +429,7 @@ private:
 	int32 FacingIdx = 0;
 	bool bFacingChosen = false;
 	FSFPreview Preview, Intent;
+	std::vector<int> TurnForecast; // turn order if the aimed Haste or Slow is cast, empty otherwise
  float ImpactReadTime = 0.f;
  void FillForecast(FSFPreview& Out, const sf::Unit& Caster, const sf::Resolved& Skill, int32 X, int32 Z, const std::vector<int>& Affected);
 		FSFMovePreview MovePreview;

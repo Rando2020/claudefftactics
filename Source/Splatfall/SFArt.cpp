@@ -133,9 +133,10 @@ UTexture2D* AbilityIcon(const FString& Id, int32 Rank)
 	if (UTexture2D* Own = Icon(Id)) return Own;
 	if (Id==TEXT("pinshot") || Id==TEXT("arrowrain") || Id==TEXT("hawkeye") || Id==TEXT("windpiercer"))
 		return ArcheryBadge(Id);
-	// Landshaper skills wear a related painting until they have their own: drop in Icons/<ability id>.png.
+	// Landshaper and Time Mage skills wear a related painting until they have their own: drop in Icons/<ability id>.png.
 	static const TMap<FString, FString> StandIns = {{TEXT("downpour"), TEXT("conduction")}, {TEXT("flashfreeze"), TEXT("whiteout")},
-		{TEXT("gale"), TEXT("tempest")}, {TEXT("rockfall"), TEXT("slam")}, {TEXT("landswrath"), TEXT("thermal")}};
+		{TEXT("gale"), TEXT("tempest")}, {TEXT("rockfall"), TEXT("slam")}, {TEXT("landswrath"), TEXT("thermal")},
+		{TEXT("haste"), TEXT("item_hourglass")}, {TEXT("slow"), TEXT("hex")}, {TEXT("gravwell"), TEXT("voidbolt")}};
 	if (const FString* Other = StandIns.Find(Id)) return Icon(*Other);
 	const FString Family = ToStr(sf::ElementFX(TCHAR_TO_UTF8(*Id)));
 	return Family == Id ? nullptr : Icon(Family);
