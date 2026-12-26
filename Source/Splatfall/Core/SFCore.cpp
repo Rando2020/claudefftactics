@@ -1728,6 +1728,51 @@ bool Battle::ShouldCutIn(const Resolved& ab, const Unit& caster, int tx, int tz)
 	return hits.size() == 1 && hits.front().critical;
 }
 
+std::vector<Shove> Battle::PullToward(int cx, int cz, int radius, int steps, Team spare, bool centerCatches)
+{
+	std::vector<Shove> out;
+	std::vector<int> order;
+	for (const Unit& u : units)
+		if (u.alive && u.team != spare && !u.st.iron && !u.st.prison && Manh(u.x,u.z,cx,cz) <= radius) order.push_back(u.id);
+	std::stable_sort(order.begin(), order.end(), [&](int a, int b) {
+		return Manh(units[a].x,units[a].z,cx,cz) < Manh(units[b].x,units[b].z,cx,cz);
+	});
+	for (int id : order)
+	{
+		Unit& u = units[id];
+		Shove shove;
+		shove.unit = id;
+		shove.from = {u.x, u.z};
+		for (int left = steps; left > 0;)
+		{
+			const int vx = cx - u.x, vz = cz - u.z;
+			Step ways[2] = {{Sign(vx), 0}, {0, Sign(vz)}};
+			if (std::abs(vz) > std::abs(vx)) std::swap(ways[0], ways[1]);
+			Step go{0, 0};
+			for (const Step& way : ways)
+			{
+				if (!way.x && !way.z) continue;
+				const Tile* dest = TileAt(u.x + way.x, u.z + way.z);
+				if (!dest || dest->blocked || UnitAt(dest->x, dest->z) || dest->h - tiles[u.z][u.x].h > 1) continue;
+				go = way;
+				break;
+			}
+			if (!go.x && !go.z) break; // at the center, or held by what stands in the way
+			u.x += go.x;
+			u.z += go.z;
+			shove.path.push_back({u.x, u.z});
+			if (tiles[u.z][u.x].field != Field::Ice || u.sureFooted) { --left; continue; }
+			if (centerCatches) continue; // the well keeps pulling until the center or an obstacle
+			const auto slide = SlideFrom(u, u.x, u.z, go.x, go.z);
+			shove.path.insert(shove.path.end(), slide.begin(), slide.end());
+			if (!slide.empty()) { u.x = slide.back().x; u.z = slide.back().z; }
+			break;
+		}
+		if (!shove.path.empty()) out.push_back(shove);
+	}
+	return out;
+}
+
 std::vector<Hit> Battle::Resolve(const Resolved& ab, const Unit& caster, int tx, int tz)
 {
 	std::vector<Hit> hits;

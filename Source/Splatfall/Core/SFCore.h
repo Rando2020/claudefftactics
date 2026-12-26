@@ -375,6 +375,10 @@ public:
 	std::string RelDir(int fromX, int fromZ, const Unit& t) const;
 	Calc CalcHit(const Resolved& ab, const Unit& a, const Unit& t, int fromX, int fromZ, int idx) const;
 	bool ShouldCutIn(const Resolved& ab, const Unit& caster, int tx, int tz) const;
+	// Gravity. Draws every living unit within radius toward the tile, nearest first, except the team it spares.
+	// A unit steps along its longer side, or the other one when that is blocked. It climbs one level at most and drops any height.
+	// Ice has no step limit: with centerCatches the well stops the slide, otherwise it runs to the end of the ice.
+	std::vector<Shove> PullToward(int cx, int cz, int radius, int steps, Team spare, bool centerCatches = true);
 	std::vector<Hit> Resolve(const Resolved& ab, const Unit& caster, int tx, int tz);
 	ActionResult Perform(Unit& caster, const Resolved& ab, int tx, int tz); // resolve + apply + xp
 

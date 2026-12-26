@@ -1522,6 +1522,76 @@ static void TestRankCoverage()
 	}
 }
 
+// Gravity draws foes in: nearest first, up one level at most, down any drop, and ice carries them to the center.
+static void TestPull()
+{
+	auto Fresh = [] {
+		Battle b = FlatBoard();
+		for (Unit& u : b.units) u.hp = u.hpMax = 500;
+		return b;
+	};
+	{
+		Battle b = Fresh();
+		Unit& near = U(b, "Snik");
+		Unit& far = U(b, "Grub");
+		Unit& ally = U(b, "Aldric");
+		Put(near, 6, 5);
+		Put(far, 7, 5);
+		Put(ally, 5, 6);
+		const auto moved = b.PullToward(5, 5, 2, 1, Team::Player);
+		EXPECT(near.x == 5 && far.x == 6 && moved.size() == 2, "the nearest foe moves first and makes room");
+		EXPECT(moved[0].unit == near.id && moved[0].from.x == 6 && moved[0].path.size() == 1, "the pull path is recorded");
+		EXPECT(ally.x == 5 && ally.z == 6, "the spared side stays put");
+		EXPECT(b.PullToward(5, 5, 2, 2, Team::Player).empty(), "a full center holds the rest where they are");
+	}
+	{
+		Battle b = Fresh();
+		Unit& foe = U(b, "Snik");
+		Put(foe, 8, 5);
+		EXPECT(b.PullToward(5, 5, 2, 2, Team::Player).empty() && foe.x == 8, "out of reach");
+		b.PullToward(5, 5, 3, 2, Team::Player);
+		EXPECT(foe.x == 6, "two steps, no more");
+		Put(foe, 7, 6);
+		b.tiles[6][6].blocked = true;
+		b.PullToward(5, 5, 3, 1, Team::Player);
+		EXPECT(foe.x == 7 && foe.z == 5, "a blocked way in tries the other axis");
+	}
+	{
+		Battle b = Fresh();
+		Unit& foe = U(b, "Snik");
+		Put(foe, 6, 5);
+		b.tiles[5][5].h = 2;
+		EXPECT(b.PullToward(5, 5, 2, 1, Team::Player).empty(), "two levels up is a wall");
+		b.tiles[5][5].h = 1;
+		EXPECT(b.PullToward(5, 5, 2, 1, Team::Player).size() == 1, "one level up is a climb");
+		Put(foe, 6, 5);
+		b.tiles[5][5].h = 0;
+		b.tiles[5][6].h = 5;
+		EXPECT(b.PullToward(5, 5, 2, 1, Team::Player).size() == 1, "any drop is allowed");
+		Put(foe, 7, 5);
+		foe.st.iron = 1;
+		EXPECT(b.PullToward(5, 5, 2, 1, Team::Player).empty(), "Iron Resolve holds its ground");
+		foe.st.iron = 0;
+		foe.st.prison = 1;
+		EXPECT(b.PullToward(5, 5, 2, 1, Team::Player).empty(), "Glacial Prison holds its captive");
+	}
+	{
+		Battle b = Fresh();
+		Unit& foe = U(b, "Snik");
+		for (int x = 2; x <= 8; ++x) b.Paint(x, 5, Field::Ice, 0, 5, Team::Player);
+		Put(foe, 8, 5);
+		b.PullToward(5, 5, 3, 1, Team::Player);
+		EXPECT(foe.x == 5, "ice carries a foe to the center, where the well catches it");
+		Put(foe, 8, 5);
+		b.PullToward(5, 5, 3, 1, Team::Player, false);
+		EXPECT(foe.x == 1, "without the catch it slides across and off the far end");
+		Put(foe, 8, 5);
+		foe.sureFooted = true;
+		b.PullToward(5, 5, 3, 1, Team::Player);
+		EXPECT(foe.x == 7, "sure feet take one step");
+	}
+}
+
 static void TestLandshaper()
 {
 	// Seren sets out with the second class, on top of everything she already had
@@ -1662,6 +1732,7 @@ static void TestLandshaper()
 
 int main()
 {
+	TestPull();
 	TestLandshaper();
 	TestTraining();
 	TestRankEffects();
