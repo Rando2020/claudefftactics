@@ -997,10 +997,13 @@ static void TestBattlefield()
 	v.st.burn = 3; v.st.burnDmg = 4;
 	const int blast = b.CalcHit(spell("detonate"),m,v,2,4,0).amount;
 	EXPECT(cast("detonate").hits.size() == 1 && !v.st.burn && v.hp == 500-blast, "detonation consumes burn once");
+	EXPECT(v.x == 6, "detonation throws the target back");
+	Put(v,5,4);
 	cast("prison");
 	EXPECT(v.st.prison && b.Reachable(v).empty(), "prison roots");
 	cast("thermal");
 	EXPECT(!v.st.prison && !b.Reachable(v).empty(), "thermal breaks prison");
+	Put(v,5,4);
 	cast("prison"); b.EndTurn(v,false,false);
 	EXPECT(!v.st.prison, "root expires after victim turn");
 	EXPECT(!cast("icewall").jpEarned, "wall cannot bury unit");
@@ -1026,6 +1029,7 @@ static void TestBattlefield()
 	bool leak = false;
 	for (auto p : area) if (p.x == 6 && p.z == 6) leak = true;
 	EXPECT(!leak && !b.ValidTarget(spell("conduction"),m,5,5), "no diagonal propagation or dry casts");
+	Put(v,5,5); // the thermal shove moved them off the bank
 	EXPECT(b.Perform(m,spell("conduction"),3,4).hits.size()==2, "connected banks include caster and foe");
 }
 
@@ -1071,6 +1075,7 @@ static void TestMastery()
 	const auto sun = b.Perform(m,b.AbFor(m,"sunfall"),5,4);
 	EXPECT(sun.jpEarned==10 && sun.mpReturned==2 && m.mp==before-24,"links refund once per action");
 	EXPECT(foe.st.burn && ally.st.burn && b.tiles[4][5].field==Field::Fire && b.tiles[5][5].field==Field::None,"sunfall burns units, grass only for terrain");
+	Put(foe,5,4); Put(ally,5,5); // back where the blast found them
 	m.mp=48;
 	const auto ice=b.Perform(m,b.AbFor(m,"winterhold"),5,4);
 	EXPECT(ice.mpReturned==2 && foe.st.prison && ally.st.prison && b.tiles[4][5].field==Field::None && b.tiles[5][5].field==Field::Ice,"winterhold roots and extinguishes");
@@ -1660,8 +1665,208 @@ static void TestLandshaper()
 	}
 }
 
+static void TestFirePush()
+{
+	// a blast throws everyone outward, allies included; the unit in the middle flies away from the caster
+	{
+		Battle b = FlatBoard();
+		Unit& m = U(b, "Seren");
+		Unit& mid = U(b, "Snik");
+		Unit& side = U(b, "Grub");
+		Unit& ally = U(b, "Aldric");
+		Put(m, 1, 5); Put(mid, 5, 5); Put(side, 5, 6); Put(ally, 4, 5);
+		for (Unit* u : {&mid, &side, &ally}) u->hp = u->hpMax = 500;
+		const ActionResult r = b.Perform(m, b.AbFor(m, "fireball"), 5, 5);
+		EXPECT(mid.x == 6 && mid.z == 5, "the unit at the centre is thrown away from the caster");
+		EXPECT(side.x == 5 && side.z == 7, "a unit beside the centre is thrown outward");
+		EXPECT(ally.x == 3 && ally.z == 5, "a blast throws allies too");
+		EXPECT(r.shoves.size() == 3 && r.pushed.size() == 3, "each shove is reported");
+		EXPECT(b.FieldAt(5, 5) == Field::Fire, "the ground still burns");
+	}
+	// a corner has two ways out: along the cast first, the other when that is blocked
+	{
+		Battle b = FlatBoard();
+		Unit& m = U(b, "Seren");
+		Unit& g = U(b, "Snik");
+		Put(m, 1, 5); Put(g, 6, 6);
+		g.hp = g.hpMax = 500;
+		m.mp = m.mpMax = 200;
+		b.Perform(m, b.AbFor(m, "fireball"), 5, 5);
+		EXPECT(g.x == 7 && g.z == 6, "a corner unit goes along the cast");
+		Put(g, 6, 6);
+		b.tiles[6][7].blocked = true;
+		b.Perform(m, b.AbFor(m, "fireball"), 5, 5);
+		EXPECT(g.x == 6 && g.z == 7, "a blocked corner unit goes the other way out");
+	}
+	// ice slides, and what holds a unit still
+	{
+		Battle b = FlatBoard();
+		Unit& m = U(b, "Seren");
+		Unit& g = U(b, "Snik");
+		Put(m, 1, 5); Put(g, 3, 5);
+		g.hp = g.hpMax = 500;
+		m.mp = m.mpMax = 300;
+		m.job.learned["cinder"] = 1;
+		for (int x = 4; x <= 6; ++x) b.Paint(x, 5, Field::Ice, LASTING, 0, m.team);
+		const Resolved ember = b.AbFor(m, "cinder");
+		const ActionResult r = b.Perform(m, ember, 3, 5);
+		EXPECT(g.x == 7 && r.shoves.size() == 1 && r.shoves[0].path.size() == 4, "a fire shove onto ice becomes a slide");
+		Put(g, 3, 5); g.st.iron = 3;
+		b.Perform(m, ember, 3, 5);
+		EXPECT(g.x == 3, "Iron Resolve holds against fire");
+		g.st.iron = 0; g.st.prison = 1;
+		b.Perform(m, ember, 3, 5);
+		EXPECT(g.x == 3, "Glacial Prison holds against fire");
+		g.st.prison = 0; b.tiles[5][4].h = b.tiles[5][3].h + 2;
+		b.Perform(m, ember, 3, 5);
+		EXPECT(g.x == 3, "a cliff stops the shove");
+	}
+	// a ring around the caster leaves the caster in place, and frost doesn't push
+	{
+		Battle b = FlatBoard();
+		Unit& m = U(b, "Seren");
+		Unit& g = U(b, "Snik");
+		Put(m, 5, 5); Put(g, 5, 4);
+		g.hp = g.hpMax = 500;
+		m.mp = m.mpMax = 200;
+		m.job.learned["flare"] = 1;
+		b.Perform(m, b.AbFor(m, "flare"), 5, 5);
+		EXPECT(g.x == 5 && g.z == 3 && m.x == 5 && m.z == 5, "Flare Ring throws neighbours outward");
+		b.Perform(m, b.AbFor(m, "frost"), 5, 3);
+		EXPECT(g.z == 3, "frost does not shove");
+	}
+}
+
+static void TestThunder()
+{
+	// dry: less Move through the target's next turn
+	{
+		Battle b = FlatBoard();
+		Unit& m = U(b, "Seren");
+		Unit& g = U(b, "Snik");
+		Put(m, 1, 5); Put(g, 4, 5);
+		g.hp = g.hpMax = 500;
+		m.mp = m.mpMax = 200;
+		const size_t before = b.Reachable(g).size();
+		const ActionResult r = b.Perform(m, b.AbFor(m, "chain"), 4, 5);
+		EXPECT(g.st.numb == 1 && !g.st.paralyzed && r.numbed == std::vector<int>({g.id}), "dry thunder numbs");
+		EXPECT(Battle::EffMove(g) == g.move - NUMB_MOVE && b.Reachable(g).size() < before, "numb units reach less");
+		b.EndTurn(m, false, true);
+		EXPECT(g.st.numb == 1, "another unit's turn does not use it up");
+		b.EndTurn(g, true, true);
+		EXPECT(!g.st.numb && Battle::EffMove(g) == g.move, "gone after one turn");
+		Unit slowpoke = g;
+		slowpoke.move = 2; slowpoke.st.numb = 1;
+		EXPECT(Battle::EffMove(slowpoke) == 1, "always one step left");
+		slowpoke.move = 0;
+		EXPECT(Battle::EffMove(slowpoke) == 0, "never adds Move");
+	}
+	// wet: the next turn is lost, then one free turn of immunity
+	{
+		Battle b = FlatBoard();
+		Unit& m = U(b, "Seren");
+		Unit& g = U(b, "Snik");
+		Put(m, 1, 5); Put(g, 4, 5);
+		g.hp = g.hpMax = 500;
+		m.mp = m.mpMax = 200;
+		b.Paint(4, 5, Field::Wet, LASTING, 0, m.team);
+		const Resolved bolt = b.AbFor(m, "chain");
+		const ActionResult r = b.Perform(m, bolt, 4, 5);
+		EXPECT(g.st.paralyzed == 1 && !g.st.numb && r.paralyzed == std::vector<int>({g.id}), "thunder on wet ground paralyzes");
+		EXPECT(b.Reachable(g).empty(), "paralyzed units can't move");
+		b.MoveUnit(g, {{5, 5}});
+		EXPECT(g.x == 4, "a forced move is refused");
+		const AIPlan plan = b.PlanAI(g.id);
+		EXPECT(!plan.move && !plan.act, "the AI knows it can't do anything");
+		const int hp = m.hp;
+		Put(m, 5, 5);
+		EXPECT(b.Perform(g, b.AbFor(g, "attack"), 5, 5).hits.empty() && m.hp == hp, "paralyzed units can't act");
+		Put(m, 1, 5);
+		b.EndTurn(g, false, false);
+		EXPECT(!g.st.paralyzed && g.st.steady, "one turn only");
+		b.Perform(m, bolt, 4, 5);
+		EXPECT(!g.st.paralyzed && g.st.numb, "no paralysis twice in a row, only numb");
+		b.EndTurn(g, true, true);
+		b.Perform(m, bolt, 4, 5);
+		EXPECT(g.st.paralyzed == 1, "open to it again after a free turn");
+	}
+	// frozen water doesn't conduct; Storm Beacon counts as thunder; cures work
+	{
+		Battle b = FlatBoard();
+		Unit& m = U(b, "Seren");
+		Unit& g = U(b, "Snik");
+		Put(m, 1, 5); Put(g, 4, 5);
+		g.hp = g.hpMax = 500;
+		m.mp = m.mpMax = 200;
+		b.tiles[5][4].water = true;
+		b.tiles[5][4].field = Field::Ice;
+		EXPECT(!b.WouldParalyze(g), "ice over water doesn't conduct");
+		b.tiles[5][4].water = false;
+		b.tiles[5][4].field = Field::Wet;
+		b.tiles[5][4].fieldTurns = LASTING;
+		b.tiles[5][4].beacon = 1;
+		b.tiles[5][4].boltPower = 10;
+		b.EndTurn(m, false, false);
+		EXPECT(g.st.paralyzed == 1, "a Storm Beacon paralyzes on wet ground");
+		Unit& healer = U(b, "Lys");
+		Unit& ally = U(b, "Aldric");
+		EXPECT(healer.cls == "cleric", "found the healer");
+		Put(healer, 1, 8); Put(ally, 2, 8);
+		ally.st.numb = ally.st.paralyzed = 1;
+		healer.job.learned["purify"] = 1;
+		b.Perform(healer, b.AbFor(healer, "purify"), 2, 8);
+		EXPECT(!ally.st.numb && !ally.st.paralyzed, "Purify clears thunder");
+	}
+}
+
+static void TestAIElementForces()
+{
+	// a shove into standing fire is worth more than the same hit without it
+	{
+		Battle b = FlatBoard();
+		Unit& foe = U(b, "Snik");
+		Unit& hero = U(b, "Aldric");
+		for (Unit& u : b.units) if (u.id != foe.id && u.id != hero.id) u.alive = false;
+		Put(foe, 1, 5); Put(hero, 4, 5);
+		foe.move = 0;
+		hero.hp = hero.hpMax = 500;
+		foe.spells = {"cinder"};
+		foe.job.learned["cinder"] = 1;
+		foe.mp = foe.mpMax = 100;
+		foe.ma = 10;
+		const float plain = b.PlanAI(foe.id).value;
+		b.Paint(5, 5, Field::Fire, LASTING, 9, foe.team);
+		const AIPlan plan = b.PlanAI(foe.id);
+		EXPECT(plan.act && plan.abilityId == "cinder" && plan.value > plain, "the AI values a shove into fire");
+		EXPECT(hero.x == 4 && hero.z == 5, "planning leaves everyone where they stood");
+	}
+	// lightning on a wet target is worth more than on a dry one
+	{
+		Battle b = FlatBoard();
+		Unit& foe = U(b, "Snik");
+		Unit& hero = U(b, "Aldric");
+		for (Unit& u : b.units) if (u.id != foe.id && u.id != hero.id) u.alive = false;
+		Put(foe, 1, 5); Put(hero, 4, 5);
+		foe.move = 0;
+		hero.hp = hero.hpMax = 500;
+		foe.spells = {"fulgur"};
+		foe.job.learned["fulgur"] = 1;
+		foe.mp = foe.mpMax = 100;
+		foe.ma = 10;
+		const float dry = b.PlanAI(foe.id).value;
+		b.Paint(4, 5, Field::Wet, LASTING, 0, foe.team);
+		const float wet = b.PlanAI(foe.id).value;
+		EXPECT(wet > dry, "the AI prefers a wet target");
+		hero.st.steady = 1;
+		EXPECT(b.PlanAI(foe.id).value < wet, "but not one that just recovered");
+	}
+}
+
 int main()
 {
+	TestFirePush();
+	TestThunder();
+	TestAIElementForces();
 	TestLandshaper();
 	TestTraining();
 	TestRankEffects();

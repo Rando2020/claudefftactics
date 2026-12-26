@@ -800,12 +800,13 @@ std::map<int, ReachNode> Battle::Seen(const Unit& u) const
 	static const int DIRS[4][2] = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
 	std::map<int, ReachNode> seen;
 	seen[Key(u.x, u.z)] = {u.x, u.z, 0, -1, 0, -1};
-	if (u.st.prison) return seen;
+	if (u.st.prison || u.st.paralyzed) return seen;
+	const int reach = EffMove(u);
 	std::vector<int> queue{Key(u.x, u.z)};
 	for (size_t qi = 0; qi < queue.size(); ++qi)
 	{
 		const ReachNode cur = seen[queue[qi]];
-		if (cur.d >= u.move) continue;
+		if (cur.d >= reach) continue;
 		for (const auto& dir : DIRS)
 		{
 			const int nx = cur.x + dir[0], nz = cur.z + dir[1];
@@ -829,7 +830,7 @@ std::map<int, ReachNode> Battle::Seen(const Unit& u) const
 
 			const int k = Key(ex, ez);
 			const int distance = cur.d + (t->rubble ? 2 : 1);
-			if (distance > u.move) continue;
+			if (distance > reach) continue;
 			const ReachNode next{ex, ez, distance, Key(cur.x, cur.z), fire, entry};
 			auto it = seen.find(k);
 			if (it == seen.end() || next.d < it->second.d) { seen[k] = next; queue.push_back(k); }
@@ -881,7 +882,7 @@ std::vector<Step> Battle::PathTo(const Unit& u, int x, int z) const
 MoveResult Battle::MoveUnit(Unit& u, const std::vector<Step>& path)
 {
 	MoveResult r;
-	if (u.st.prison) return r;
+	if (u.st.prison || u.st.paralyzed) return r;
 	int firePower = 0;
 	for (const Step& s : path)
 	{
@@ -913,6 +914,84 @@ MoveResult Battle::MoveUnit(Unit& u, const std::vector<Step>& path)
 		if (u.hp <= 0) { u.alive = false; r.died = true; }
 	}
 	return r;
+}
+
+// ------------------------------------------------------------------ element forces
+bool Battle::PushesByFire(const Resolved& ab)
+{
+	return ab.id == "bomb" || ElementFX(ab.id) == "fireball";
+}
+
+bool Battle::Pushes(const Resolved& ab)
+{
+	return PushesByFire(ab) || ab.id == "bash" || ab.id == "rush" || ab.id == "gale" || ab.id == "earthbreaker" ||
+		(ab.id == "shockwave" && ab.lv >= 2);
+}
+
+std::vector<Shove> Battle::Push(const Resolved& ab, const Unit& caster, int tx, int tz, const std::vector<int>& struck)
+{
+	std::vector<Shove> out;
+	if (!Pushes(ab)) return out;
+	const bool fire = PushesByFire(ab);
+	const bool blast = fire && ab.aoe > 0;
+	std::vector<int> order;
+	for (int id : struck)
+	{
+		const Unit& u = units[id];
+		if (!u.alive || u.id == caster.id || u.st.iron || u.st.prison) continue;
+		if (!fire && u.team == caster.team) continue;
+		order.push_back(id);
+	}
+	// The farthest goes first so a row can shift without overlapping.
+	const int fromX = blast ? tx : caster.x, fromZ = blast ? tz : caster.z;
+	std::stable_sort(order.begin(), order.end(), [&](int a, int b) {
+		return Manh(units[a].x, units[a].z, fromX, fromZ) > Manh(units[b].x, units[b].z, fromX, fromZ);
+	});
+	for (int id : order)
+	{
+		Unit& u = units[id];
+		std::vector<Step> ways; // directions to try, best first
+		if (!fire) ways.push_back({Sign(tx - caster.x), Sign(tz - caster.z)});
+		else
+		{
+			int vx = u.x - fromX, vz = u.z - fromZ;
+			if (!vx && !vz) { vx = u.x - caster.x; vz = u.z - caster.z; } // the middle of the blast
+			const Step alongX{Sign(vx), 0}, alongZ{0, Sign(vz)};
+			if (std::abs(vx) != std::abs(vz)) ways.push_back(std::abs(vx) > std::abs(vz) ? alongX : alongZ);
+			else if (std::abs(tx - caster.x) >= std::abs(tz - caster.z)) ways = {alongX, alongZ};
+			else ways = {alongZ, alongX};
+		}
+		Shove shove;
+		shove.unit = u.id;
+		shove.from = {u.x, u.z};
+		for (const Step& way : ways)
+		{
+			if (!way.x && !way.z) continue;
+			for (int step = ab.id == "gale" ? ab.lv : 1; step > 0; --step)
+			{
+				const int x = u.x + way.x, z = u.z + way.z;
+				const Tile* dest = TileAt(x, z);
+				if (!dest || dest->blocked || UnitAt(x, z) || std::abs(dest->h - tiles[u.z][u.x].h) > 1) break;
+				u.x = x; u.z = z;
+				shove.path.push_back({x, z});
+				const std::vector<Step> slide = SlideFrom(u, x, z, way.x, way.z);
+				if (slide.empty()) continue;
+				shove.path.insert(shove.path.end(), slide.begin(), slide.end());
+				u.x = slide.back().x; u.z = slide.back().z;
+				break; // the ice decides where it ends
+			}
+			if (!shove.path.empty()) break;
+		}
+		if (!shove.path.empty()) out.push_back(shove);
+	}
+	return out;
+}
+
+bool Battle::Shock(Unit& u)
+{
+	if (WouldParalyze(u)) { u.st.paralyzed = 1; u.st.numb = 0; return true; }
+	if (!u.st.paralyzed) u.st.numb = 1;
+	return false;
 }
 
 // ------------------------------------------------------------------ splat terrain
@@ -1756,7 +1835,7 @@ ActionResult Battle::Perform(Unit& caster, const Resolved& ab, int tx, int tz)
 {
 	ActionResult res;
 	if (!ab.lv || ab.lv > SpellLv(caster, ab.id) || ab.mp > caster.mp) return res;
-	if (!caster.alive || !ReadyFocus(caster,ab.id)) return res;
+	if (!caster.alive || caster.st.paralyzed || !ReadyFocus(caster,ab.id)) return res;
 	if ((Archery(ab.id) || ElementFX(ab.id)!=ab.id || Battlefield(ab.id) || Ultimate(ab.id) || ab.id=="guard" || ab.leap) && !ValidTarget(ab,caster,tx,tz)) return res;
 	FaceToward(caster, tx, tz);
 	res.hits = Resolve(ab, caster, tx, tz);
@@ -1811,7 +1890,7 @@ ActionResult Battle::Perform(Unit& caster, const Resolved& ab, int tx, int tz)
 				? std::max(std::abs(tx-ally.x),std::abs(tz-ally.z))<=1
 				: Manh(tx,tz,ally.x,ally.z)<=1))
 			{
-				if (id=="fireball") ally.st.burn=ally.st.burnDmg=ally.st.slow=ally.st.prison=0;
+				if (id=="fireball") { ally.st.burn=ally.st.burnDmg=0; ally.st.Unbind(); }
 				else ally.st.barrier=std::max(ally.st.barrier,12);
 			}
 		res.hits.erase(std::remove_if(res.hits.begin(),res.hits.end(),[&](const Hit& h){
@@ -1877,17 +1956,17 @@ ActionResult Battle::Perform(Unit& caster, const Resolved& ab, int tx, int tz)
 		if (h.heal)
 		{
 			if (id=="rebirth") { u.alive=true; u.ct=0; u.st=Status{}; }
-			if (u.team==caster.team && (u.hp<u.hpMax || u.st.burn || u.st.prison || u.st.slow || u.st.broken)) earned=true;
+			if (u.team==caster.team && (u.hp<u.hpMax || u.st.burn || u.st.prison || u.st.slow || u.st.numb || u.st.paralyzed || u.st.broken)) earned=true;
 			if (id=="sunthread")
 			{
 				u.st.barrier=std::max(u.st.barrier,(u.st.burn || fireReaction) ? 8 : 4);
 				u.st.burn=u.st.burnDmg=0;
 			}
 			if (id=="seraph") u.st.protect=3;
-			if (id=="purify" || id=="seraph") u.st.broken=u.st.charged=u.st.burn=u.st.burnDmg=u.st.slow=u.st.prison=0;
-			if (ab.id == "daybreak") u.st.burn = u.st.burnDmg = u.st.slow = u.st.prison = 0;
+			if (id=="purify" || id=="seraph") { u.st.broken=u.st.charged=u.st.burn=u.st.burnDmg=0; u.st.Unbind(); }
+			if (ab.id == "daybreak") { u.st.burn = u.st.burnDmg = 0; u.st.Unbind(); }
 			if (ab.id == "renewal" && u.team == caster.team && Concord(caster,"renewal"))
-				u.st.slow = u.st.prison = 0;
+				u.st.Unbind();
 			u.hp = std::min(u.hpMax, u.hp + h.amount);
 			if (ab.regen > 0) { u.st.regen = ab.regen; u.st.regenAmt = RoundI(caster.ma * .5f); }
 			continue;
@@ -1961,6 +2040,7 @@ ActionResult Battle::Perform(Unit& caster, const Resolved& ab, int tx, int tz)
 			u.st.slow = ab.slow;
 			res.slowed.push_back(u.id);
 		}
+		if (ElementFX(id)=="chain") (Shock(u) ? res.paralyzed : res.numbed).push_back(u.id);
 	}
 	if (id=="split" || id=="earthbreaker" || id=="shockwave")
 	{
@@ -1979,35 +2059,18 @@ ActionResult Battle::Perform(Unit& caster, const Resolved& ab, int tx, int tz)
 			{ res.fields.push_back(change); res.combo="firestorm"; }
 		}
 	}
-	if (id=="bash" || id=="rush" || id=="gale" || ab.id=="earthbreaker" || (ab.id=="shockwave" && ab.lv>=2))
+	if (Pushes(ab))
 	{
-		// Push the farthest first so a row can shift without overlapping.
-		for (auto it=res.hits.rbegin(); it!=res.hits.rend(); ++it)
+		std::vector<int> struck;
+		for (const Hit& h : res.hits)
 		{
-			Unit& foe = units[it->unit];
-			if (it->miss || !foe.alive || foe.team==caster.team || foe.st.iron) continue;
-			if (id!="gale" && Concord(caster,"chain")) foe.st.slow=std::max(foe.st.slow,2);
-			const int dx=Sign(tx-caster.x), dz=Sign(tz-caster.z);
-			Shove shove;
-			shove.unit=foe.id;
-			shove.from={foe.x,foe.z};
-			for (int step=id=="gale" ? ab.lv : 1; step>0; --step)
-			{
-				const int x=foe.x+dx, z=foe.z+dz;
-				const Tile* dest=TileAt(x,z);
-				if (!dest || dest->blocked || UnitAt(x,z) || foe.st.prison || std::abs(dest->h-tiles[foe.z][foe.x].h)>1) break;
-				foe.x=x; foe.z=z;
-				shove.path.push_back({x,z});
-				const auto slide=SlideFrom(foe,x,z,dx,dz);
-				if (slide.empty()) continue;
-				shove.path.insert(shove.path.end(),slide.begin(),slide.end());
-				foe.x=slide.back().x; foe.z=slide.back().z;
-				break; // the ice decides where it ends
-			}
-			if (shove.path.empty()) continue;
-			res.pushed.push_back(foe.id);
-			res.shoves.push_back(shove);
+			Unit& u = units[h.unit];
+			if (h.miss || !u.alive) continue;
+			struck.push_back(u.id);
+			if (!PushesByFire(ab) && id!="gale" && u.team!=caster.team && !u.st.iron && Concord(caster,"chain")) u.st.slow=std::max(u.st.slow,2);
 		}
+		res.shoves = Push(ab, caster, tx, tz, struck);
+		for (const Shove& s : res.shoves) res.pushed.push_back(s.unit);
 	}
 	if (paints)
 	{
@@ -2174,6 +2237,9 @@ std::vector<Hit> Battle::EndTurn(Unit& u, bool moved, bool acted)
 	u.ct = std::min(u.ct, 60.f);
 	AgeFields(u.id);
 	if (u.st.prison) --u.st.prison;
+	if (u.st.numb) --u.st.numb;
+	if (u.st.steady) --u.st.steady;
+	if (u.st.paralyzed) { --u.st.paralyzed; u.st.steady = 1; } // one free turn before it can happen again
 	std::vector<Hit> bolts;
 	for (int z = 0; z < D; ++z)
 		for (int x = 0; x < W; ++x)
@@ -2190,6 +2256,7 @@ std::vector<Hit> Battle::EndTurn(Unit& u, bool moved, bool acted)
 				if (victim->st.protect) h.amount = std::max(1,RoundI(h.amount * .6f));
 				victim->hp = std::max(0,victim->hp - h.amount);
 				victim->alive = victim->hp > 0;
+				if (victim->alive) Shock(*victim);
 				bolts.push_back(h);
 			}
 			t.boltPower = 0;
@@ -2237,6 +2304,7 @@ AIPlan Battle::PlanAI(int unitIdx)
 {
 	Unit& u = units[unitIdx];
 	AIPlan plan;
+	if (u.st.paralyzed) return plan;
 	struct Spot { int x, z, d, fire; };
 	std::vector<Spot> spots{{u.x, u.z, 0, 0}};
 	const std::map<int, ReachNode> seen = Seen(u);
@@ -2250,6 +2318,14 @@ AIPlan Battle::PlanAI(int unitIdx)
 		if (t.field == Field::Holy && t.fieldTeam == u.team) v += 2.f + std::min(t.fieldPower, u.hpMax - u.hp) * .5f;
 		if (s.fire > 0 && t.field != Field::Fire) v -= 3.f;
 		return v;
+	};
+
+	// what a tile is worth to whoever stands on it, for judging where a shove leaves them
+	auto footing = [this](const Unit& o, int x, int z) {
+		const Tile& t = tiles[z][x];
+		if (t.field == Field::Fire && !o.fireproof) return -1.f * static_cast<float>(t.fieldPower);
+		if (t.field == Field::Holy && t.fieldTeam == o.team) return static_cast<float>(std::min(t.fieldPower, o.hpMax - o.hp));
+		return 0.f;
 	};
 
 	std::vector<Resolved> options{AbFor(u, "attack")};
@@ -2285,7 +2361,7 @@ AIPlan Battle::PlanAI(int unitIdx)
 					if (ally.alive && ally.team==u.team && ally.id!=u.id &&
 						Manh(u.x,u.z,ally.x,ally.z)<=std::max(1,ab.aoe))
 						for (const Unit& foe : units)
-							if (foe.alive && foe.team!=u.team && Manh(ally.x,ally.z,foe.x,foe.z)<=foe.move+1)
+							if (foe.alive && foe.team!=u.team && !foe.st.paralyzed && Manh(ally.x,ally.z,foe.x,foe.z)<=EffMove(foe)+1)
 								threatened=true;
 				if (!threatened) continue;
 			}
@@ -2312,11 +2388,16 @@ AIPlan Battle::PlanAI(int unitIdx)
 				}
 				if (aff.empty() && land <= 0.f) continue;
 				float v = land;
+				const bool pushes = Pushes(ab), thunder = ElementFX(ab.id) == "chain";
+				std::vector<int> standing; // who is still up to be shoved
 				for (size_t i = 0; i < aff.size(); ++i)
 				{
 					const Unit& xu = units[aff[i]];
 					const Calc r = CalcHit(ab, u, xu, s.x, s.z, static_cast<int>(i));
 					const float same = xu.team == u.team ? 1.f : -1.f;
+					if (pushes && r.amount < xu.hp) standing.push_back(xu.id);
+					if (thunder && xu.id != u.id && r.amount < xu.hp && !xu.st.paralyzed)
+						v -= same * (WouldParalyze(xu) ? 14.f : xu.st.numb ? 0.f : 4.f);
 					if (ab.id=="rebirth") v+=60.f;
 					else if (r.buff) v += same * (xu.st.protect > 0 ? 1.f : 9.f);
 					else if (r.heal) v += same * static_cast<float>(std::min(r.amount, xu.hpMax - xu.hp));
@@ -2324,6 +2405,17 @@ AIPlan Battle::PlanAI(int unitIdx)
 						v += r.amount * r.hit / 100.f + (r.amount >= xu.hp ? 25.f : 0.f) + (ab.burn > 0 && xu.st.burn <= 0 ? 5.f : 0.f) +
 							 (ab.slow > 0 && xu.st.slow <= 0 ? 8.f : 0.f);
 					else v -= r.amount * 1.6f;
+				}
+				if (!standing.empty())
+				{
+					const std::vector<Shove> shoves = Push(ab, u, t.x, t.z, standing);
+					for (const Shove& shove : shoves)
+					{
+						const Unit& moved = units[shove.unit];
+						const float change = footing(moved, moved.x, moved.z) - footing(moved, shove.from.x, shove.from.z);
+						v += moved.team == u.team ? change : -change;
+					}
+					for (const Shove& shove : shoves) { units[shove.unit].x = shove.from.x; units[shove.unit].z = shove.from.z; }
 				}
 				// At rank I use the free strike unless there is an infusion to spend.
 				if (ab.id=="runeblade" && ab.lv==1 && !ab.burn && !ab.slow) continue;
