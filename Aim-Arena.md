@@ -45,8 +45,7 @@ g++ -std=c++17 -O2 -Wall -Wextra -Wshadow -o aimtests Tests/SFTrajectoryTests.cp
 
 ## Target ring shader
 
-`SFMaterials::AimRing()` builds it in code, in memory. Nothing is saved, so a packaged build has no ring until
-`/Game/Splatfall/Materials/M_AoETargetRing` is approved and saved. To make it by hand: Surface, Translucent, Unlit,
+The editor builds it in code and saves `/Game/Splatfall/Materials/M_AoETargetRing` if it is missing. To make it by hand: Surface, Translucent, Unlit,
 *Used with Instanced Static Meshes* on. Add a Custom node, output type CMOT Float 4, and paste `AimRingHLSL` from
 `Source/Splatfall/SFSplatComponent.cpp`.
 
@@ -64,7 +63,7 @@ g++ -std=c++17 -O2 -Wall -Wextra -Wshadow -o aimtests Tests/SFTrajectoryTests.cp
 
 Output: mask RGB, divide by EyeAdaptation, into Emissive Color. Mask A into Opacity.
 
-## Milestone 1 assets: dry run, nothing created yet
+## Milestone 1 assets
 
 | Asset | Made from |
 |---|---|
@@ -73,7 +72,7 @@ Output: mask RGB, divide by EyeAdaptation, into Emissive Color. Mask A into Opac
 | `/Game/Audio/Aim/MS_SpellAim_Tick` | New MetaSound Source, spec below |
 | `/Game/Audio/Aim/MS_TacticalPause_Loop` | New MetaSound Source, spec below |
 
-No existing asset changes.
+The arena plugs the last three in by itself. Ziah approved all four on 2026-12-26.
 
 ### NS_SpellTrajectory_Arc
 

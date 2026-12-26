@@ -369,6 +369,8 @@ static TWeakObjectPtr<UMaterialInterface> CachedTile;
 static const TCHAR* GlowPackage = TEXT("/Game/Splatfall/Materials/M_TileHighlight2");
 static const TCHAR* GlowObject = TEXT("/Game/Splatfall/Materials/M_TileHighlight2.M_TileHighlight2");
 static TWeakObjectPtr<UMaterialInterface> CachedGlow;
+static const TCHAR* AimRingPackage = TEXT("/Game/Splatfall/Materials/M_AoETargetRing");
+static const TCHAR* AimRingObject = TEXT("/Game/Splatfall/Materials/M_AoETargetRing.M_AoETargetRing");
 static const TCHAR* FieldPackage = TEXT("/Game/Splatfall/Materials/M_TileField7");
 static const TCHAR* FieldObject = TEXT("/Game/Splatfall/Materials/M_TileField7.M_TileField7");
 static TWeakObjectPtr<UMaterialInterface> CachedField;
@@ -1476,9 +1478,8 @@ UMaterialInterface* AimRing()
 {
 	static TWeakObjectPtr<UMaterialInterface> CachedAimRing;
 	if (CachedAimRing.IsValid()) return CachedAimRing.Get();
-	UMaterialInterface* M = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Splatfall/Materials/M_AoETargetRing.M_AoETargetRing"), nullptr, LOAD_NoWarn | LOAD_Quiet);
+	UMaterialInterface* M = LoadObject<UMaterialInterface>(nullptr, AimRingObject, nullptr, LOAD_NoWarn | LOAD_Quiet);
 #if WITH_EDITOR
-	// Built in memory until the saved asset is approved, so a packaged build has no ring yet.
 	if (!M) M = BuildAimRing(GetTransientPackage(), TEXT("M_AoETargetRing_Transient"), RF_Transient);
 #endif
 	CachedAimRing = M;
@@ -1759,6 +1760,13 @@ void EnsureAssets()
 		UPackage* Pkg = CreatePackage(GlowPackage);
 		Pkg->FullyLoad();
 		UMaterial* M = BuildHighlight(Pkg, TEXT("M_TileHighlight2"), RF_Public | RF_Standalone);
+		SaveAsset(Pkg, M);
+	}
+	if (!LoadObject<UMaterialInterface>(nullptr, AimRingObject, nullptr, LOAD_NoWarn | LOAD_Quiet))
+	{
+		UPackage* Pkg = CreatePackage(AimRingPackage);
+		Pkg->FullyLoad();
+		UMaterial* M = BuildAimRing(Pkg, TEXT("M_AoETargetRing"), RF_Public | RF_Standalone);
 		SaveAsset(Pkg, M);
 	}
 	if (!LoadObject<UMaterialInterface>(nullptr, FieldObject, nullptr, LOAD_NoWarn | LOAD_Quiet))

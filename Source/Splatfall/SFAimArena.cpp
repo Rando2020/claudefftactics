@@ -18,7 +18,9 @@
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
+#include "NiagaraSystem.h"
 #include "SFCameraPawn.h"
+#include "Sound/SoundBase.h"
 #include "SpellFXComponent.h"
 #include "Splatfall.h"
 #include "TacticalTimeComponent.h"
@@ -113,6 +115,11 @@ void ASFAimArena::BeginPlay()
 		B.Radius = 45.f;
 		Bodies.Add(B);
 	}
+
+	// The shared aiming effects, unless this arena was given its own.
+	if (!FX->ArcEffect) FX->ArcEffect = LoadObject<UNiagaraSystem>(nullptr, TEXT("/Game/VFX/Aim/NS_SpellTrajectory_Arc.NS_SpellTrajectory_Arc"), nullptr, LOAD_NoWarn | LOAD_Quiet);
+	if (!FX->AimTickSound) FX->AimTickSound = LoadObject<USoundBase>(nullptr, TEXT("/Game/Audio/Aim/MS_SpellAim_Tick.MS_SpellAim_Tick"), nullptr, LOAD_NoWarn | LOAD_Quiet);
+	if (!FX->PauseLoopSound) FX->PauseLoopSound = LoadObject<USoundBase>(nullptr, TEXT("/Game/Audio/Aim/MS_TacticalPause_Loop.MS_TacticalPause_Loop"), nullptr, LOAD_NoWarn | LOAD_Quiet);
 
 	Aim->SetBoard(Board);
 	Aim->SetBodies(Bodies);
@@ -266,6 +273,7 @@ void ASFAimArena::TestStep()
 	}
 	if (TestCase >= Total)
 	{
+		UE_LOG(LogSplatfall, Display, TEXT("AimTest assets: arc %d, aim tick %d, pause loop %d"), FX->ArcEffect != nullptr, FX->AimTickSound != nullptr, FX->PauseLoopSound != nullptr);
 		UE_LOG(LogSplatfall, Display, TEXT("AimTest done: %d passed, %d failed"), Passed, Failed);
 		bTesting = false;
 		FPlatformMisc::RequestExit(false);
