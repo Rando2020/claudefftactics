@@ -159,6 +159,8 @@ private:
 	float Melee(const FSFFxCast& C, TFunction<void(int32)> Land);
 
 	TArray<TWeakObjectPtr<UNiagaraComponent>> SpellPool;
+	void CastOverlay(float T,const FSFFxCast& C,const FLinearColor& GlyphCol,float Dur);
+	void HolyMeshes(const FSFFxCast& C,float Size);
 	void SpellBurst(const FString& Package, FVector3f Contact, float Size);
 	AActor* Owner = nullptr;
 	USFSplatComponent* Splats = nullptr;

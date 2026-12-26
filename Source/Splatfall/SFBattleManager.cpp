@@ -1655,7 +1655,7 @@ void ASFBattleManager::FieldBurst(int32 X, int32 Z, int32 Layer, bool bSteam)
 {
 	if (Layer == 0 || bSteam) RidgeBurst(X,Z,bSteam);
 	// Flame and frost use mesh terrain, with steam handled by RidgeBurst.
-	if (!Splats || Layer != 2 || bSteam) return;
+	if (SpellFX.UsesSystems() || !Splats || Layer != 2 || bSteam) return;
 	const FVector3f C(TileTop(X, Z) / 100.f);
 	const float Tm = TileSize / 100.f;
 	for (int32 i = 0; i < 10; ++i)
@@ -1797,7 +1797,7 @@ void ASFBattleManager::RebuildFieldInstances()
 
 void ASFBattleManager::EmitFieldSplats(int32 Layer, int32 X, int32 Z, float Str, float Dt)
 {
-	if (!Splats || Layer != 2) return;
+	if (SpellFX.UsesSystems() || !Splats || Layer != 2) return;
 	const FVector3f C(TileTop(X, Z) / 100.f);
 	const float Tm = TileSize / 100.f;
 	auto Chance = [Dt, Str](float PerSecond) { return FMath::FRand() < PerSecond * Dt * Str; };
