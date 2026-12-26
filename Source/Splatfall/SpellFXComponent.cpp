@@ -131,6 +131,11 @@ void USpellFXComponent::HandleAimed(const FSpellImpact& Impact, float PathLength
 		if (IsValid(Arc))
 		{
 			ApplyToEffect(Arc);
+			if (Impact.End == ESpellPathEnd::Lost)
+			{
+				Arc->SetVariableLinearColor(TEXT("User.PrimaryColor"), Followed->MissColor);
+				Arc->SetVariableLinearColor(TEXT("User.SecondaryColor"), Followed->MissColor);
+			}
 			UNiagaraDataInterfaceArrayFunctionLibrary::SetNiagaraArrayPosition(Arc, TEXT("User.PathPoints"), Followed->GetPathPoints());
 			Arc->Activate(true);
 			Followed->ShowDots(false);

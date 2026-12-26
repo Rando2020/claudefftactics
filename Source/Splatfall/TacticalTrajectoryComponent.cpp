@@ -123,6 +123,7 @@ void UTacticalTrajectoryComponent::Clear()
 	Impact = FSpellImpact();
 	bArcShown = false;
 	if (IsValid(Dots)) Dots->ClearInstances();
+	if (IsValid(Markers)) Markers->ClearInstances();
 	if (IsValid(Ring)) Ring->ClearInstances();
 	if (IsValid(Spline)) Spline->ClearSplinePoints(true);
 	if (IsValid(Projectile)) Projectile->SetVisibility(false);
@@ -160,7 +161,7 @@ bool UTacticalTrajectoryComponent::Launch()
 // ------------------------------------------------------------------ drawing
 bool UTacticalTrajectoryComponent::EnsureVisuals()
 {
-	if (IsValid(Dots) && IsValid(Ring) && IsValid(Spline) && IsValid(Projectile)) return true;
+	if (IsValid(Dots) && IsValid(Markers) && IsValid(Ring) && IsValid(Spline) && IsValid(Projectile)) return true;
 	AActor* Holder = GetOwner();
 	if (!IsValid(Holder) || !IsValid(GetWorld()) || !SphereMesh || !PlaneMesh) return false;
 
@@ -184,6 +185,8 @@ bool UTacticalTrajectoryComponent::EnsureVisuals()
 	};
 	Dots = NewObject<UInstancedStaticMeshComponent>(Holder);
 	Prepare(Dots, SphereMesh, DotLook);
+	Markers = NewObject<UInstancedStaticMeshComponent>(Holder);
+	Prepare(Markers, SphereMesh, DotLook);
 	Ring = NewObject<UInstancedStaticMeshComponent>(Holder);
 	Prepare(Ring, PlaneMesh, RingLook);
 	Projectile = NewObject<UStaticMeshComponent>(Holder);
@@ -218,6 +221,8 @@ void UTacticalTrajectoryComponent::DrawPath()
 		}
 		Gone += Len;
 	}
+	Dots->AddInstances(Marks, false, true);
+	Marks.Reset();
 	for (int32 B : Solved.bounces)
 		if (Points.IsValidIndex(B)) Marks.Emplace(FQuat::Identity, Points[B], Scale * 2.6);
 	// A gravity well shows as a dotted circle at its rim with a solid middle, so a bent path has a visible reason.
@@ -231,7 +236,7 @@ void UTacticalTrajectoryComponent::DrawPath()
 			Marks.Emplace(FQuat::Identity, W.Center + FVector(FMath::Cos(Turn), FMath::Sin(Turn), 0.) * W.Radius, Scale * .7);
 		}
 	}
-	Dots->AddInstances(Marks, false, true);
+	Markers->AddInstances(Marks, false, true);
 	ShowDots(true);
 	if (DotLook)
 	{
