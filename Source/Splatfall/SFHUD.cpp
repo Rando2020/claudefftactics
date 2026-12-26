@@ -688,6 +688,8 @@ void ASFHUD::DrawWorldOverlays(ASFBattleManager* M)
 		if (U.st.charged) StatusTags+=FString::Printf(TEXT("Charged %d "),U.st.charged);
 		if (U.st.cover) StatusTags += FString::Printf(TEXT("Cover %d "),U.st.cover);
 		if (U.st.prison) StatusTags += TEXT("Frozen ");
+		if (U.st.paralyzed) StatusTags += TEXT("Paralyzed ");
+		if (U.st.numb) StatusTags += TEXT("Numb ");
 		if (U.st.burn > 0) StatusTags += TEXT("Burn ");
 		if (U.st.slow > 0) StatusTags += TEXT("Slow ");
 		if (U.st.haste > 0) StatusTags += TEXT("Haste ");
@@ -998,7 +1000,7 @@ void ASFHUD::DrawUnitPanel(ASFBattleManager* M, int32 UnitIdx, float X, float Y,
 	Hair(CX, Y + 174.f * s, CW, .35f, 0.f, Parch);
 	Diamond(CX + 10.f * s, Y + 192.f * s, 8.f * s, WithA(ClassColor(U.cls) * 1.4f, 1.f));
 	Txt(M->SkillsetName(U.cls), CX + 28.f * s, Y + 178.f * s, Sf, 25.f * s, Parch);
-	TxtRight(FString::Printf(TEXT("Move %d   Jump %d"), U.move, U.jump), CX + CW, Y + 182.f * s, Sans(), 19.f * s, ParchDim);
+	TxtRight(FString::Printf(TEXT("Move %d   Jump %d"), sf::Battle::EffMove(U), U.jump), CX + CW, Y + 182.f * s, Sans(), 19.f * s, ParchDim);
 }
 
 // ------------------------------------------------------------------ the damage chevron between the two panels

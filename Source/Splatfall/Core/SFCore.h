@@ -32,6 +32,7 @@ constexpr int BOMB_FIRE_TURNS = 5;
 constexpr int ICE_TURNS = 12;
 constexpr int HOLY_TURNS = 12;
 constexpr int WET_TURNS = 12;
+constexpr int NUMB_MOVE = 2;  // Move lost to thunder for one turn
 
 struct Tile
 {
@@ -70,6 +71,11 @@ struct Status
 	int haste = 0;               // turns left; speed x1.5. Haste and Slow cancel each other
 	int protect = 0;             // turns left; damage taken x0.6
 	int regen = 0, regenAmt = 0; // turns left, heal per tick
+	int numb = 0;                // thunder: NUMB_MOVE less Move through the unit's next turn
+	int paralyzed = 0;           // thunder on wet ground: the next turn is lost
+	int steady = 0;              // just came out of paralysis: can't be paralyzed again until after a free turn
+
+	void Unbind() { slow = prison = numb = paralyzed = 0; } // everything that holds a unit back
 };
 
 // One level of an ability. Fields left at -1 inherit the ability's base value.
@@ -198,6 +204,7 @@ struct ActionResult
 	std::vector<Hit> hits;
 	std::vector<int> deaths;
 	std::vector<int> burned, slowed; // units that picked up a status
+	std::vector<int> numbed, paralyzed; // thunder: Move cut, or the next turn lost
 	std::vector<FieldChange> fields;  // splat terrain painted, melted or put out
 	int jpEarned = 0, expEarned = 0, mpReturned = 0;
  Stats gains;
@@ -340,6 +347,18 @@ public:
 	std::vector<Step> Reachable(const Unit& u) const;            // empty tiles the unit can stop on
 	std::vector<Step> PathTo(const Unit& u, int x, int z) const; // steps excluding start; empty if unreachable
 	MoveResult MoveUnit(Unit& u, const std::vector<Step>& path);
+	static int EffMove(const Unit& u) { return u.st.numb > 0 ? std::max(std::min(u.move, 1), u.move - NUMB_MOVE) : u.move; }
+
+	// element forces
+	static bool PushesByFire(const Resolved& ab);                 // every fire hit shoves one tile
+	static bool Pushes(const Resolved& ab);                       // fire, plus the knight's and Landshaper's shoves
+	// Moves the listed units the way the ability shoves them; a shove onto ice carries on into a slide.
+	// Fire blasts throw outward from the centre, everything else straight away from the caster.
+	std::vector<Shove> Push(const Resolved& ab, const Unit& caster, int tx, int tz, const std::vector<int>& struck);
+	bool Conducts(int x, int z) const { const Tile* t = TileAt(x, z); return t && t->field != Field::Ice && (t->water || t->field == Field::Wet); }
+	bool WouldParalyze(const Unit& u) const { return !u.st.steady && Conducts(u.x, u.z); }
+	// Thunder: less Move for a turn, or a lost turn when the unit stands on wet ground. True when paralyzed.
+	bool Shock(Unit& u);
 
 	// splat terrain
 	Field FieldAt(int x, int z) const { const Tile* t = TileAt(x, z); return t ? t->field : Field::None; }

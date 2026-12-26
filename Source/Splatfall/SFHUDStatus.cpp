@@ -350,6 +350,8 @@ void ASFHUD::StatusStats(ASFBattleManager* M, float X, float Y, float W)
 	TArray<FCond> Conds;
 	auto Turns = [](const TCHAR* Name, int32 T) { return FString::Printf(TEXT("%s, %d turn%s"), Name, T, T == 1 ? TEXT("") : TEXT("s")); };
 	if (U.st.prison > 0) Conds.Add({TEXT("Frozen in place"), TEXT("fx_ice"), FLinearColor(.65f, .9f, 1.f)});
+	if (U.st.paralyzed > 0) Conds.Add({TEXT("Paralyzed, loses a turn"), TEXT("st_slow"), FLinearColor(1.f, .9f, .4f)});
+	if (U.st.numb > 0) Conds.Add({FString::Printf(TEXT("Numb, Move -%d"), sf::NUMB_MOVE), TEXT("st_slow"), FLinearColor(1.f, .9f, .4f)});
 	if (U.st.burn > 0) Conds.Add({Turns(TEXT("Burn"), U.st.burn), TEXT("fx_fire"), FLinearColor(1.f, .5f, .25f)});
 	if (U.st.slow > 0) Conds.Add({Turns(TEXT("Slow"), U.st.slow), TEXT("st_slow"), FLinearColor(.7f, .75f, .9f)});
 	if (U.st.haste > 0) Conds.Add({Turns(TEXT("Haste"), U.st.haste), TEXT("stat_spd"), FLinearColor(1.f, .8f, .4f)});
