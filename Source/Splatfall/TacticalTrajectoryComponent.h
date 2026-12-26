@@ -221,6 +221,8 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UInstancedStaticMeshComponent> Dots;
 	UPROPERTY(Transient)
+	TObjectPtr<UInstancedStaticMeshComponent> Markers; // ricochets and gravity wells, kept when an effect replaces the dots
+	UPROPERTY(Transient)
 	TObjectPtr<UInstancedStaticMeshComponent> Ring;
 	UPROPERTY(Transient)
 	TObjectPtr<UStaticMeshComponent> Projectile;
