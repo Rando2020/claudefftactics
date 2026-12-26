@@ -2,6 +2,7 @@
 #include "SFSpellStyle.h"
 #include "SFArt.h"
 #include "Engine/Canvas.h"
+#include "ProceduralMeshComponent.h"
 #include "Engine/Texture2D.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
@@ -273,6 +274,7 @@ void FSFSpellFX::Emit(const FSplat& S) { if (Splats) Splats->AddSpell(S); }
 // One orbit, two opposed orbits, then an outer ring that contracts into the hand.
 void FSFSpellFX::RankSeal(const FSFFxCast& C, const FString& AbilityId)
 {
+	if (UsesSystems() && (AbilityId==TEXT("renewal") || AbilityId==TEXT("sanctuary") || AbilityId==TEXT("sunlance") || AbilityId==TEXT("judgment") || AbilityId==TEXT("chain") || AbilityId==TEXT("fireball") || AbilityId==TEXT("frost"))) return;
 	const auto* Style = sf::StyleFor(TCHAR_TO_UTF8(*AbilityId), TCHAR_TO_UTF8(*C.CasterClass));
 	if (!Style || !Splats || FParse::Param(FCommandLine::Get(),TEXT("FXNoParticles"))) return;
 	const int32 Rank = FMath::Clamp(C.Lv,1,3);
@@ -445,11 +447,10 @@ namespace
 void SFEmitBurst(AActor* Actor, const FString& Kind, FVector Point, float Size);
 }
 
-float FSFSpellFX::Charge(float T, const FSFFxCast& C, const FSplatRamp& Rmp, const FLinearColor& GlyphCol, float Dur)
+void FSFSpellFX::CastOverlay(float T, const FSFFxCast& C, const FLinearColor& GlyphCol, float Dur)
 {
-	ChargeSeconds = Dur;
 	const int32 Rank = FMath::Clamp(C.Lv, 1, 3);
-	if (CastArt.Num() < 4 && !IsRunningDedicatedServer())
+	if (UsesPaint() && CastArt.Num() < 4 && !IsRunningDedicatedServer())
 	{
 		const int32 Row = C.CasterClass == TEXT("cleric") ? 1 : C.CasterClass == TEXT("hexer") ? 2 :
 			C.CasterClass == TEXT("knight") ? 3 : 0;
@@ -462,12 +463,19 @@ float FSFSpellFX::Charge(float T, const FSFFxCast& C, const FSplatRamp& Rmp, con
 			Art.Rune->SetVectorParameterValue(TEXT("Tint"), GlyphCol);
 		}
 	}
+}
+
+float FSFSpellFX::Charge(float T, const FSFFxCast& C, const FSplatRamp& Rmp, const FLinearColor& GlyphCol, float Dur)
+{
+	ChargeSeconds = Dur;
+	CastOverlay(T,C,GlyphCol,Dur);
+	const int32 Rank = FMath::Clamp(C.Lv,1,3);
 	const FVector3f Palm = C.Hand(C.Target);
 	const bool Flame = C.Id == TEXT("fireball");
 	const bool Arc = C.Id == TEXT("chain");
 	At(T + Dur, [this, Palm, GlyphCol, Rank, Flame, Arc] {
 		Flash(Palm, .12f + Rank * .04f, GlyphCol, .13f);
-		if (Rank == 3)
+		if (Rank == 3 && UsesSystems())
 			SFEmitBurst(Owner, Flame ? TEXT("Flame") : Arc ? TEXT("Arc") : TEXT("Rune"), FVector(Palm) * 100., .28f);
 		FLightDesc Pulse;
 		Pulse.Pos = Palm;
@@ -1027,14 +1035,189 @@ TFunction<void(int32)> FSFSpellFX::PaintedLanding(const FSFFxCast& C, TFunction<
 		{
 			FVector3f Right, Vertical;
 			CamBasis(Right, Vertical);
-			PaintImpact(*Splats, Skill, Rank, Targets[Index], Right, Vertical);
+			if (UsesPaint()) PaintImpact(*Splats, Skill, Rank, Targets[Index], Right, Vertical);
 		}
 		OnHit(Index);
 	};
 }
 
+// Transient geometry only. The battle owns targets, tiles, damage and duration.
+namespace
+{
+struct FHolyShape
+{
+	TArray<FVector> Vertices, Normals;
+	TArray<int32> Faces[2];
+	void Quad(FVector A,FVector B,FVector C,FVector D,int32 Layer)
+	{
+		const int32 J=Vertices.Num();
+		Vertices.Append({A,B,C,D});
+		for(int32 I=0;I<4;++I) Normals.Add(FVector::UpVector);
+		Faces[Layer].Append({J,J+1,J+2,J,J+2,J+3,J+2,J+1,J,J+3,J+2,J});
+	}
+	static FVector AtAngle(float A,float R,float Z)
+	{
+		return FVector(R*FMath::Cos(A),R*FMath::Sin(A),Z);
+	}
+	void Band(float R,float Z,float W,int32 Layer,int32 Sides=40)
+	{
+		for(int32 I=0;I<Sides;++I)
+		{
+			const float A=UE_TWO_PI*I/Sides,B=UE_TWO_PI*(I+1)/Sides;
+			Quad(AtAngle(A,R,Z),AtAngle(B,R,Z),AtAngle(B,R+W,Z),AtAngle(A,R+W,Z),Layer);
+		}
+	}
+	void Gem(FVector P,FVector Axis,FVector Cross,int32 Layer)
+	{
+		Quad(P-Axis,P+Cross,P+Axis,P-Cross,Layer);
+	}
+	UProceduralMeshComponent* Spawn(AActor* Actor,FVector Position,FLinearColor Tint) const
+	{
+		auto* Mat=LoadObject<UMaterialInterface>(nullptr,TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial"));
+		if(!Actor || !Mat || Vertices.IsEmpty()) return nullptr;
+		auto* Part=NewObject<UProceduralMeshComponent>(Actor,NAME_None,RF_Transient);
+		Part->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		Part->SetCanEverAffectNavigation(false);
+		Part->SetGenerateOverlapEvents(false);
+		Part->SetCastShadow(false);
+		Part->SetWorldLocation(Position);
+		Part->RegisterComponent();
+		for(int32 I=0;I<2;++I)
+		{
+			if(Faces[I].IsEmpty()) continue;
+			Part->CreateMeshSection(I,Vertices,Faces[I],Normals,TArray<FVector2D>(),TArray<FColor>(),TArray<FProcMeshTangent>(),false);
+			auto* Dye=UMaterialInstanceDynamic::Create(Mat,Part);
+			Dye->SetVectorParameterValue(TEXT("Color"),I ? FLinearColor(3.4f,3.2f,2.6f) : Tint);
+			Part->SetMaterial(I,Dye);
+		}
+		return Part;
+	}
+};
+}
+
+void FSFSpellFX::HolyMeshes(const FSFFxCast& C,float Size)
+{
+	const bool Judgment=C.Art==TEXT("judgment");
+	const bool Dome=C.Id==TEXT("sanctuary");
+	const int32 Rank=Judgment ? 3 : FMath::Clamp(C.Lv,1,3);
+	const float Unit=Size*.01f;
+	TArray<FVector3f> Targets;
+	for(const auto& H:C.Hits) if(!H.bMiss) Targets.AddUnique(H.Feet);
+	if(Targets.IsEmpty() && C.Hits.IsEmpty()) Targets.Add(C.Target);
+	for(int32 K=0;K<Targets.Num();++K)
+	{
+		const FVector3f Feet=Targets[K];
+		const bool Heal=C.Id==TEXT("renewal") || C.Hits.ContainsByPredicate([Feet](const FSFFxHit& H){return H.bHeal && H.Feet.Equals(Feet,.01f);});
+		const FVector Origin=FVector(Feet)*100.+FVector(0,0,4);
+		const FLinearColor Ink=Heal ? FLinearColor(.06f,1.85f,.85f) : Dome ? FLinearColor(.12f,.68f,2.f) :
+			Judgment ? FLinearColor(2.5f,.48f,.055f) : FLinearColor(2.6f,1.24f,.07f);
+		if(K<4)
+		{
+			SpellBurst(Heal ? TEXT("White/NS_Spell_Holy_Renewal") : Dome ? TEXT("White/NS_Spell_Holy_Sanctuary") :
+				TEXT("White/NS_Spell_Holy_Sunlance"),Up(Feet,.12f),Size);
+			FLightDesc Glow;
+			Glow.Pos=Up(Feet,.53f);
+			Glow.Color=Ink;
+			Glow.I=5.f+Rank*1.5f;
+			Glow.Life=.38f;
+			Light(Glow);
+		}
+		FHolyShape Body, Details;
+		const float Spin=K*.71f;
+		if(Heal)
+		{
+			// Corkscrews narrow into tips. Folded leaves drift in the opposite direction.
+			for(int32 I=0;I<Rank+1;++I)
+			{
+				auto Point=[&](float T,float Offset){
+					return FHolyShape::AtAngle(Spin+UE_TWO_PI*I/(Rank+1)+T*4.8f,30.f+12.f*FMath::Sin(UE_PI*T),T*108.f+Offset*FMath::Sin(UE_PI*T));
+				};
+				for(int32 J=0;J<24;++J)
+				{
+					const float A=J/24.f,B=(J+1)/24.f;
+					Body.Quad(Point(A,0),Point(B,0),Point(B,5.f),Point(A,5.f),0);
+					Body.Quad(Point(A,5.f),Point(B,5.f),Point(B,6.5f),Point(A,6.5f),1);
+				}
+			}
+			for(int32 I=0;I<5+Rank*3;++I)
+			{
+				const float A=I*2.4f;
+				const FVector P=FHolyShape::AtAngle(A,30+I%4*6,I*37%92);
+				Details.Gem(P,FHolyShape::AtAngle(A,6,9),FHolyShape::AtAngle(A+UE_HALF_PI,4,1),I%2);
+			}
+		}
+		else if(Dome)
+		{
+			// Open, arched panels keep the protected unit visible from every side.
+			const int32 N=5+Rank;
+			const float Radius=42.f+Rank*2.f;
+			for(int32 I=0;I<N;++I)
+			{
+				const float A=UE_TWO_PI*I/N;
+				auto Rib=[&](float T,float W){
+					return FHolyShape::AtAngle(A,Radius*FMath::Cos(T)+W,145.f*FMath::Sin(T))+FHolyShape::AtAngle(A+UE_HALF_PI,W,0);
+				};
+				for(int32 J=0;J<16;++J)
+				{
+					float T=UE_HALF_PI*J/16.f,U=UE_HALF_PI*(J+1)/16.f;
+					Body.Quad(Rib(T,-1),Rib(U,-1),Rib(U,1),Rib(T,1),J>13 ? 1 : 0);
+				}
+				Details.Gem(FHolyShape::AtAngle(A,Radius,23),FVector(0,0,12),FHolyShape::AtAngle(A+UE_HALF_PI,5,0),1);
+			}
+			Body.Band(Radius,2,2.3f,1,N);
+			Body.Band(Radius*.72f,101,1.6f,0,N);
+			Details.Band(Radius-3,1,2,0,N);
+		}
+		else
+		{
+			const float Height=Judgment ? 295.f : 175.f+Rank*27.f;
+			const int32 N=Judgment ? 8 : Rank+3;
+			// Fluted shafts with an open middle, a bright tapered tip and airborne shards.
+			for(int32 I=0;I<N;++I)
+			{
+				const float A=UE_TWO_PI*I/N+Spin;
+				const float H=Height*(I%2 ? .75f : 1.f);
+				Body.Quad(FHolyShape::AtAngle(A,7,3),FHolyShape::AtAngle(A-.17f,26,.32f*H),
+					FHolyShape::AtAngle(A,17,H),FHolyShape::AtAngle(A+.17f,26,.32f*H),I%2);
+				Details.Gem(FHolyShape::AtAngle(A,32,23+I*19%42),FHolyShape::AtAngle(A,6,14),FHolyShape::AtAngle(A+UE_HALF_PI,4,0),I%2);
+			}
+			Body.Band(27,Height*.64f,2.8f,1,N);
+			Details.Band(31,1,2,0,24);
+			if(Judgment) Body.Band(32,Height*.72f,2,0,N);
+		}
+		const float Life=Heal ? 1.05f : Dome ? 1.12f : .72f;
+		for(int32 Layer=0;Layer<2;++Layer)
+		{
+			TWeakObjectPtr<UProceduralMeshComponent> Part=(Layer ? Details : Body).Spawn(Owner,Origin,Ink);
+			if(!Part.IsValid()) continue;
+			Part->SetWorldScale3D(FVector(.001));
+			During(0.f,Life,[Part,Layer,Heal,Dome,Origin,Unit](float T,float){
+				if(!Part.IsValid()) return;
+				if(T>=1.f){ Part->DestroyComponent(); return; }
+				const float Open=FMath::SmoothStep(0.f,.16f,T);
+				const float Close=1.f-FMath::SmoothStep(.62f,1.f,T);
+				const float R=FMath::Max(.001f,Unit*(.5f+.5f*Open)*Close);
+				const float Lift=Heal ? T*(Layer ? 95.f : 53.f) : Dome ? 0.f : Layer ? 68.f*4*T*(1-T) : (1.f-Open)*145.f;
+				Part->SetWorldLocationAndRotation(Origin+FVector(0,0,Lift*Unit),FRotator(0,T*(Layer ? -1 : 1)*(Heal ? 152.f : Dome ? 24.f : 39.f),0));
+				Part->SetWorldScale3D(FVector(R,R,FMath::Max(.001f,Unit*Open*Close)));
+			});
+		}
+	}
+}
+
 float FSFSpellFX::White(const FSFFxCast& C, float Size, TFunction<void(int32)> Land, TFunction<void()> Ground)
 {
+	if (UsesSystems() && (C.Art==TEXT("renewal") || C.Art==TEXT("sanctuary") || C.Art==TEXT("sunlance") || C.Art==TEXT("judgment")))
+	{
+		ChargeSeconds=.4f;
+		CastOverlay(0.f,C,C.WhiteTint(),.4f);
+		At(.6f,[this,C,Size,Ground,Land]{
+			Ground();
+			for(int32 I=0;I<C.Hits.Num();++I) Land(I);
+			if(!FParse::Param(FCommandLine::Get(),TEXT("FXNoParticles"))) HolyMeshes(C,Size);
+		});
+		return 1.12f;
+	}
 	if (C.Id != TEXT("sunthread")) Land = PaintedLanding(C, MoveTemp(Land));
 	const bool Particles = !FParse::Param(FCommandLine::Get(),TEXT("FXNoParticles"));
 	const bool Thread = C.Id==TEXT("sunthread"), Shield = C.Id==TEXT("sanctuary"), Sun = C.Id==TEXT("sunlance");
@@ -1127,8 +1310,46 @@ float FSFSpellFX::White(const FSFFxCast& C, float Size, TFunction<void(int32)> L
 	return 1.12f;
 }
 
+// Shared by battle and the lab. Keep the authored beats on the existing combat timeline.
+int32 FSFSpellFX::PrepareCastEffects(FSFFxCast& C, const FString& AbilityId, float Size)
+{
+	if (Look!=ESFLook::Hybrid && Look!=ESFLook::Studio) return 0;
+	const bool Fire = AbilityId==TEXT("fireball");
+	if ((!Fire && AbilityId!=TEXT("frost")) || FParse::Param(FCommandLine::Get(),TEXT("FXNoParticles"))) return 0;
+	const FString Base = Fire ? TEXT("NS_Spell_Fire_Hybrid") : TEXT("NS_Spell_Ice_Burst");
+	const FString Body = Fire ? TEXT("NS_FireSpell_Hybrid") : TEXT("NS_IceSpell_Burst");
+	const int32 AimIndex = C.LineCoords.IndexOfByKey(FIntPoint(C.Tx,C.Tz));
+	const float Contact = Fire ? 1.1f : .62f + .1f*FMath::Max(0,AimIndex);
+	int32 Count = 0;
+	for (const FString& Key : TArray<FString>{Base+TEXT("Windup"),Body,Base+TEXT("Impact"),Base+TEXT("Aftermath")})
+	{
+		auto* Asset = LoadObject<UNiagaraSystem>(nullptr,*(TEXT("/Game/VFX/Spells/")+Key+TEXT(".")+Key),nullptr,LOAD_NoWarn|LOAD_Quiet);
+		if (!Asset) continue;
+		if (Key.EndsWith(TEXT("Impact"))) C.bAuthoredImpact = true;
+		++Count;
+		const float Delay = Key.EndsWith(TEXT("Windup")) ? FMath::Max(0.f,Contact-.45f) :
+			Contact+(Key.EndsWith(TEXT("Aftermath")) ? .28f : 0.f);
+		At(Delay,[this,AssetRef=TStrongObjectPtr<UNiagaraSystem>(Asset),Size,Point=C.Target,Rank=C.Lv,Radius=C.Aoe] {
+			SpellPool.RemoveAll([](const auto& Item){return !Item.IsValid() || !Item->IsActive();});
+			if (SpellPool.Num()>=4 || !AssetRef.IsValid()) return;
+			auto* NC=UNiagaraFunctionLibrary::SpawnSystemAtLocation(Owner,AssetRef.Get(),FVector(Point)*100.,
+				FRotator::ZeroRotator,FVector::OneVector,true,false,ENCPoolMethod::AutoRelease,true);
+			if (!NC) return;
+			NC->SetVariableFloat(TEXT("User.TileSize"),Size);
+			NC->SetVariableFloat(TEXT("User.Density"),Scalability::GetQualityLevels().EffectsQuality<2 ? .5f : 1.f);
+			NC->SetVariableFloat(TEXT("User.Radius"),float(Radius)+.5f);
+			NC->SetVariableFloat(TEXT("User.Power"),Rank==3 ? 1.6f : Rank==2 ? 1.25f : 1.f);
+			SpellPool.Add(NC);
+			NC->Activate(true);
+		});
+	}
+	UE_LOG(LogTemp,Display,TEXT("FXStudio %s packages=%d"),*C.Id,Count);
+	return Count;
+}
+
 void FSFSpellFX::SpellBurst(const FString& Package, FVector3f Contact, float Size)
 {
+	if (!UsesSystems() || Look==ESFLook::Studio) return;
 	SpellPool.RemoveAll([](const auto& Item) { return !Item.IsValid() || !Item->IsActive(); });
 	if (SpellPool.Num() >= 4) return;
 	const FString Name = FPaths::GetCleanFilename(Package);
@@ -1144,8 +1365,125 @@ void FSFSpellFX::SpellBurst(const FString& Package, FVector3f Contact, float Siz
 	NC->Activate(true);
 }
 
+static UProceduralMeshComponent* BuildChainArc(AActor* Actor, const TArray<FVector3f>& Path,
+	const FVector3f& View, int32 Rank)
+{
+	if (!Actor || Path.Num()<2) return nullptr;
+	auto* Surface = LoadObject<UMaterialInterface>(nullptr,TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial"));
+	if (!Surface) return nullptr;
+	auto* Arc = NewObject<UProceduralMeshComponent>(Actor,NAME_None,RF_Transient);
+	Arc->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	Arc->SetCanEverAffectNavigation(false);
+	Arc->SetGenerateOverlapEvents(false);
+	Arc->SetCastShadow(false);
+	Arc->SetWorldLocation(FVector(Path[0])*100.);
+	Arc->RegisterComponent();
+	TArray<FVector> Vertices, Normals;
+	TArray<int32> Faces[2];
+	auto Trace = [&](const TArray<FVector3f>& Points, float Width, bool Fork)
+	{
+		FVector3f LastSide = FVector3f::ZeroVector;
+		for (int32 J=0; J<Points.Num(); ++J)
+		{
+			const float U = float(J)/(Points.Num()-1);
+			const float W = Width*(Fork ? 1.f-.96f*U : .50f+.50f*FMath::Sin(U*UE_PI));
+			const FVector3f D = Points[FMath::Min(J+1,Points.Num()-1)]-Points[FMath::Max(J-1,0)];
+			FVector3f Side = FVector3f::CrossProduct(View,D).GetSafeNormal();
+			if (FVector3f::DotProduct(Side,LastSide)<0.f) Side = -Side;
+			LastSide = Side;
+			const int32 K = Vertices.Num();
+			for (float V : {-1.f,-.36f,.36f,1.f})
+			{
+				Vertices.Add(FVector(Points[J]-Path[0])*100.+FVector(Side*V+View*(.58f*FMath::Abs(V)))*W);
+				Normals.Add(FVector(-View));
+			}
+			if (J>0) for (int32 B=0; B<3; ++B)
+			{
+				const int32 A = K+B;
+				auto& Section = Faces[B==1 ? 1 : 0];
+				Section.Append({A-4,A-3,A, A,A-3,A+1, A,A-3,A-4, A+1,A-3,A});
+			}
+		}
+	};
+	Trace(Path,3.2f+.55f*Rank,false);
+	for (int32 I=0; I<Rank; ++I)
+	{
+		const int32 J=3+I*3;
+		if (!Path.IsValidIndex(J+1)) break;
+		const FVector3f Dir = (Path.Last()-Path[0]).GetSafeNormal();
+		const FVector3f Side = FVector3f::CrossProduct(View,Dir).GetSafeNormal()*(I%2 ? -1.f : 1.f);
+		const FVector3f P = Path[J];
+		Trace({P,P+Side*.18f+Dir*.06f,P+Side*.20f+Dir*.17f,P+Side*.41f+Dir*.23f},2.1f,true);
+	}
+	for (int32 Layer=0; Layer<2; ++Layer)
+	{
+		Arc->CreateMeshSection(Layer,Vertices,Faces[Layer],Normals,TArray<FVector2D>(),TArray<FColor>(),TArray<FProcMeshTangent>(),false);
+		auto* Dye = UMaterialInstanceDynamic::Create(Surface,Arc);
+		Dye->SetVectorParameterValue(TEXT("Color"),Layer ? FLinearColor(3.f,4.f,6.f) : FLinearColor(.28f,.06f,1.8f));
+		Arc->SetMaterial(Layer,Dye);
+	}
+	return Arc;
+}
+
 float FSFSpellFX::Storm(const FSFFxCast& C, float Size, TFunction<void(int32)> Land, TFunction<void()> Ground)
 {
+	if (C.bAuthoredImpact && C.Id==TEXT("frost"))
+	{
+		ChargeSeconds=.4f;
+		CastOverlay(0.f,C,L(TEXT("#78eaff")),.4f);
+		if(C.LineTiles.IsEmpty()) return .76f;
+		At(.62f,Ground);
+		for(int32 J=0;J<C.Hits.Num();++J)
+		{
+			const int32 Step=C.LineCoords.IndexOfByKey(FIntPoint(C.Hits[J].Tx,C.Hits[J].Tz));
+			if(Step!=INDEX_NONE) At(.62f+.10f*Step,[Land,J]{ Land(J); });
+		}
+		return .98f+.10f*(C.LineTiles.Num()-1);
+	}
+	if(UsesSystems() && C.Id==TEXT("chain"))
+	{
+		ChargeSeconds = .4f;
+		CastOverlay(0.f,C,L(TEXT("#ad8aff")),.4f);
+		const bool Particles = !FParse::Param(FCommandLine::Get(),TEXT("FXNoParticles"));
+		FVector3f From = C.Hand(C.Target);
+		float Time = .4f;
+		for (int32 Index=0; Index<C.Hits.Num(); ++Index)
+		{
+			const FVector3f To = C.Hits[Index].Chest();
+			if (Particles)
+				At(Time,[this,From,To,Rank=C.Lv] {
+					FVector3f Right, Vertical;
+					CamBasis(Right,Vertical);
+					const FVector3f View = FVector3f::CrossProduct(Right,Vertical);
+					// The second strike redraws the path, never the gameplay hit.
+					for (int32 Pulse=0; Pulse<2; ++Pulse)
+					{
+						auto Strike = [this,From,To,View,Rank,Pulse]{
+							TWeakObjectPtr<UProceduralMeshComponent> Arc = BuildChainArc(Owner,
+								BoltPts(From,To,12,Pulse ? .11f : .21f),View,Rank);
+							At(Pulse ? .065f : .095f,[Arc]{ if (Arc.IsValid()) Arc->DestroyComponent(); });
+						};
+						if (Pulse) At(.105f,Strike); else Strike();
+					}
+				});
+			Time += .04f;
+			At(Time,[this,Land,Ground,Index,Particles,To,Size] {
+				if (Index == 0) Ground();
+				Land(Index);
+				if (!Particles) return;
+				FLightDesc Glow;
+				Glow.Pos=To;
+				Glow.Color=L(TEXT("#9772ff"));
+				Glow.Life=.17f;
+				Glow.I=14.f;
+				Light(Glow);
+				SpellBurst(TEXT("Storm/NS_Spell_Lightning_ChainLightning"),To,Size);
+			});
+			From = To;
+			Time += .20f;
+		}
+		return Time+.36f;
+	}
 	Land = PaintedLanding(C, MoveTemp(Land));
 	const bool Ice = C.Id == TEXT("frost");
 	const bool Particles = !FParse::Param(FCommandLine::Get(),TEXT("FXNoParticles"));
@@ -1184,7 +1522,8 @@ float FSFSpellFX::Storm(const FSFFxCast& C, float Size, TFunction<void(int32)> L
 				if (C.LineCoords[Index] == FIntPoint(C.Hits[J].Tx,C.Hits[J].Tz)) Contacts.Add(J);
 		}
 		else Contacts.Add(Index);
-		At(Time,[this,Land,Ground,Index,Contacts,Particles,Ice,To,Tint,Size] {
+		const bool AuthoredHere = Ice && C.bAuthoredImpact && C.LineCoords[Index] == FIntPoint(C.Tx,C.Tz);
+		At(Time,[this,Land,Ground,Index,Contacts,Particles,Ice,To,Tint,Size,AuthoredHere] {
 			if (Index == 0) Ground();
 			for (int32 J : Contacts) Land(J);
 			if (!Particles) return;
@@ -1203,7 +1542,7 @@ float FSFSpellFX::Storm(const FSFFxCast& C, float Size, TFunction<void(int32)> L
 						.Color(L(TEXT("#bfffff"),2.f)).Alpha(1.f).Fade(.04f,.5f));
 				}
 			}
-			SpellBurst(Ice ? TEXT("Storm/NS_Spell_Ice_FrostLance") : TEXT("Storm/NS_Spell_Lightning_ChainLightning"),To,Size);
+			if (!AuthoredHere) SpellBurst(Ice ? TEXT("Storm/NS_Spell_Ice_FrostLance") : TEXT("Storm/NS_Spell_Lightning_ChainLightning"),To,Size);
 		});
 		From = To;
 		if (!Ice) Time += .20f;
@@ -1213,11 +1552,22 @@ float FSFSpellFX::Storm(const FSFFxCast& C, float Size, TFunction<void(int32)> L
 
 float FSFSpellFX::SquareFire(const FSFFxCast& C, float Size, TFunction<void(int32)> Land, TFunction<bool()> Impact)
 {
+	if(C.bAuthoredImpact)
+	{
+		ChargeSeconds=.8f;
+		CastOverlay(0.f,C,L(TEXT("#ff9038")),.8f);
+		At(1.1f,[Impact,Land,Count=C.Hits.Num()]{
+			if(!Impact()) return;
+			for(int32 I=0;I<Count;++I) Land(I);
+		});
+		return 1.8f;
+	}
 	Land = PaintedLanding(C, MoveTemp(Land));
 	ChargeSeconds = .8f;
 	const FVector Start = FVector(C.Hand(C.Target))*100. + FVector(0,0,10);
 	const FVector End = FVector(C.Target)*100.+FVector(0,0,24);
-	auto Spawn = [this,Size](bool Windup,FVector Pos) -> UNiagaraComponent* {
+	auto Spawn = [this,Size,AuthoredImpact=C.bAuthoredImpact](bool Windup,FVector Pos) -> UNiagaraComponent* {
+		if (!UsesSystems() || Look==ESFLook::Studio || (!Windup && AuthoredImpact)) return nullptr;
 		const FString Name = Windup ? TEXT("NS_Spell_Fire_FireballWindup") : TEXT("NS_Spell_Fire_Fireball");
 		auto* Sys = LoadObject<UNiagaraSystem>(nullptr,*(TEXT("/Game/Splatfall/VFX/Fireball/")+Name+TEXT(".")+Name));
 		if (!Sys || FParse::Param(FCommandLine::Get(),TEXT("FXNoParticles"))) return nullptr;
@@ -1238,7 +1588,7 @@ float FSFSpellFX::SquareFire(const FSFFxCast& C, float Size, TFunction<void(int3
 	if (Splats && !FParse::Param(FCommandLine::Get(),TEXT("FXNoParticles")))
 	{
 		// Sample the same .80 to 1.10 second arc at fixed intervals, even on slow frames.
-		const int32 Steps = 10 + 4*FMath::Clamp(C.Lv,1,3);
+		const int32 Steps = Scalability::GetQualityLevels().EffectsQuality<2 ? 6 : 7+2*FMath::Clamp(C.Lv,1,3);
 		for (int32 I=0; I<Steps; ++I)
 		{
 			const float K = float(I)/Steps;
@@ -1276,7 +1626,7 @@ float FSFSpellFX::SquareFire(const FSFFxCast& C, float Size, TFunction<void(int3
 			Glow.Attack = .025f;
 			Glow.Curve = 2.f;
 			Light(Glow);
-			const int32 Rays = 20+10*Rank;
+			const int32 Rays = Scalability::GetQualityLevels().EffectsQuality<2 ? 8 : 10+4*Rank;
 			for (int32 I=0; I<Rays; ++I)
 			{
 				const float A = UE_TWO_PI*I/Rays;
@@ -1284,10 +1634,10 @@ float FSFSpellFX::SquareFire(const FSFFxCast& C, float Size, TFunction<void(int3
 				const FVector3f Side(-Out.Y,Out.X,0.f);
 				const FVector3f Base = Center+Out*.2f;
 				Emit(FSplat(Base).Vel(Out*(3.4f*Scale)).Damp(4.f).Lifetime(.42f)
-					.Rad(.055f,.012f).Stretch(2.6f,2,Side).Color(L(TEXT("#ff8b24"),2.5f)).Alpha(.86f).Fade(.02f,.55f));
+					.Rad(.034f,.008f).Stretch(2.6f,2,Side).Color(L(TEXT("#ff8b24"),2.5f)).Alpha(.74f).Fade(.02f,.55f));
 				const FVector3f V = Out*(1.6f+.32f*(I%5))+Side*(.3f*Rank);
 				Emit(FSplat(Base).Vel(Up(V,1.65f+.46f*((I*5)%7))).Grav(-8.f).Damp(1.1f)
-					.Lifetime(.38f+.055f*(I%6)).Rad(.035f,.007f).Stretch(5.f,1).WithRamp(Ramps().Fire).Alpha(.92f).Fade(.02f,.5f));
+					.Lifetime(.38f+.055f*(I%6)).Rad(.023f,.005f).Stretch(4.f,1).WithRamp(Ramps().Fire).Alpha(.84f).Fade(.02f,.5f));
 			}
 		}
 		for (int32 I=0; I<Count; ++I) Land(I);
@@ -1298,6 +1648,9 @@ float FSFSpellFX::SquareFire(const FSFFxCast& C, float Size, TFunction<void(int3
 float FSFSpellFX::Play(const FSFFxCast& C, TFunction<void(int32)> Land)
 {
 	ChargeSeconds = 0.f;
+	if ((C.CasterClass==TEXT("ranger") && C.Id==TEXT("attack")) || C.Id==TEXT("pinshot") ||
+		C.Id==TEXT("windpiercer") || C.Id==TEXT("arrowrain") || C.Id==TEXT("hawkeye"))
+		return Archery(C, MoveTemp(Land));
 	if (C.Lv >= 3)
 	{
 		const FVector3f Palm = C.Hand(C.Target);
@@ -1313,7 +1666,7 @@ float FSFSpellFX::Play(const FSFFxCast& C, TFunction<void(int32)> Land)
 		{
 			FVector3f Right, Vertical;
 			CamBasis(Right, Vertical);
-			PaintImpact(*Splats, Skill, Rank, Targets[Index], Right, Vertical);
+			if (UsesPaint()) PaintImpact(*Splats, Skill, Rank, Targets[Index], Right, Vertical);
 			const auto& H = Targets[Index];
 			const FVector Feet = FVector(H.Feet) * 100.;
 			const FVector Chest = FVector(H.Chest()) * 100.;
@@ -1340,14 +1693,15 @@ float FSFSpellFX::Play(const FSFFxCast& C, TFunction<void(int32)> Land)
 			const bool Arc = Skill == TEXT("chain");
 			const bool Ward = Skill == TEXT("sanctuary");
 			const bool Sun = Skill == TEXT("sunlance");
-			if (Fire || Arc || Ward || Sun || Skill == TEXT("renewal"))
+			if (UsesSystems() && (Fire || Arc || Ward || Sun || Skill == TEXT("renewal") || (Look==ESFLook::Unreal && Index==0)))
 				SFEmitBurst(Owner, Fire ? TEXT("Flame") : Arc ? TEXT("Arc") : TEXT("Rune"), Feet + FVector(0,0,18), Power * .55f);
-			if (Fire && Index == 0)
+			if (UsesSystems() && Fire && Index == 0)
 				At(.16f, [this, Feet] { SFEmitBurst(Owner, TEXT("Smoke"), Feet + FVector(0,0,26), .65f); });
 
 			auto Piece = [this](const TCHAR* Shape, FLinearColor Tint, FVector Start, FVector End, FRotator Rotation,
 				FVector Scale, float Delay, float Life)
 			{
+				if (!UsesSystems()) return;
 				TWeakObjectPtr<UStaticMeshComponent> Part = SFCreatePiece(Owner, Shape, Tint);
 				if (!Part.IsValid()) return;
 				Part->SetWorldLocation(Start);
@@ -2246,6 +2600,105 @@ float FSFSpellFX::Bomb(const FSFFxCast& C, TFunction<void(int32)> Land)
 		for (int32 i = 0; i < C.Hits.Num(); ++i) Land(i);
 	});
 	return 1.25f;
+}
+
+// The rules have already rolled every hit. Travel only schedules the presentation.
+float FSFSpellFX::Archery(const FSFFxCast& C, TFunction<void(int32)> Land)
+{
+	const bool Rain = C.Id==TEXT("arrowrain"), Wind = C.Id==TEXT("windpiercer");
+	const bool Pin = C.Id==TEXT("pinshot"), Hawk = C.Id==TEXT("hawkeye");
+	const bool Show = Splats && !FParse::Param(FCommandLine::Get(),TEXT("FXNoParticles"));
+	const auto* Style = sf::StyleFor(TCHAR_TO_UTF8(*C.Id),"ranger");
+	const auto Hue = Style ? L(UTF8_TO_TCHAR(Style->color),2.f) : L(TEXT("#dfa04f"),1.4f);
+	const auto Edge = Style ? L(UTF8_TO_TCHAR(Style->highlight),3.f) : L(TEXT("#ffedbb"),2.f);
+	const FVector3f Bow = C.Hand(C.Target);
+	const float Release = .31f, Scale = LVS(C.Lv);
+	ChargeSeconds = Release;
+	if (Show)
+	{
+		// Draw the fletching into the bow. Hawk's Eye closes a sight around the victim.
+		const FVector3f Focus = Hawk && C.Hits.Num() ? C.Hits[0].Chest() : Bow;
+		FVector3f Right, Vertical;
+		CamBasis(Right,Vertical);
+		for (int32 I=0; I<4; ++I)
+		{
+			const FVector3f Axis = (I<2 ? Right : Vertical)*(I%2 ? -1.f : 1.f);
+			Flight(0.f,Focus+Axis*.62f,Focus+Axis*(Hawk?.17f:.02f),Release,0.f,
+				[this,Edge](const FVector3f& P,float,const FVector3f& Dir,float) {
+					Emit(FSplat(P).Lifetime(.055f).Rad(.021f).Stretch(3.f,2,Dir).Color(Edge).Alpha(.8f).Fade(0.f,.5f));
+				});
+		}
+	}
+	// Orient the shaft and trailing vanes along the tangent of the ballistic arc.
+	auto Arrow = [this,Show,Hue,Edge,Scale,Wind](FVector3f A,FVector3f B,float Start,float Duration,float Arc) {
+		if (!Show) return;
+		Flight(Start,A,B,Duration,Arc,[this,Delta=B-A,Arc,Hue,Edge,Scale,Wind](const FVector3f& P,float,const FVector3f&,float K) {
+			const FVector3f Dir = Up(Delta,4.f*Arc*(1.f-2.f*K)).GetSafeNormal();
+			const FVector3f Side = FVector3f(-Dir.Y,Dir.X,0.f).GetSafeNormal();
+			Emit(FSplat(P-Dir*.20f).Lifetime(.042f).Rad(.024f).Stretch(9.f,2,Dir).Color(Edge).Alpha(1.f).Fade(0.f,.25f));
+			Emit(FSplat(P-Dir*.36f).Lifetime(.13f).Rad(.044f*Scale,.005f).Stretch(4.f,2,Dir).Color(Hue).Alpha(.65f).Fade(0.f,.7f));
+			for (float Sign : {-1.f,1.f})
+			{
+				const FVector3f Wing = Wind ? Side*(Sign*.14f*FMath::Sin(K*UE_PI)) : Side*(Sign*.045f);
+				Emit(FSplat(P-Dir*.09f+Wing).Lifetime(.044f).Rad(.019f).Stretch(4.f,2,(Dir-Side*Sign*.55f).GetSafeNormal()).Color(Edge).Alpha(.92f).Fade(0.f,.5f));
+			}
+		});
+	};
+	float End = Release;
+	auto Contact = [this,&C,&End,Show,Hue,Edge,Scale,Pin,Hawk,Land](int32 I,float Time) {
+		End = FMath::Max(End,Time);
+		At(Time,[this,I,H=C.Hits[I],Show,Hue,Edge,Scale,Pin,Hawk,Land] {
+			if (Show && !H.bMiss)
+			{
+				const auto P = Pin ? Up(H.Feet,.12f) : H.Chest();
+				Flash(P,.23f*Scale,Edge,.12f);
+				Sparks(P,Hue,Hawk?14:6,2.1f*Scale);
+				if (Pin) Glyph(Up(H.Feet,.04f),.43f,Hue,.62f,-1.6f);
+				if (Hawk) { Shake(.12f); HitStop(.045f); }
+			}
+			Land(I);
+		});
+	};
+	if (Wind)
+	{
+		// Pass through each enemy in board order, including changes in elevation.
+		FVector3f Last = Bow;
+		for (int32 I=0; I<C.Hits.Num(); ++I)
+		{
+			const auto& H = C.Hits[I];
+			const float Time = Release+.09f*(FMath::Abs(H.Tx-C.Cx)+FMath::Abs(H.Tz-C.Cz));
+			const auto Point = Up(H.Chest(),H.bMiss?.75f:0.f);
+			Arrow(Last,Point,End,Time-End,0.f);
+			Contact(I,Time);
+			Last = Point;
+		}
+		const float Finish = Release+.09f*(FMath::Abs(C.Tx-C.Cx)+FMath::Abs(C.Tz-C.Cz));
+		if (Finish>End) Arrow(Last,Up(C.Target,.65f),End,Finish-End,0.f);
+		End = FMath::Max(End,Finish);
+	}
+	else
+	{
+		for (int32 I=0; I<C.Hits.Num(); ++I)
+		{
+			const auto& H = C.Hits[I];
+			const float Start = Release+(Rain?.045f*I:0.f);
+			const float Duration = Rain?.67f:Hawk?.22f:.32f;
+			const auto Target = Up(Pin?Up(H.Feet,.14f):H.Chest(),H.bMiss?1.4f:0.f);
+			Arrow(Bow,Target,Start,Duration,Rain?2.35f:Hawk?.03f:.22f);
+			Contact(I,Start+Duration);
+		}
+		if (Rain && Show)
+		{
+			// Fill the gaps in the volley without inventing additional hits.
+			for (const auto& Tile : C.AoeTiles)
+			{
+				if (C.Hits.ContainsByPredicate([Tile](const FSFFxHit& H) { return (H.Feet-Tile).SizeSquared2D()<.04f; })) continue;
+				Arrow(Bow,Up(Tile,.04f),Release+.04f,.68f,2.35f);
+			}
+			End = FMath::Max(End,Release+.72f);
+		}
+	}
+	return End+.38f;
 }
 
 float FSFSpellFX::Melee(const FSFFxCast& C, TFunction<void(int32)> Land)

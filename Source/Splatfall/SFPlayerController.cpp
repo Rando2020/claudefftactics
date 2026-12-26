@@ -104,6 +104,15 @@ void ASFPlayerController::PlayerTick(float DeltaTime)
 		int32 Choice=Picker::NoHit;
 		if (!FX.HideUI && WasInputKeyJustPressed(EKeys::LeftMouseButton) && GetMousePosition(MX,MY))
 			Choice=Picker::Layout(VW,VH).Hit(MX,MY,FX.Browsing,FX.BrowserPage,FX.Ids.Num(),FX.Ranks[FX.NextPick]);
+		if (Choice==Picker::Style || WasInputKeyJustPressed(EKeys::V))
+		{
+			const FString& Selected = FX.Ids[FX.NextPick];
+			const int32 Count = Selected==TEXT("fireball") || Selected==TEXT("frost") ? 5 : 4;
+			FX.NextLook = ESFLook((int32(FX.NextLook)+1)%Count);
+			FX.Queue = true;
+			FX.Browsing = false;
+			return;
+		}
 		if (FX.HideUI || WasInputKeyJustPressed(EKeys::Escape)) FX.Browsing=false;
 		if (Choice==Picker::Browse || WasInputKeyJustPressed(EKeys::Tab))
 		{
@@ -181,7 +190,9 @@ void ASFPlayerController::PlayerTick(float DeltaTime)
 			if (const ASFHUD* Hud = Cast<ASFHUD>(GetHUD()))
 			{
 				const int32 Idx = GetMousePosition(MX, MY) ? Hud->StageHitAt(FVector2D(MX, MY)) : -1;
-				if (Idx >= 0 && Idx < Count) { M->SelectedStage = Idx; M->Advance(); }
+				if (Idx >= 0 && Idx < Count) M->SelectedStage = Idx;
+    else if (Idx == Count) M->Advance();
+    else if (Idx == Count+1) M->VisitCamp();
 			}
 		}
 		if (WasInputKeyJustPressed(EKeys::M)) M->ToggleMusic();

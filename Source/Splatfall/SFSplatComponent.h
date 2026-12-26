@@ -90,6 +90,9 @@ public:
 	USFSplatComponent();
 
 	void Add(const FSplat& S);
+#if !UE_BUILD_SHIPPING
+	void ClearPreview() { Parts.Reset(); PushToRenderer(); }
+#endif
 	void AddSpell(FSplat S) { S.bFacet = true; Add(S); }
 	int32 Count() const { return Parts.Num(); }
 	float Clock() const { return SimTime; }

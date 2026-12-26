@@ -4,30 +4,36 @@ param(
     [ValidatePattern('^[a-zA-Z0-9_]+$')][string]$Skill = 'fireball',
     [ValidateRange(1,3)][int]$Rank = 3,
     [ValidateRange(1,3)][int]$Board = 1,
+    [ValidateSet('Hybrid','Splat','Painted','Unreal','Studio')][string]$Look = 'Hybrid',
     [ValidateSet('Board','Fire','Ice','Holy')][string]$Field = 'Board',
     [ValidateSet('Skill','Solo','Area')][string]$Formation = 'Skill',
-    [switch]$Profile, [switch]$Record, [switch]$Suite, [switch]$Capture, [switch]$Headless,
+    [switch]$Profile, [switch]$Record, [switch]$Suite, [switch]$AllLooks, [switch]$Capture, [switch]$Headless,
     [string]$EngineRoot = "$HOME\Epic Games\UE_5.9",
     [int]$TimeoutSeconds = 900
 )
 $ErrorActionPreference = 'Stop'
+if ($AllLooks) {
+    $Suite = $true
+    $Look = 'Hybrid'
+}
 if ($Record -and ($Suite -or $Capture)) { throw 'Record one cast at a time, without -Suite or -Capture.' }
 if (($Capture -or $Record) -and $Headless) { throw 'Screenshots require a rendering device. Omit -Headless.' }
 $root = Split-Path -Parent $PSScriptRoot
-$project = Join-Path $root 'Splatfall.uproject'
+$project = & "$PSScriptRoot/Resolve-PlayProject.ps1" -EngineRoot $EngineRoot
 $exe = Join-Path $EngineRoot 'Engine\Binaries\Win64\UnrealEditor.exe'
 if (!(Test-Path $exe)) { throw 'Pass -EngineRoot with the path to UE_5.9.' }
-if (!(Test-Path "$root\Binaries\Win64\UnrealEditor-Splatfall.dll")) { throw 'Build SplatfallEditor Development first.' }
 $logs = New-Item -ItemType Directory -Force -Path "$root\Saved\Logs"
 $log = Join-Path $logs.FullName ("FXLab-" + [guid]::NewGuid().ToString('N') + ".log")
 $options = @(('"'+$project+'"'), '/Engine/Maps/Entry', '-game', '-FXLab', "-FXSkill=$Skill", "-FXRank=$Rank", '-windowed', '-ResX=1600', '-ResY=900', ('-abslog="' + $log + '"'))
 $options += @("-FXBoard=$Board", "-FXField=$([array]::IndexOf(@('board','fire','ice','holy'),$Field.ToLowerInvariant()))", "-FXFormation=$([array]::IndexOf(@('skill','solo','area'),$Formation.ToLowerInvariant()))")
+$options += "-FXLook=$Look"
 if ($Suite -or $Headless -or $Record) { $options += '-NoSound' }
 if ($Profile) { $options += @('-ExecCmds="stat unit"', '-trace=cpu,gpu,frame,bookmark', ('-tracefile="' + $log.Replace('.log','.utrace') + '"')) }
 if ($Record) { $options += '-FXRecord' }
 if ($Capture) { $options += '-FXCapture' }
 if ($Suite -or $Headless -or $Record) { $options += @('-ExitAfterPreview','-unattended','-UseFixedTimeStep','-FPS=30') }
 if ($Suite) { $options += '-FXSuite' }
+if ($AllLooks) { $options += '-FXAllLooks' }
 if ($Headless) { $options += @('-NullRHI','-NoShaderCompile') }
 Write-Host "Splatfall FX Lab log: $log"
 $window = @{}
@@ -47,8 +53,8 @@ if ($process.ExitCode -ne 0 -or $report -match 'Fatal error|Ensure condition fai
 if ($report -match 'FXLab unknown skill') { throw "Unknown skill. Inspect $log" }
 if ($Suite -and $report -notmatch 'FXLab suite complete casts=[1-9][0-9]* failures=0\b') { throw "Incomplete or failing suite. Inspect $log" }
 if ($report -notmatch 'FXLab \w+ rank=\d+ hits=') { throw "No completed casts. Inspect $log" }
-$results = foreach ($m in [regex]::Matches($report, 'FXLab (\w+) rank=(\d+) hits=(\d+)/(\d+) peakSplats=(\d+) avgMs=([\d.]+) maxMs=([\d.]+)')) {
-    [pscustomobject]@{Skill=$m.Groups[1].Value;Rank=$m.Groups[2].Value;Hits=$m.Groups[3].Value;Expected=$m.Groups[4].Value;PeakSplats=$m.Groups[5].Value;MeanFrameMs=$m.Groups[6].Value;WorstFrameMs=$m.Groups[7].Value}
+$results = foreach ($m in [regex]::Matches($report, 'FXLab (\w+) rank=(\d+) hits=(\d+)/(\d+) peakSplats=(\d+) avgMs=([\d.]+) maxMs=([\d.]+) look=(\w+) packages=(\d+)')) {
+    [pscustomobject]@{Look=$m.Groups[8].Value;StudioPackages=$m.Groups[9].Value;Skill=$m.Groups[1].Value;Rank=$m.Groups[2].Value;Hits=$m.Groups[3].Value;Expected=$m.Groups[4].Value;PeakSplats=$m.Groups[5].Value;MeanFrameMs=$m.Groups[6].Value;WorstFrameMs=$m.Groups[7].Value}
 }
 if (!$results -or @($results | Where-Object { $_.Hits -ne $_.Expected }).Count) { throw "Unexpected callback count. Inspect $log" }
 $results | Export-Csv -LiteralPath $log.Replace('.log','.csv') -NoTypeInformation

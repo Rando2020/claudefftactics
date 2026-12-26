@@ -33,7 +33,7 @@ public:
 	void AdjustMusic(float Change);
 	bool HasTrack(int32 Page) const;
 #endif
-	void CastCue(int32 Rank, bool bPhysical, bool bHoly, float ChargeSeconds);
+	void CastCue(const FString& AbilityId, const FString& Job, int32 Rank, bool bPhysical, bool bHoly, float ChargeSeconds);
 #if !UE_BUILD_SHIPPING
 	bool bSoundLab = false;
 	int32 CueIndex = 0;

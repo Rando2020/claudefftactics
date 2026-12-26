@@ -40,6 +40,7 @@ struct ClassDef
 const std::map<std::string, ClassDef>& Classes()
 {
 	static const std::map<std::string, ClassDef> C = {
+		{"ranger", {"Ranger", 32, 18, 10, 4, 4, 4, 8, 4, 4, 1.f, {"pinshot", "windpiercer", "arrowrain", "hawkeye"}}},
 		{"knight", {"Knight", 46, 24, 13, 3, 7, 3, 8, 4, 3, 1.f, {"shockwave", "guard", "runeblade", "anchorfall", "bash", "intercept", "cleave", "iron", "rush", "breakarmor", "sentinel", "split", "lionheart", "eternal", "heavenfall", "wrath", "trinity", "leap", "earthbreaker", "bastion", "prismatic"}}},
 		{"mage", {"Arcanist", 28, 48, 5, 15, 3, 8, 7, 3, 2, 1.f, {"fireball", "frost", "chain", "stormdebt", "cinder", "rime", "fulgur", "flare", "whiteout", "staticarc",
 			"firewall", "detonate", "prison", "icewall", "beacon", "conduction", "thermal", "tempest", "sunfall", "winterhold", "thundercrown"}}},
@@ -74,6 +75,11 @@ AbilityLevel Lv(int mp, float power, const char* desc)
 	return l;
 }
 
+bool Archery(const std::string& id)
+{
+	return id=="pinshot" || id=="windpiercer" || id=="arrowrain" || id=="hawkeye";
+}
+
 int Sign(int v) { return (v > 0) - (v < 0); }
 int RoundI(float v) { return static_cast<int>(std::floor(v + 0.5f)); } // matches JS Math.round for our ranges
 } // namespace
@@ -86,6 +92,24 @@ const std::map<std::string, Ability>& Abilities()
 			Ability a = Make("attack", "Attack", Kind::Phys, 1, 1, 0, {Lv(0, 1.f, "Weapon strike. Side and back hits are stronger.")});
 			a.vert = 2;
 			m["attack"] = a;
+			m["pinshot"] = Make("pinshot", "Pinning Shot", Kind::Phys, 5, 1, 0,
+				{Lv(6, .85f, "Pin a foe in place for one turn. They can still act."),
+				 Lv(8, 1.05f, "Pin a foe for one turn with a stronger shot."),
+				 Lv(10, 1.25f, "Pin a foe for one turn with a heavy arrow.")});
+			m["windpiercer"] = Make("windpiercer", "Windpiercer", Kind::Phys, 6, 1, 0, {
+				Lv(5, .80f, "Shoot through foes in a straight line. Spares allies."),
+				Lv(7, 1.f, "Stronger line shot through foes. Spares allies."),
+				Lv(9, 1.2f, "Heavy line shot through foes. Spares allies.")});
+			m["windpiercer"].line = true;
+			m["arrowrain"] = Make("arrowrain", "Arrow Rain", Kind::Phys, 5, 2, 1, {
+				Lv(7, .70f, "Rain arrows on foes in a five-tile cross."),
+				Lv(9, .90f, "A stronger volley over the same five-tile cross."),
+				Lv(12, 1.10f, "Heavy arrows strike foes in a five-tile cross.")});
+			m["hawkeye"] = Make("hawkeye", "Hawk's Eye", Kind::Phys, 6, 2, 0, {
+				Lv(6, 1.f, "Never misses. Break armor for 2 turns."),
+				Lv(8, 1.2f, "Never misses. Break armor for 3 turns."),
+				Lv(11, 1.45f, "Never misses. Break armor for 4 turns.")});
+			m["hawkeye"].hitMin = 100;
 		}
 		{
 			AbilityLevel l1 = Lv(10, 1.3f, "3x3 blast. Grass burns for two unit turns."); l1.aoe = 1;
@@ -307,6 +331,7 @@ const std::map<std::string, Item>& Items()
 			return m[id] = it;
 		};
 		// what everyone sets out in
+		add("ash_bow", "Ash Longbow", Slot::Weapon, "ranger", {0, 0, 3, 0, 0, 0, 0, 0, 0}, "Rowan carved a hawk into each tip.");
 		add("squire_sword", "Squire's Longsword", Slot::Weapon, "knight",                    {0, 0, 3, 0, 0, 0, 0, 0, 0}, "Plain steel, well kept.");
 		add("visored_helm", "Visored Helm", Slot::Head, "knight",                            {4, 0, 0, 0, 2, 0, 0, 0, 0}, "The plume was Seren's idea.");
 		add("lion_tabard", "Lion Tabard", Slot::Body, "knight",                              {8, 0, 0, 0, 3, 1, 0, 0, 0}, "Plate under the colours of the Hollow.");
@@ -321,8 +346,8 @@ const std::map<std::string, Item>& Items()
 		add("prayer_bell", "Prayer Bell", Slot::Accessory, "",                               {0, 4, 0, 0, 0, 1, 0, 0, 0}, "Rings once at dawn on its own.");
 		// what the enemy carries
 		add("rusty_dagger", "Rusty Dagger", Slot::Weapon, "goblin",                          {0, 0, 3, 0, 0, 0, 0, 0, 0}, "Mostly rust.");
-		add("raider_cap", "Raider's Cap", Slot::Head, "goblin",                              {3, 0, 0, 0, 1, 0, 0, 0, 0}, "The feather is stolen too.");
-		add("raider_leathers", "Raider's Leathers", Slot::Body, "goblin",                    {5, 0, 0, 0, 1, 0, 0, 0, 0}, "Pockets full of flasks.");
+		add("raider_cap", "Raider's Cap", Slot::Head, "goblin ranger",                              {3, 0, 0, 0, 1, 0, 0, 0, 0}, "The feather is stolen too.");
+		add("raider_leathers", "Raider's Leathers", Slot::Body, "goblin ranger",                    {5, 0, 0, 0, 1, 0, 0, 0, 0}, "Pockets full of flasks.");
 		add("red_scarf", "Red Scarf", Slot::Accessory, "goblin",                             {0, 0, 0, 0, 0, 0, 1, 0, 0}, "Goes faster.");
 		add("spiked_club", "Spiked Club", Slot::Weapon, "brute",                             {0, 0, 5, 0, 0, 0, 0, 0, 0}, "A tree, more or less.");
 		add("horned_helm", "Horned Helm", Slot::Head, "brute",                               {6, 0, 0, 0, 2, 0, 0, 0, 0}, "The horns are his.");
@@ -363,6 +388,7 @@ namespace
 const std::map<std::string, std::vector<std::string>>& Outfits()
 {
 	static const std::map<std::string, std::vector<std::string>> M = {
+		{"ranger", {"ash_bow", "raider_cap", "raider_leathers", "squire_belt"}},
 		{"knight", {"squire_sword", "visored_helm", "lion_tabard", "squire_belt"}},
 		{"mage", {"oak_staff", "star_hat", "star_robe", "focus_ring"}},
 		{"cleric", {"sun_mace", "pilgrim_veil", "sun_vestments", "prayer_bell"}},
@@ -388,6 +414,7 @@ bool Battle::CanEquip(const Unit& u, const Item& it)
 void Battle::RefreshStats(Unit& u)
 {
 	Stats t = u.base;
+ AddStats(t,u.job.growth,1);
 	if (u.job.passive=="steadfast") t.def+=2;
 	if (u.job.passive=="deepwell") { t.mp+=8; t.ma+=1; }
 	if (u.job.passive=="dawnstep") { t.move++; t.mdef++; }
@@ -625,6 +652,7 @@ const std::vector<Stage>& Stages()
 			{
 				{"Aldric", "knight", Team::Player, 3, 2}, {"Seren", "mage", Team::Player, 1, 1}, {"Lys", "cleric", Team::Player, 2, 0},
 				{"Snik", "goblin", Team::Enemy, 8, 7}, {"Grub", "goblin", Team::Enemy, 10, 8}, {"Morg", "brute", Team::Enemy, 9, 10},
+				{"Rowan", "ranger", Team::Player, 4, 1},
 			},
 			{
 				{2,6,Field::Wet,12,0}, {1,6,Field::Wet,12,0}, {3,6,Field::Wet,12,0},
@@ -635,6 +663,7 @@ const std::vector<Stage>& Stages()
 			{
 				{"", "Where spells land, the ground remembers. Fire keeps burning. Frost stays frozen."},
 				{"Aldric", "Raiders torched the Hollow last night. Their tracks lead up Ember Ridge."},
+				{"Rowan", "Three sets of tracks. Give me a clear shot and I can pin one by the bridge."},
 				{"Seren", "I can freeze the stream if they hold the bridge. Watch your footing."},
 				{"Lys", "Then we go around it, or we make it burn for us."},
 			},
@@ -665,6 +694,7 @@ const std::vector<Stage>& Stages()
 			{
 				{"Aldric", "knight", Team::Player, 1, 5}, {"Seren", "mage", Team::Player, 0, 3}, {"Lys", "cleric", Team::Player, 1, 7},
 				{"Vael", "hexer", Team::Enemy, 11, 5}, {"Snik", "goblin", Team::Enemy, 10, 3, 1}, {"Grub", "goblin", Team::Enemy, 10, 8, 1},
+				{"Rowan", "ranger", Team::Player, 1, 4},
 			},
 			{}, // the ice sheet is added below
 			{
@@ -700,6 +730,7 @@ const std::vector<Stage>& Stages()
 				{"Aldric", "knight", Team::Player, 5, 1}, {"Seren", "mage", Team::Player, 4, 0}, {"Lys", "cleric", Team::Player, 7, 1},
 				{"Vael", "hexer", Team::Enemy, 5, 9, 1}, {"Morg", "brute", Team::Enemy, 6, 8},
 				{"Snik", "goblin", Team::Enemy, 3, 7}, {"Grub", "goblin", Team::Enemy, 8, 7},
+				{"Rowan", "ranger", Team::Player, 6, 0},
 			},
 			{
 				{5, 8, Field::Holy, LASTING, 4}, {6, 8, Field::Holy, LASTING, 4},
@@ -1223,25 +1254,26 @@ std::vector<TrainingRow> Training(const Battle& b,const Unit& u,int page)
 		{"knight","Knight","steadfast","Steadfast","+2 DEF and sure footing on ice",{"bulwark","aegis","onslaught"}},
 		{"mage","Black Mage","deepwell","Deep Well","+8 MP and +1 magic",{"steam","sleet","plasma"}},
 		{"cleric","White Mage","dawnstep","Dawn Step","+1 movement and +1 magic defense",{"grace","vigil","refuge"}},
+		{"ranger","Ranger",nullptr,nullptr,nullptr,{nullptr,nullptr,nullptr}},
 		{"shaper","Landshaper","landstride","Land Stride","+1 movement and burning ground does no harm",{nullptr,nullptr,nullptr}}};
 	if (page==3 || page==4) rows.push_back({"","Unequip","Leave this slot open.","",true});
 	for (const auto& school:schools)
 	{
 		const auto& c=Classes().at(school.key);
-		const bool shaper=!school.links[0]; // no character art yet, so it is taken as a second class
+		const bool shaper=std::string(school.key)=="shaper"; // no character art yet, so it is taken as a second class
 		const bool current=u.cls==school.key || (shaper && u.job.second==school.key);
 		if (page==3 && shaper) rows.push_back({school.key,std::string(school.name)+"   second class",
 			"Adds Downpour, Flash Freeze, Gale, Rockfall and Land's Wrath. Select again to take it off.",current?"Active":"Equip",true});
-		const bool known=u.job.learned.count(school.perk)>0;
+		const bool known=school.perk && u.job.learned.count(school.perk)>0;
 		if (page==1 && !shaper) rows.push_back({school.key,school.name,
 			"Standard kit   HP "+std::to_string(c.hp)+"   MP "+std::to_string(c.mp)+"   Attack "+std::to_string(c.pa)+"   Magic "+std::to_string(c.ma),
 			current?"Active":"Change",!current});
-		if ((page==2 && current && !known) || (page==4 && known))
+		if ((school.perk && page==2 && current && !known) || (page==4 && known))
 			rows.push_back({school.perk,school.title,school.effect,known?(u.job.passive==school.perk?"Active":"Equip"):"20 JP   Passive",known || u.job.jp>=20});
 		if (page==2 && current)
 		{
 			auto ids=c.spells;
-			if (!shaper) ids.insert(ids.end(),school.links,school.links+3);
+			if (school.links[0]) ids.insert(ids.end(),school.links,school.links+3);
 			for (const auto& id:ids)
 			{
 				int cost=b.LearnCost(u,id), rank=b.SpellLv(u,id);
@@ -1369,6 +1401,14 @@ Resolved Battle::AbFor(const Unit& u, const std::string& id, int rank) const
 	r.burn = L.burn; r.slow = L.slow; r.protect = L.protect; r.regen = L.regen;
 	r.pierce = L.pierce; r.chain = L.chain; r.pillars = L.pillars;
 	r.desc = L.desc;
+	// Keep the shared melee attack unchanged for every other job.
+	if (id == "attack" && u.cls == "ranger")
+	{
+		r.name = "Bow Shot";
+		r.range = 5;
+		r.vert = 4;
+		r.desc = "Shoot one target up to five tiles away.";
+	}
 	if (id=="runeblade" || id=="prismatic")
 	{
 		const Tile* t = BladeSource(u);
@@ -1409,6 +1449,14 @@ std::vector<Step> Battle::AoeTiles(const Resolved& ab, int tx, int tz) const
 {
 	std::vector<Step> out;
 	if (!InBounds(tx, tz)) return out;
+	if (ab.id=="windpiercer")
+	{
+		const int dx=Sign(tx-ab.originX), dz=Sign(tz-ab.originZ);
+		if (dx && dz) return out;
+		for (int k=1; k<=Manh(tx,tz,ab.originX,ab.originZ) && k<=ab.range; ++k)
+			out.push_back({ab.originX+k*dx,ab.originZ+k*dz});
+		return out;
+	}
 	if (ab.id=="cleave")
 	{
 		const int dx=tx-ab.originX, dz=tz-ab.originZ;
@@ -1521,7 +1569,7 @@ std::vector<int> Battle::Affected(const Resolved& ab, const Unit& caster, int tx
 			list.push_back(best->id);
 		}
 	}
-	else if (ab.line)
+	else if (ab.line && ab.id!="windpiercer")
 	{
 		const int dx = Sign(tx - caster.x), dz = Sign(tz - caster.z);
 		const int n = Manh(caster.x, caster.z, tx, tz);
@@ -1573,7 +1621,7 @@ std::vector<int> Battle::Affected(const Resolved& ab, const Unit& caster, int tx
 		list.erase(std::remove_if(list.begin(),list.end(),[&](int i){
 			return (units[i].team==caster.team)!=(ab.kind==Kind::Heal || ab.kind==Kind::Buff);
 		}),list.end());
-	if (Landshaping(ab.id))
+	if (Landshaping(ab.id) || Archery(ab.id))
 		list.erase(std::remove_if(list.begin(),list.end(),[&](int i){return units[i].team==caster.team;}),list.end());
 	// Redirect only direct attacks. Area effects and chains keep their original footprint.
 	if (list.size()==1 && primary && primary->team!=caster.team && ab.kind!=Kind::Buff && ab.kind!=Kind::Heal &&
@@ -1594,7 +1642,7 @@ std::vector<int> Battle::Affected(const Resolved& ab, const Unit& caster, int tx
 bool Battle::ValidTarget(const Resolved& ab, const Unit& caster, int tx, int tz) const
 {
 	if (!ab.lv || !InBounds(tx,tz) || !ReadyFocus(caster,ab.id)) return false;
-	if (ElementFX(ab.id)!=ab.id && (ab.id=="sunthread" || ab.id=="anchorfall" || ab.id=="stormdebt" || caster.cls=="knight" || caster.cls=="cleric"))
+	if (Archery(ab.id) || (ElementFX(ab.id)!=ab.id && (ab.id=="sunthread" || ab.id=="anchorfall" || ab.id=="stormdebt" || caster.cls=="knight" || caster.cls=="cleric")))
 	{
 		const int distance=Manh(tx,tz,caster.x,caster.z);
 		if (distance<ab.minRange || distance>ab.range || (ab.line && tx!=caster.x && tz!=caster.z)) return false;
@@ -1709,7 +1757,7 @@ ActionResult Battle::Perform(Unit& caster, const Resolved& ab, int tx, int tz)
 	ActionResult res;
 	if (!ab.lv || ab.lv > SpellLv(caster, ab.id) || ab.mp > caster.mp) return res;
 	if (!caster.alive || !ReadyFocus(caster,ab.id)) return res;
-	if ((ElementFX(ab.id)!=ab.id || Battlefield(ab.id) || Ultimate(ab.id) || ab.id=="guard" || ab.leap) && !ValidTarget(ab,caster,tx,tz)) return res;
+	if ((Archery(ab.id) || ElementFX(ab.id)!=ab.id || Battlefield(ab.id) || Ultimate(ab.id) || ab.id=="guard" || ab.leap) && !ValidTarget(ab,caster,tx,tz)) return res;
 	FaceToward(caster, tx, tz);
 	res.hits = Resolve(ab, caster, tx, tz);
 	const bool paints = CanCastOnGround(ab, caster, tx, tz);
@@ -1858,6 +1906,7 @@ ActionResult Battle::Perform(Unit& caster, const Resolved& ab, int tx, int tz)
 			res.mpReturned=std::min(5,caster.mpMax-caster.mp);
 			caster.mp+=res.mpReturned;
 		}
+		if (id=="hawkeye") u.st.broken=std::max(u.st.broken,1+ab.lv);
 		if (id=="breakarmor" || id=="wrath") u.st.broken=std::max(u.st.broken,id=="breakarmor"?2+ab.lv:3);
 		if (id=="judgment" && u.st.broken) res.combo="execution";
 		if (ElementFX(id)=="chain") u.st.charged=2;
@@ -1869,7 +1918,7 @@ ActionResult Battle::Perform(Unit& caster, const Resolved& ab, int tx, int tz)
 		if (u.team!=caster.team && caster.cls!="cleric") earned=true;
 		if (u.cls=="knight" && (u.st.protect || u.st.barrier || u.st.iron)) u.focus=std::min(3,u.focus+1);
 		if (ab.id=="revelation" || ab.id == "judgment" || ab.id=="prismatic" || (ab.id=="runeblade" && ab.lv==3)) u.st.protect = 0;
-		if (ab.id == "prison" || ab.id == "winterhold") u.st.prison = 1;
+		if (ab.id == "pinshot" || ab.id == "prison" || ab.id == "winterhold") u.st.prison = 1;
 		if (ab.id == "landswrath")
 		{
 			const Tile& ground = tiles[u.z][u.x];
@@ -2003,12 +2052,39 @@ ActionResult Battle::Perform(Unit& caster, const Resolved& ab, int tx, int tz)
 		}
 	}
 	if (ab.leap) FaceNearestFoe(caster);
-	// One reward per committed action, independent of hits, targets or terrain.
+	// A landed action awards one share of experience and JP regardless of target count.
+	const bool connected = std::any_of(res.hits.begin(), res.hits.end(), [](const Hit& hit) { return !hit.miss; });
+	const bool placedTerrain = id == "icewall" || id == "beacon" ||
+		((Battlefield(id) || ElementFX(id) != id) && !res.fields.empty());
+	if (caster.team == Team::Player && (connected || placedTerrain))
+	{
+		res.jpEarned = 10;
+		caster.job.jp += res.jpEarned;
+	}
+	if (caster.team == Team::Player && connected)
+	{
+		auto& job = caster.job;
+		res.expEarned = 10;
+		job.exp += res.expEarned;
+		if (job.exp >= 100)
+		{
+			job.exp -= 100;
+			++job.level;
+			res.leveled = true;
+			res.gains.hp = 3;
+			res.gains.mp = 1;
+			if (caster.cls=="mage" || caster.cls=="cleric" || caster.cls=="hexer") res.gains.ma = 1;
+			else res.gains.pa = 1;
+			AddStats(job.growth,res.gains,1);
+			RefreshStats(caster);
+			if (caster.alive) caster.hp = std::min(caster.hpMax,caster.hp+res.gains.hp);
+			caster.mp = std::min(caster.mpMax,caster.mp+res.gains.mp);
+		}
+	}
 	if (caster.team == Team::Player && ab.id != "attack")
 	{
 		if (!FocusCost(id) && (earned || caster.cls=="mage")) caster.focus=std::min(3,caster.focus+1);
-		res.jpEarned = 10;
-		caster.job.jp += res.jpEarned;
+		
 		if ((caster.cls == "mage" || caster.cls == "cleric" || caster.cls=="knight") && Linked(caster,ElementFX(ab.id)))
 		{
 			res.mpReturned = std::max(0,std::min({2, ab.mp, caster.mpMax - caster.mp}));

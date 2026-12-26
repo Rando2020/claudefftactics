@@ -4,6 +4,10 @@ void ASFBattleManager::OpenLab()
 {
 	if (UnitActors.Num() < 3 || Lab.Active) return;
 	Lab = FLab();
+	FString RequestedLook;
+	if (FParse::Value(FCommandLine::Get(),TEXT("FXLook="),RequestedLook))
+		for (int32 I=0;I<=int32(ESFLook::Studio);++I)
+			if (RequestedLook.Equals(SFLookName(ESFLook(I)),ESearchCase::IgnoreCase)) Lab.NextLook=ESFLook(I);
 	for (const auto& Pair : sf::Abilities())
 	{
 		if (Pair.second.levels.empty()) continue;
@@ -132,9 +136,28 @@ void ASFBattleManager::TickLab(float Dt)
 			Lab.Hold = .9f;
 			return;
 		}
-		UE_LOG(LogTemp, Display, TEXT("FXLab %s rank=%d hits=%d/%d peakSplats=%d avgMs=%.2f maxMs=%.2f"), *Lab.Ids[Lab.Pick], Lab.Rank, Lab.Hits, Lab.Expected, Lab.Peak, Lab.SumMs / FMath::Max(1, Lab.Frames), Lab.MaxMs);
+		UE_LOG(LogTemp, Display, TEXT("FXLab %s rank=%d hits=%d/%d peakSplats=%d avgMs=%.2f maxMs=%.2f look=%s packages=%d"), *Lab.Ids[Lab.Pick], Lab.Rank, Lab.Hits, Lab.Expected, Lab.Peak, Lab.SumMs / FMath::Max(1, Lab.Frames), Lab.MaxMs, SFLookName(SpellFX.Look), Lab.StudioPackages);
+		if (!Lab.Auto && !Lab.Exit && Lab.Runs<4 && FParse::Param(FCommandLine::Get(),TEXT("FXHolyReview")))
+		{
+			const TCHAR* Sequence[]={TEXT("renewal"),TEXT("sanctuary"),TEXT("sunlance"),TEXT("judgment")};
+			const int32 Next=Lab.Ids.IndexOfByKey(FString(Sequence[Lab.Runs]));
+			if(Next!=INDEX_NONE){Lab.NextPick=Next;Lab.NextRank=Lab.Ranks[Next];Lab.Queue=true;return;}
+			++Lab.Failures;
+		}
 		if (Lab.Auto)
 		{
+			if (FParse::Param(FCommandLine::Get(), TEXT("FXAllLooks")))
+			{
+				const FString& Skill = Lab.Ids[Lab.Pick];
+				const ESFLook Last = Skill==TEXT("fireball") || Skill==TEXT("frost") ? ESFLook::Studio : ESFLook::Unreal;
+				if (Lab.Look < Last)
+				{
+					Lab.NextLook = ESFLook(int32(Lab.Look)+1);
+					Lab.Queue = true;
+					return;
+				}
+				Lab.NextLook = ESFLook::Hybrid;
+			}
 			if (++Lab.Rank > Lab.Ranks[Lab.Pick]) { Lab.Rank = 1; ++Lab.Pick; }
 			if (Lab.Pick == Lab.Ids.Num())
 			{
@@ -165,6 +188,7 @@ void ASFBattleManager::TickLab(float Dt)
 		FieldStr = FieldTarget;
 		bFieldsDirty = true;
 		if (Lab.SquareTiles.IsValid()) Lab.SquareTiles->DestroyComponent();
+		SpellFX.Look = ESFLook::Hybrid;
 		Lab = FLab();
 		State = ESFState::Title;
 		SceneAge = 0.f;
@@ -179,6 +203,7 @@ void ASFBattleManager::TickLab(float Dt)
 
 void ASFBattleManager::CastLab()
 {
+	if(Splats) Splats->ClearPreview();
 	const FString& Id = Lab.Ids[Lab.Pick];
 	const bool Square = Id==TEXT("fireball") && FParse::Param(FCommandLine::Get(),TEXT("FXSquareFire"));
 	if (Lab.SquareTiles.IsValid()) Lab.SquareTiles->ClearInstances();
@@ -251,6 +276,8 @@ void ASFBattleManager::CastLab()
 	FirePeak=0.f;
 	SyncFields(false);
 	const int32 Cells = sf::W * sf::D;
+	if(!Lab.Surface && (Id==TEXT("chain") || Id==TEXT("frost") || Fx.WhiteMagic()))
+		for(float& Strength:FieldTarget) Strength=0.f;
 	if (Lab.Surface && FieldTarget.Num() == 3 * Cells)
 	{
 		for (int32 Z = Fx.Tz - 2; Z <= Fx.Tz + 2; ++Z)
@@ -332,8 +359,9 @@ void ASFBattleManager::CastLab()
 	}
 	FieldStr = FieldTarget;
 	bFieldsDirty = true;
-	const bool Cluster = Lab.Formation == 2 && Fx.Aoe > 0 && !Ability.leap && Id != TEXT("slam");
-	const int32 CountWanted = Lab.Formation == 1 ? 1 : Cluster ? 4 : 1 + Level.chain + Level.pierce;
+	const bool Cluster = (Lab.Formation == 2 || (Lab.Formation==0 && Id==TEXT("judgment"))) && Fx.Aoe > 0 && !Ability.leap && Id != TEXT("slam");
+	const bool WindLine = Id == TEXT("windpiercer");
+	const int32 CountWanted = Lab.Formation == 1 ? 1 : WindLine ? 3 : Cluster ? 4 : 1 + Level.chain + Level.pierce;
 	const int32 Wanted = School==TEXT("guard") ? (Cluster ? 3 : 1) : (Id == TEXT("icewall") || Id == TEXT("beacon")) ? 0 : FMath::Min(UnitActors.Num() - 1, CountWanted);
 	if (School==TEXT("guard"))
 	{
@@ -350,8 +378,10 @@ void ASFBattleManager::CastLab()
 			const bool IsParty = Battle.units[I].team == sf::Team::Player;
 			if (I == Source || IsParty != (Pass == 0 ? PreferParty : !PreferParty)) continue;
 			const int32 J = Fx.Hits.Num();
-			const int32 X = Fx.Tx + (Cluster ? (J == 1 ? 1 : 0) : Ability.leap ? 1 : Level.pierce ? J : J % 2);
-			const int32 Z = Fx.Tz + (Cluster ? (J == 2 ? 1 : J == 3 ? -1 : 0) : Level.chain ? J / 2 : 0);
+			static const FIntPoint Relay[] = {{0,0},{2,0},{3,2},{1,3},{-1,2}};
+			const bool Spread=Id==TEXT("chain") && !Cluster && J<int32(UE_ARRAY_COUNT(Relay));
+			const int32 X = WindLine ? Fx.Tx - (Wanted-1-J) : Fx.Tx + (Spread ? Relay[J].X : Cluster ? (J == 1 ? 1 : 0) : Ability.leap ? 1 : Level.pierce ? J : J % 2);
+			const int32 Z = Fx.Tz + (Spread ? Relay[J].Y : Cluster ? (J == 2 ? 1 : J == 3 ? -1 : 0) : Level.chain ? J / 2 : 0);
 			if (!sf::Battle::InBounds(X,Z)) continue;
 			auto& H = Fx.Hits.AddDefaulted_GetRef();
 			H.Unit = I;
@@ -382,13 +412,20 @@ void ASFBattleManager::CastLab()
 		CasterActor->Leap(Origin, .35f, 55.f);
 	}
 	else if (Ability.leap) CasterActor->Leap(Aim);
-	else if (Close || Ability.line || Id == TEXT("bomb")) CasterActor->Lunge(Aim);
+	else if (Job == TEXT("ranger") || Close || Ability.line || Id == TEXT("bomb")) CasterActor->Lunge(Aim);
 	else CasterActor->Cast(.8f, Fx.Lv == 3);
 	if (!Wanted && Lab.Capture && !Lab.Record)
 	{
 		const FString File = FString::Printf(TEXT("Lab_%s_R%d_"), *Id, Lab.Rank);
 		After(.6f,[File]{ FScreenshotRequest::RequestScreenshot(File + TEXT(".png"),false,true); });
 	}
+	// Change styles only at cast boundaries. The same target list and callbacks serve every look.
+	if (Lab.NextLook==ESFLook::Studio && Id!=TEXT("fireball") && Id!=TEXT("frost"))
+		Lab.NextLook=ESFLook::Hybrid;
+	SpellFX.Look=Lab.Look=Lab.NextLook;
+	Lab.StudioPackages = SpellFX.PrepareCastEffects(Fx,Id,TileSize);
+	if (Lab.Look==ESFLook::Studio && !Lab.StudioPackages) SpellFX.Look=ESFLook::Hybrid;
+	UE_LOG(LogTemp,Display,TEXT("FXLook %s %s %d"),SFLookName(SpellFX.Look),*Id,Fx.Lv);
 	SpellFX.RankSeal(Fx,Id);
 	auto ImpactOnce = [this, Id, Job, Rank=Fx.Lv, Played=MakeShared<bool>(false)] {
 		if (!Lab.Auto && !*Played && Audio) { *Played=true; Audio->SpellImpact(Id,Job,Rank); }
@@ -465,14 +502,14 @@ void ASFBattleManager::CastLab()
 					bFieldsDirty = true;
 				}
 		WhiteTiles.Reset();
-	}) : SpellFX.Play(Fx,OnHit);
-	if (Audio && !Lab.Auto) Audio->CastCue(Fx.Lv, Ability.leap || Ability.kind == sf::Kind::Phys || Ability.kind == sf::Kind::Thrown,
+	}) : Id == TEXT("downpour") ? RainOver(Fx,OnHit) : SpellFX.Play(Fx,OnHit);
+	if (Audio && !Lab.Auto) Audio->CastCue(Id, Job, Fx.Lv, Ability.leap || Ability.kind == sf::Kind::Phys || Ability.kind == sf::Kind::Thrown,
 		Ability.kind == sf::Kind::Heal || Ability.kind == sf::Kind::Buff, SpellFX.LastChargeSeconds());
 	Lab.Peak = Lab.Frames = Lab.StageFrame = 0;
 	Lab.MaxMs = Lab.SumMs = 0.;
 	Lab.LastFrame = FPlatformTime::Seconds();
 	Lab.Clock = 0.f;
-	Lab.Duration = Fireball ? 2.55f : Length;
+	Lab.Duration = Fireball ? 2.55f : Fx.WhiteMagic() ? 1.8f : bIceRoute ? 2.22f : Length;
 	Lab.Hold = Length + 1.6f;
 	if (auto* Cam = CameraPawn())
 	{
@@ -507,16 +544,22 @@ void ASFBattleManager::TestCombatWhite()
 		if (FParse::Param(FCommandLine::Get(),TEXT("FXCapture")))
 			FScreenshotRequest::RequestScreenshot(Name+TEXT(".png"),false,false);
 	};
-	const char* Ids[] = {"renewal","sunthread","sunlance","sanctuary"};
-	for (int I=0; I<4; ++I)
+	const char* Ids[] = {"renewal","sunthread","sunlance","sanctuary","judgment"};
+	for (int I=0; I<int(UE_ARRAY_COUNT(Ids)); ++I)
 	{
 		const std::string Id = Ids[I];
-		const int Rank = I==1 ? 1 : 3, X = I==2 ? 6 : 4;
+		const int Rank = I==1 || I==4 ? 1 : 3, X = I==2 || I==4 ? 6 : 4;
 		Lys.job.learned[Id] = Rank;
 		const FString Name = TEXT("White_")+ToF(Id);
 		After(.6f+I*2.8f,[=,this] {
 			bActed = false;
-			if (I!=3) *Passed &= Battle.Paint(X,9,sf::Field::Fire,2,3,sf::Team::Enemy);
+			if (I<3) *Passed &= Battle.Paint(X,9,sf::Field::Fire,2,3,sf::Team::Enemy);
+			if (I==4)
+				for (int Enemy=3; Enemy<=5; ++Enemy)
+				{
+					Battle.units[Enemy].hp=150;
+					Battle.units[Enemy].st.protect=3;
+				}
 			SyncFields(false);
 			BeginTarget(Id,Rank);
 			HoverTile(X,9);
@@ -526,22 +569,25 @@ void ASFBattleManager::TestCombatWhite()
 		After(1.2f+I*2.8f,[=,this] {
 			HoverTile(X,9);
 			ClickTile(X,9);
-			After(.54f,[=] { Shot(Name+TEXT("_Cast")); });
-			After(.74f,[=] { Shot(Name+TEXT("_Hit")); });
-			After(1.13f,[=,this] {
+			const float LeadIn = CutInAge < CutInDuration ? CutInDuration - CutInAge : 0.f;
+			After(LeadIn+.54f,[=] { Shot(Name+TEXT("_Cast")); });
+			After(LeadIn+.74f,[=] { Shot(Name+TEXT("_Hit")); });
+			After(LeadIn+1.13f,[=,this] {
 				const auto& A = Battle.units[0];
 				const auto Field = Battle.FieldAt(X,9);
 				const bool OK = WhiteTiles.IsEmpty() && (I==0 ? A.hp>30 && A.st.regen && Field==sf::Field::None :
 					I==1 ? A.st.barrier==8 && Field==sf::Field::None :
 					I==2 ? Battle.units[3].hp<150 && Field==sf::Field::Holy :
-					A.st.protect==3 && Field==sf::Field::Holy);
+					I==3 ? A.st.protect==3 && Field==sf::Field::Holy :
+					Battle.units[3].hp<150 && Battle.units[4].hp<150 && Battle.units[5].hp<150 &&
+					!Battle.units[3].st.protect && !Battle.units[4].st.protect && !Battle.units[5].st.protect);
 				*Passed &= OK;
 				Shot(Name+TEXT("_Result"));
 				UE_LOG(LogTemp,Display,TEXT("WhiteCombat %s ok=%d field=%d floaters=%d"),*Name,OK,int32(Field),Floaters.Num());
 			});
 		});
 	}
-	After(11.6f,[this,Passed] {
+	After(14.4f+CutInDuration,[this,Passed] {
 		for (int I=0; I<sf::HOLY_TURNS; ++I) Battle.AgeFields();
 		SyncFields(false);
 		*Passed &= Battle.FieldAt(4,9)==sf::Field::None && Battle.FieldAt(6,9)==sf::Field::None;
@@ -564,6 +610,7 @@ void ASFBattleManager::TestCombatStorm()
 		UnitActors[I]->SetFacing(I==Active ? 1 : -1,0);
 	};
 	const int32 X = Water ? 7 : 4, Z = Water ? 3 : 9;
+	const TArray<bool> OriginalBlocking = {Battle.tiles[Z][X].blocked, Battle.tiles[Z][X+1].blocked, Battle.tiles[Z][X+2].blocked};
 	Place(Active,X-2,Z);
 	Place(3,5,9);
 	Place(4,9,9);
@@ -595,14 +642,19 @@ void ASFBattleManager::TestCombatStorm()
 				After(.4f,[=,this] {
 					for (int32 I=0; I<sf::ICE_TURNS; ++I) Battle.AgeFields();
 					SyncFields(false);
-					const bool Pass = Frozen && Battle.tiles[Z][X].blocked && Battle.tiles[Z][X+2].blocked;
+					bool Pass = Frozen && Battle.tiles[Z][X].water && Battle.tiles[Z][X+2].water;
+					for (int32 J=0; J<3; ++J)
+						Pass &= Battle.FieldAt(X+J,Z)==sf::Field::None && Battle.tiles[Z][X+J].blocked==OriginalBlocking[J];
 					UE_LOG(LogTemp,Display,TEXT("StormCombat water aim=%d frozen=%d passed=%d"),Aim,Frozen,Pass);
 					After(.4f,[Pass] { FPlatformMisc::RequestExitWithStatus(false,Pass ? 0 : 1); });
 				});
 				return;
 			}
 			bActed = false;
-			BeginTarget("chain",1);
+			const int32 ChainRank = FParse::Param(FCommandLine::Get(), TEXT("RankThreeCombat")) ? 3 : 1;
+			Mage.job.learned["chain"] = ChainRank;
+			Mage.mp = Mage.mpMax;
+			BeginTarget("chain",ChainRank);
 			HoverTile(5,9);
 			const bool Relay = StormRoute == TArray<FIntPoint>{{5,9},{9,9},{9,7}};
 			Shot(TEXT("ChainAim.png"));
@@ -615,8 +667,8 @@ void ASFBattleManager::TestCombatStorm()
 					Shot(TEXT("ChainCharged.png"));
 					bool Pass = Frozen && Relay && StormRoute.IsEmpty();
 					for (int I=3; I<=5; ++I) Pass &= Battle.units[I].st.charged==2 && Battle.units[I].hp<150;
-					UE_LOG(LogTemp,Display,TEXT("StormCombat aim=%d frozen=%d relay=%d charged=%d/%d/%d passed=%d"),
-						Aim,Frozen,Relay,Battle.units[3].st.charged,Battle.units[4].st.charged,Battle.units[5].st.charged,Pass);
+					UE_LOG(LogTemp,Display,TEXT("StormCombat chainRank=%d aim=%d frozen=%d relay=%d charged=%d/%d/%d passed=%d"),
+						ChainRank,Aim,Frozen,Relay,Battle.units[3].st.charged,Battle.units[4].st.charged,Battle.units[5].st.charged,Pass);
 					After(.3f,[Pass] { FPlatformMisc::RequestExitWithStatus(false,Pass ? 0 : 1); });
 				});
 			});
@@ -728,7 +780,9 @@ void ASFBattleManager::TestCombatFireball()
 	for (auto& ActorRef : UnitActors) ActorRef->SetShown(true);
 	if (auto* Cam = CameraPawn()) Cam->FocusOn(TileTop(4,9));
 	const int32 Before = Battle.units[Active].mp;
-	BeginTarget("fireball",1);
+	const int32 FireRank = FParse::Param(FCommandLine::Get(), TEXT("RankThreeCombat")) ? 3 : 1;
+	Battle.units[Active].job.learned["fireball"] = FireRank;
+	BeginTarget("fireball",FireRank);
 	HoverTile(5,9);
 	const bool Aim = FireArea.Num() == 9 && FireNotches.Num() == 9 && Preview.Others == 2;
 	auto Shot = [](const TCHAR* File) {
@@ -736,10 +790,11 @@ void ASFBattleManager::TestCombatFireball()
 			FScreenshotRequest::RequestScreenshot(FString(File),false,false);
 	};
 	After(.85f,[this,Shot] { HoverTile(5,9); Shot(TEXT("Combat_Aim.png")); });
-	After(1.2f,[this,Before,Aim,Shot] {
+	After(1.2f,[this,Before,Aim,Shot,FireRank] {
 		HoverTile(5,9);
 		ClickTile(5,9);
-		const bool CastOK = Aim && bFireCasting && Battle.units[Active].mp == Before - 10;
+		UE_LOG(LogTemp,Display,TEXT("FireballCombat rank=%d spent=%d"),FireRank,Before-Battle.units[Active].mp);
+		const bool CastOK = Aim && bFireCasting && Battle.units[Active].mp == Before - sf::Abilities().at("fireball").levels[FireRank-1].mp;
 		After(.95f,[Shot] { Shot(TEXT("Combat_Flight.png")); });
 		After(1.20f,[Shot] { Shot(TEXT("Combat_Impact.png")); });
 		const auto Two = MakeShared<bool>(false);

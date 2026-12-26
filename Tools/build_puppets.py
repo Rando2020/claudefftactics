@@ -27,6 +27,8 @@ STEP = 11          # mesh spacing in drawing pixels
 
 # joints: shoulder, elbow, hand / hip, knee, ankle for the image-left and image-right side; neck; hem = robe bottom (None = no robe)
 RIGS = {
+    "ranger": dict(armr=[27, 36, 39, 85], h=88, arms=[[(207, 268), (190, 384), (166, 532)], [(405, 268), (424, 384), (446, 532)]],
+                   legs=[[(261, 502), (239, 680), (219, 939)], [(352, 502), (365, 680), (380, 939)]], neck=(306, 178), hem=None, skirt=522, weapon="bow"),
     "knight": dict(armr=[26, 30, 36, 90], h=88, arms=[[(196, 290), (190, 430), (165, 590)], [(412, 290), (424, 430), (442, 590)]],
                    legs=[[(240, 660), (232, 800), (215, 965)], [(365, 660), (372, 800), (390, 965)]], neck=(303, 238), hem=None, skirt=700, weapon="sword"),
     "mage": dict(armr=[26, 40, 84, 120], h=92, arms=[[(214, 300), (194, 430), (150, 530)], [(424, 300), (444, 430), (488, 530)]],
@@ -242,10 +244,24 @@ def ball(c, r, col, n=5000, hot=0.0):
     return np.array(c) + N * r, np.clip(np.array(col, float)[None] * (.55 + .55 * L) + hot * 255 * L ** 4, 0, 255)
 
 
+def bow_segments(wood, gold):
+    yield (0, -52, 0), (0, 52, 0), 12, wood
+    for sign in (-1, 1):
+        start = (0, 52 * sign, 0)
+        for height, depth, radius, color in [(76, 0, 16, gold), (150, -14, 12, wood), (230, -56, 10, wood),
+                                              (300, -116, 8, wood), (338, -110, 7, gold)]:
+            end = (0, height * sign, depth)
+            yield start, end, radius, color
+            start = end
+        yield start, (0, 0, -110), 2, (235, 210, 162)
+
+
 def weapon(kind, k):
     """Weapons point up (+Y) out of the hand at the origin."""
     steel, gold, wood, dark = (196, 204, 214), (214, 170, 78), (120, 78, 46), (66, 52, 62)
-    if kind == "sword":
+    if kind == "bow":
+        parts = [solid("", a, b, r, c, 10000) for a, b, r, c in bow_segments(wood, gold)]
+    elif kind == "sword":
         parts = [solid("", (0, 34, 0), (0, 400, 0), 25, steel, 90000, flat=.3), solid("", (0, 395, 0), (0, 440, 0), 25, steel, 5000, flat=.3, taper=.1),
                  solid("", (-62, 28, 0), (62, 28, 0), 13, gold), solid("", (0, -48, 0), (0, 28, 0), 11, wood), ball((0, -58, 0), 17, gold)]
     elif kind == "dagger":
@@ -276,7 +292,9 @@ def angles(cls, name, t):
     kind = RIGS[cls]["weapon"]
     robe = RIGS[cls]["hem"] is not None
     pole = kind in ("staff", "darkstaff")
-    if pole:
+    if kind == "bow":
+        a.update(arm=[(18, 26), (6, 3)], fore=[42, 14], tilt=4, roll=14)
+    elif pole:
         a.update(arm=[(22, 26), (6, 3)], fore=[34, 14], tilt=-16, roll=46)
     elif kind == "mace":
         a.update(arm=[(10, 24), (6, 3)], fore=[58, 14], tilt=-8, roll=56)
@@ -453,7 +471,9 @@ def orb(c, r, col, hot=0.0, n=14):
 def weapon_mesh(kind, k):
     """The same shapes as weapon(), as surfaces."""
     steel, gold, wood, dark = (206, 214, 226), (222, 178, 84), (126, 82, 48), (70, 56, 68)
-    if kind == "sword":
+    if kind == "bow":
+        parts = [tube(a, b, r, r, c) for a, b, r, c in bow_segments(wood, gold)]
+    elif kind == "sword":
         parts = [tube((0, 34, 0), (0, 390, 0), 27, 22, steel, .3), tube((0, 390, 0), (0, 440, 0), 22, 2, steel, .3, cap=False), tube((-66, 28, 0), (66, 28, 0), 13, 13, gold),
                  tube((0, -48, 0), (0, 28, 0), 11, 11, wood), orb((0, -58, 0), 18, gold)]
     elif kind == "dagger":
@@ -539,7 +559,7 @@ def export(pup, cls):
         assert (n * g < 0).mean() > .97, "winding"
     P, UV, Wg, T = np.concatenate(verts), np.concatenate(uvs), np.concatenate(ws), np.concatenate(tris)
     Wp, Wc, Wtri = weapon_mesh(r["weapon"], (pup.bot - pup.top) / 1000.0)
-    kinds = ["sword", "dagger", "staff", "darkstaff", "mace", "club"]
+    kinds = ["sword", "dagger", "staff", "darkstaff", "mace", "club", "bow"]
     hips = pup.J(((r["legs"][0][0][0] + r["legs"][1][0][0]) / 2, r["legs"][0][0][1]))
     J = [pup.J(p) for s in (0, 1) for p in r["arms"][s]] + [pup.J(p) for s in (0, 1) for p in r["legs"][s]] + [pup.J(r["neck"]), hips]
     with open(os.path.join(out, cls + ".pup"), "wb") as f:

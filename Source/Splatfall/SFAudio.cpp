@@ -5,6 +5,7 @@
 #include "Kismet/GameplayStatics.h"
 #include "Misc/App.h"
 #include "Audio.h"
+#include "HAL/FileManager.h"
 #include "Misc/ConfigCacheIni.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
@@ -628,6 +629,11 @@ void USFAudioComponent::RenderAll()
 {
 	const double T0 = FPlatformTime::Seconds();
 	Pcm = RenderEffects();
+	// Optional spell recordings share the existing gain controls and F7 browser.
+	TArray<FString> SpellFiles;
+	IFileManager::Get().FindFiles(SpellFiles, *(FPaths::ProjectDir() / TEXT("RawAssets/Audio/spell_*.wav")), true, false);
+	for (const FString& Filename : SpellFiles)
+		Pcm.Add(FName(*FPaths::GetBaseFilename(Filename)));
 	for (auto& Pair : Pcm)
 	{
 		const FString Key = Pair.Key.ToString().ToLower();
@@ -644,6 +650,9 @@ void USFAudioComponent::RenderAll()
 		}
 		else { UE_LOG(LogTemp, Warning, TEXT("Invalid PCM cue %s, keeping default"), *Key); }
 	}
+	// Invalid optional files have no synthesized entry of their own.
+	for (auto It = Pcm.CreateIterator(); It; ++It)
+		if (It.Value().IsEmpty()) It.RemoveCurrent();
 #if !UE_BUILD_SHIPPING
 	Pcm.GetKeys(CueList);
 	CueList.Sort([](const FName& A, const FName& B) { return A.LexicalLess(B); });
@@ -720,9 +729,16 @@ void USFAudioComponent::SpellImpact(const FString& AbilityId, const FString& Job
 {
 	const auto* Style = sf::StyleFor(TCHAR_TO_UTF8(*AbilityId), TCHAR_TO_UTF8(*Job));
 	if (!Style) return;
-	// Use the game's existing recorded overrides and mixer. A light click, balanced
-	// double transient, or heavy low impact with a bright edge. No per-target stacking.
 	const int32 Tier = FMath::Clamp(Rank,1,3)-1;
+	const FName Impact(*FString::Printf(TEXT("spell_%s_hit_%d"), UTF8_TO_TCHAR(Style->id), Tier + 1));
+	if (Recordings.Contains(Impact))
+	{
+		if (Tier == 2 && FPlatformTime::Seconds() >= DuckUntil && SfxVolume > 0.f && Gains.FindRef(Impact, 1.f) > 0.f)
+			DuckMusic(.68f, .24f);
+		Play(Impact, .84f, .02f, 0.f, FMath::FRandRange(.98f, 1.02f));
+		return;
+	}
+	// Missing or invalid WAV: retain the two-layer synthesized impact.
 	static constexpr float BodyRate[] = {1.16f, 1.f, .79f};
 	static constexpr float EdgeRate[] = {.92f, 1.16f, 1.42f};
 	static constexpr float EdgeGain[] = {.25f, .42f, .58f};
@@ -730,11 +746,21 @@ void USFAudioComponent::SpellImpact(const FString& AbilityId, const FString& Job
 	Play(FName(UTF8_TO_TCHAR(Style->accent)), EdgeGain[Tier], 0.f, 0.f, EdgeRate[Tier]);
 }
 
-void USFAudioComponent::CastCue(int32 Rank, bool bPhysical, bool bHoly, float ChargeSeconds)
+void USFAudioComponent::CastCue(const FString& AbilityId, const FString& Job, int32 Rank, bool bPhysical, bool bHoly, float ChargeSeconds)
 {
 	FString Key = bPhysical ? TEXT("whoosh") : bHoly ? TEXT("charge_holy") : TEXT("charge");
 	if (Rank >= 2) Key += Rank >= 3 ? TEXT("_3") : TEXT("_2");
 	const float Speed = FMath::Max(.01f, UGameplayStatics::GetGlobalTimeDilation(this));
+	if (const auto* Style = sf::StyleFor(TCHAR_TO_UTF8(*AbilityId), TCHAR_TO_UTF8(*Job)))
+	{
+		const FName Windup(*FString::Printf(TEXT("spell_%s_cast"), UTF8_TO_TCHAR(Style->id)));
+		if (Recordings.Contains(Windup))
+		{
+			const float Duration = ChargeSeconds > 0.f ? ChargeSeconds / Speed : .28f;
+			Play(Windup, .46f + .05f * FMath::Clamp(Rank, 1, 3), .02f, Duration);
+			return;
+		}
+	}
 	Play(FName(*Key), .8f, .04f, bPhysical ? 0.f : ChargeSeconds / Speed);
 }
 

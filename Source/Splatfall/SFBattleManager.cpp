@@ -1,5 +1,6 @@
 #include "SFBattleManager.h"
 #include "SFVariation.h"
+#include "Scalability.h"
 #include "Async/ParallelFor.h"
 #include "SFArt.h"
 #include "Engine/Texture2D.h"
@@ -100,6 +101,11 @@ void RefreshScore(USFAudioComponent* Bank, const sf::Battle& Board)
 void ASFBattleManager::BeginPlay()
 {
 	Super::BeginPlay();
+	if (Splats && !Splats->SplatMaterial)
+	{
+		Splats->SplatMaterial = SFMaterials::Splat();
+		Splats->MarkRenderStateDirty();
+	}
 	USFGameInstance* GI = Campaign();
 	StageIndex = GI ? FMath::Clamp(GI->StageIndex, 0, GetStageCount() - 1) : 0;
 #if !UE_BUILD_SHIPPING
@@ -117,6 +123,26 @@ void ASFBattleManager::BeginPlay()
 	if (GI) GI->PartyXpAtStart = GI->PartyXp;
 	Gear = GI ? GI->Gear : sf::StartingGear();
 	Battle = sf::Battle::FromStage(GetStage(), static_cast<uint32_t>(FMath::Rand()), GI ? &GI->PartyXp : nullptr, GI ? &GI->Gear : nullptr);
+#if !UE_BUILD_SHIPPING
+	// The slide regression needs seven level tiles even when a campaign map changes.
+	if (FParse::Param(FCommandLine::Get(), TEXT("LandshaperTest")))
+	{
+		const int32 Row = sf::D / 2;
+		for (int32 X = 1; X <= 7; ++X)
+		{
+			auto& Tile = Battle.tiles[Row][X];
+			Tile = sf::Tile{};
+			Tile.x = X;
+			Tile.z = Row;
+		}
+	}
+	if (GI && GI->bShowTitle && GI->PartyXp.empty() && FParse::Param(FCommandLine::Get(), TEXT("LevelPreview")))
+	{
+		for (auto& Hero : Battle.units)
+			if (Hero.team == sf::Team::Player) Hero.job.exp = 90;
+		GI->PartyXpAtStart = GI->PartyXp = Battle.CollectXP();
+	}
+#endif
 	if (bSpawnLightingRig) SpawnLightingRig();
 	BuildBoard();
 	SpawnUnits();
@@ -251,8 +277,8 @@ void ASFBattleManager::BeginPlay()
 				Passed &= State == ESFState::Roster;
 				CampBack();
 				CampSelect(FCampMenu::Depart,true);
-				Passed &= State == ESFState::Prepare && Status.bOpen;
-				StatusCancel();
+				Passed &= State == ESFState::StageSelect;
+    VisitCamp();
 				UE_LOG(LogTemp, Display, TEXT("CampTest passed=%d"), int32(Passed && State == ESFState::Camp));
 				CampSelect(FCampMenu::Learn,true);
 				CampSelect(FCampMenu::Train,true);
@@ -314,8 +340,49 @@ void ASFBattleManager::BeginPlay()
 		}
 	}
 #endif
-	if (bSkillPreview)
-	{
+	#if !UE_BUILD_SHIPPING
+ if (FParse::Param(FCommandLine::Get(), TEXT("CampaignCheck")) && GI)
+ {
+  auto Capture = [this](float Delay,const TCHAR* File) {
+   After(Delay,[File] { FScreenshotRequest::RequestScreenshot(FString(File)+TEXT(".png"),true,false); });
+  };
+  if (GI->bEnterCamp)
+  {
+   // Use the regular post-victory camp entry below.
+   const auto& Hero=Battle.units[1];
+   UE_LOG(LogTemp,Display,TEXT("CampaignCheck camp level=%d exp=%d jp=%d growth=%d"),Hero.job.level,Hero.job.exp,Hero.job.jp,Hero.job.growth.hp);
+   Capture(1.f,TEXT("CampaignCamp"));
+   After(1.6f,[this]{CampSelect(FCampMenu::Party,true);});
+   Capture(2.f,TEXT("CampaignRoster"));
+   After(2.65f,[this]{CampMove(-1,0); CampSelect(FCampMenu::Inspect,true);});
+   Capture(3.f,TEXT("CampaignRowan"));
+   After(3.6f,[this]{StatusCancel();CampBack();CampSelect(FCampMenu::Depart,true);});
+   Capture(4.f,TEXT("CampaignNext"));
+   After(5.f,[]{FPlatformMisc::RequestExit(false);});
+  }
+  else
+  {
+   State=ESFState::Title;
+   After(1.f,[this]{ Advance(); });
+   Capture(1.5f,TEXT("CampaignMap"));
+   After(2.1f,[this]{ Advance(); });
+   Capture(2.7f,TEXT("CampaignPrep"));
+   After(3.4f,[this]{ Status.Sel=StatusRows()-1; StatusConfirm(); });
+   Capture(5.8f,TEXT("CampaignStory"));
+   After(6.5f,[this,Capture]{
+    SkipScene();
+    Active=1;
+    Battle.units[1].job.exp=90;
+    Execute(1,Battle.AbFor(Battle.units[1],"fireball"),8,7);
+    AfterAnim=[this,Capture]{ShowResults(true);Capture(1.2f,TEXT("CampaignWin"));After(2.f,[this]{Advance();});};
+   });
+   Capture(8.5f,TEXT("CampaignLevel"));
+   return;
+  }
+ }
+#endif
+ if (bSkillPreview)
+ {
 		StartStory(false); // materialises the cast
 		BeginBattle();
 	}
@@ -324,7 +391,12 @@ void ASFBattleManager::BeginPlay()
 		State = ESFState::Title;
 		SceneAge = 0.f;
 	}
-	else StartStory(false);
+	else if (GI && GI->bEnterCamp)
+ {
+  GI->bEnterCamp = false;
+  OpenCamp();
+ }
+ else OpenPrepare();
 #if !UE_BUILD_SHIPPING
 	if (FParse::Param(FCommandLine::Get(), TEXT("SFTour")))
 	{
@@ -383,7 +455,7 @@ void ASFBattleManager::StartStory(bool bInOutro)
 	if (Lines.empty())
 	{
 		if (bOutro) ShowResults(true);
-		else OpenCamp();
+		else BeginBattle();
 		return;
 	}
 	const int32 Sp = SpeakerUnit();
@@ -487,7 +559,7 @@ void ASFBattleManager::Advance()
 			GI->StageIndex = SelectedStage;
 		}
 		if (GI && SelectedStage != StageIndex) ReloadForNextBattle();
-		else StartStory(false);
+		else OpenPrepare();
 	}
 	else if (State == ESFState::Story)
 	{
@@ -501,7 +573,7 @@ void ASFBattleManager::Advance()
 		if (StoryIdx >= static_cast<int32>(Lines.size()))
 		{
 			if (bOutro) ShowResults(true);
-			else OpenCamp();
+			else BeginBattle();
 			return;
 		}
 		const int32 Sp = SpeakerUnit();
@@ -519,8 +591,9 @@ void ASFBattleManager::Advance()
 				GI->PartyXp = Battle.CollectXP();
 				Battle.CollectGear(GI->Gear);
 				for (const std::string& Id : GetStage().loot) GI->Gear.bag.push_back(Id);
-				if (Results.bEnding) GI->ResetRun();
-				else ++GI->StageIndex;
+				GI->StageIndex = (StageIndex+1) % GetStageCount();
+    GI->bEnterCamp = true;
+    GI->bShowTitle = false;
 			}
 			else GI->PartyXp = GI->PartyXpAtStart; // a retry starts from what the party knew going in
 		}
@@ -529,6 +602,22 @@ void ASFBattleManager::Advance()
 }
 
 // ------------------------------------------------------------------ status screen and party preparation
+void ASFBattleManager::OpenMap()
+{
+ if (AtCamp()) SelectedStage = StageIndex;
+ SaveGear();
+ if (USFGameInstance* GI = Campaign()) GI->PartyXp = Battle.CollectXP();
+ Status = {};
+ State = ESFState::StageSelect;
+ SceneAge = 0.f;
+ Sfx(TEXT("menu_open"));
+}
+
+void ASFBattleManager::VisitCamp()
+{
+ if (State == ESFState::StageSelect && !bReloading) OpenCamp();
+}
+
 void ASFBattleManager::OpenCamp()
 {
 	Status = {};
@@ -581,7 +670,7 @@ void ASFBattleManager::CampSelect(int32 Code, bool bConfirm)
 		if (Code >= 0) Camp.Row = Code;
 		if (!bConfirm) return;
 		Sfx(TEXT("menu_confirm"));
-		if (Camp.Row == FCampMenu::Depart) { OpenPrepare(); return; }
+		if (Camp.Row == FCampMenu::Depart) { OpenMap(); return; }
 		if (Camp.Row == FCampMenu::Inventory || Camp.Row == FCampMenu::Journal)
 		{
 			Camp.Scroll = 0;
@@ -601,7 +690,7 @@ void ASFBattleManager::CampSelect(int32 Code, bool bConfirm)
 	else if (Code >= 0 && Code < FCampMenu::Actions) Camp.Action = Code;
 	if (!bConfirm) return;
 	Sfx(TEXT("menu_confirm"));
-	if (Camp.Action == FCampMenu::Leave) { OpenPrepare(); return; }
+	if (Camp.Action == FCampMenu::Leave) { OpenMap(); return; }
 	if (Camp.Action == FCampMenu::Train) { OpenStudy(); return; }
 	Status = {};
 	Status.Unit = Camp.Allies[Camp.Ally];
@@ -629,6 +718,7 @@ void ASFBattleManager::OpenPrepare()
 	Hint.Reset();
 	Status = FSFStatusScreen();
 	Status.bOpen = Status.bEdit = true;
+ Status.Sel = StatusRows() - 1;
 	Sfx(TEXT("menu_confirm"));
 }
 
@@ -743,8 +833,8 @@ void ASFBattleManager::StatusConfirm()
 		SaveGear();
 		Status.bOpen = false;
 		Sfx(TEXT("menu_confirm"));
-		if (USFGameInstance* GI = Campaign()) GI->PartyXpAtStart = Battle.CollectXP();
-		BeginBattle();
+		if (USFGameInstance* GI = Campaign()) GI->PartyXpAtStart = GI->PartyXp = Battle.CollectXP();
+  StartStory(false);
 	}
 	else if (Status.Sel < sf::SLOTS) OpenPicker();
 }
@@ -760,7 +850,7 @@ void ASFBattleManager::StatusCancel()
 		Sfx(TEXT("menu_cancel"));
 		return;
 	}
-	if (State == ESFState::Prepare) { Status.bOpen = false; State = ESFState::Camp; return; }
+	if (State == ESFState::Prepare) { OpenMap(); return; }
 	if (Status.bEdit) { Status.Sel = StatusRows() - 1; Sfx(TEXT("menu_move")); return; } // Esc goes to Begin, it doesn't press it
 	Status.bOpen = false;
 	Sfx(TEXT("menu_cancel"));
@@ -968,14 +1058,15 @@ void ASFBattleManager::SkipScene()
 	if (bReloading) return;
 	if (State == ESFState::StageSelect)
 	{
-		State = ESFState::Title;
+  VisitCamp();
 		SceneAge = 0.f;
 		return;
 	}
 	if (State != ESFState::Story) return;
 	const std::vector<sf::StoryLine>& Lines = bOutro ? GetStage().outro : GetStage().intro;
 	StoryIdx = FMath::Max(0, static_cast<int32>(Lines.size()) - 1);
-	SceneAge = 100.f;
+ SceneAge = 100.f;
+ Advance();
 }
 
 void ASFBattleManager::ReloadForNextBattle()
@@ -1137,7 +1228,7 @@ void ASFBattleManager::BuildBoard()
 		UInstancedStaticMeshComponent* I = NewObject<UInstancedStaticMeshComponent>(this);
 		I->SetStaticMesh(CubeMesh);
 		I->SetupAttachment(RootComponent);
-		I->SetNumCustomDataFloats(2);
+		I->SetNumCustomDataFloats(3);
 		if (UMaterialInterface* Mat = TileMaterial ? TileMaterial.Get() : BaseMaterial.Get())
 		{
 			UMaterialInstanceDynamic* M = UMaterialInstanceDynamic::Create(Mat, this);
@@ -1229,6 +1320,14 @@ void ASFBattleManager::BuildBoard()
 			UInstancedStaticMeshComponent* I = TileISMs[static_cast<int32>(K)];
 			const int32 Idx = I->AddInstance(Xf, false);
 			I->SetCustomDataValue(Idx, 0, Top.Z / 100.f, false);
+			if (K == ESFTerrain::Water)
+			{
+				auto Bank = [this](int32 A, int32 B) {
+					return sf::Battle::InBounds(A,B) && TerrainAt(A,B) != ESFTerrain::Water;
+				};
+				const int32 Banks = Bank(X-1,Z) + 2*Bank(X+1,Z) + 4*Bank(X,Z-1) + 8*Bank(X,Z+1);
+				I->SetCustomDataValue(Idx, 2, float(Banks), false);
+			}
 			if (const int32 Faces = SFVariation::Outlets(Battle, X, Z))
 			{
 				const bool Frozen = Battle.FieldAt(X,Z) == sf::Field::Ice;
@@ -1414,7 +1513,6 @@ void ASFBattleManager::BuildFieldLayers()
 			Dest[X] = 0xff000000u | (uint32(Sweep)<<16) | (uint32(FMath::Max(0.f,255.f-Crack*19.f))<<8) | uint32(Spray);
 		}
 	});
-	if (Splats && !Splats->SplatMaterial) Splats->SplatMaterial = SFMaterials::Splat();
 	if (Flow && Splats && Splats->SplatMaterial)
 	{
 		auto* FxMat = UMaterialInstanceDynamic::Create(Splats->SplatMaterial, this);
@@ -1474,6 +1572,7 @@ void ASFBattleManager::DrawFire()
 #if !UE_BUILD_SHIPPING
 	if (LabFireBoard) Board = LabFireBoard.Get();
 #endif
+	bLiveCoals = true; // Reconcile fireball residue even when ordinary fields are idle.
 	TSet<int32> Visible = FireArea;
 	for (int32 Z = 0; Z < sf::D; ++Z)
 		for (int32 X = 0; X < sf::W; ++X)
@@ -1556,7 +1655,7 @@ void ASFBattleManager::FieldBurst(int32 X, int32 Z, int32 Layer, bool bSteam)
 {
 	if (Layer == 0 || bSteam) RidgeBurst(X,Z,bSteam);
 	// Flame and frost use mesh terrain, with steam handled by RidgeBurst.
-	if (!Splats || Layer != 2 || bSteam) return;
+	if (SpellFX.UsesSystems() || !Splats || Layer != 2 || bSteam) return;
 	const FVector3f C(TileTop(X, Z) / 100.f);
 	const float Tm = TileSize / 100.f;
 	for (int32 i = 0; i < 10; ++i)
@@ -1698,7 +1797,7 @@ void ASFBattleManager::RebuildFieldInstances()
 
 void ASFBattleManager::EmitFieldSplats(int32 Layer, int32 X, int32 Z, float Str, float Dt)
 {
-	if (!Splats || Layer != 2) return;
+	if (SpellFX.UsesSystems() || !Splats || Layer != 2) return;
 	const FVector3f C(TileTop(X, Z) / 100.f);
 	const float Tm = TileSize / 100.f;
 	auto Chance = [Dt, Str](float PerSecond) { return FMath::FRand() < PerSecond * Dt * Str; };
@@ -2058,6 +2157,7 @@ void ASFBattleManager::StartNextTurn()
 FString ASFBattleManager::SkillsetName(const std::string& Cls) const
 {
 	if (Cls == "knight") return TEXT("Arts of War");
+	if (Cls == "ranger") return TEXT("Archery");
 	if (Cls == "mage") return TEXT("Black Magic");
 	if (Cls == "cleric") return TEXT("White Magic");
 	if (Cls == "goblin") return TEXT("Goblin Tricks");
@@ -2102,7 +2202,7 @@ void ASFBattleManager::OpenAct()
 	MenuDepth = 1;
 	MenuTitle = TEXT("Act");
 	Menu.Reset();
-	Menu.Add({TEXT("Attack"), TEXT(""), TEXT("attack"), !bActed});
+	Menu.Add({U.cls == "ranger" ? TEXT("Bow Shot") : TEXT("Attack"), TEXT(""), TEXT("attack"), !bActed});
 	if (!U.spells.empty()) Menu.Add({SkillsetName(U.cls), TEXT(""), TEXT("skills"), !bActed});
 	if (!U.job.second.empty() && U.job.second != U.cls) Menu.Add({SkillsetName(U.job.second), TEXT(""), TEXT("second"), !bActed});
 	for (const auto& Id : U.spells)
@@ -2273,7 +2373,7 @@ void ASFBattleManager::UpdateTargetHint()
 		return;
 	}
 	const std::vector<int> Aff = Battle.Affected(Targeting, U, HoverX, HoverZ);
-	if (Targeting.chain || Targeting.pierce || Targeting.line)
+	if (Targeting.chain || Targeting.pierce || (Targeting.line && Targeting.id!="windpiercer"))
 	{
 		for (int Id : Aff) AoeSet.Add(sf::Battle::Key(Battle.units[Id].x, Battle.units[Id].z));
 		AoeSet.Add(sf::Battle::Key(HoverX, HoverZ));
@@ -2291,25 +2391,8 @@ void ASFBattleManager::UpdateTargetHint()
 	bIceRoute = Targeting.id == "frost";
 	if (Targeting.id == "chain")
 		for (int Id : Aff) StormRoute.Add(FIntPoint(Battle.units[Id].x,Battle.units[Id].z));
-	if (!Aff.empty())
-	{
-		// preview the unit under the cursor if it's caught, else the first one hit
-		size_t Pick = 0;
-		for (size_t i = 0; i < Aff.size(); ++i)
-			if (Battle.units[Aff[i]].x == HoverX && Battle.units[Aff[i]].z == HoverZ) Pick = i;
-		const sf::Unit& T = Battle.units[Aff[Pick]];
-		const sf::Calc Cl = Battle.CalcHit(Targeting, U, T, U.x, U.z, static_cast<int>(Pick));
-		Preview.bValid = true;
-		Preview.Target = Aff[Pick];
-		Preview.Hit = Cl.hit;
-		Preview.Amount = Cl.amount;
-		Preview.bHeal = Cl.heal;
-		Preview.bBuff = Cl.buff;
-		Preview.Dir = ToF(Cl.dir);
-		Preview.Ability = ToF(Targeting.name);
-		Preview.Others = static_cast<int32>(Aff.size()) - 1;
-	}
-	FString Line = ToF(Targeting.name) + TEXT(" ->");
+	FillForecast(Preview,U,Targeting,HoverX,HoverZ,Aff);
+ FString Line = ToF(Targeting.name) + TEXT(" ->");
 	for (size_t i = 0; i < Aff.size(); ++i)
 	{
 		const sf::Unit& T = Battle.units[Aff[i]];
@@ -2418,10 +2501,39 @@ void ASFBattleManager::ToggleMusic()
 	if (Audio) Audio->ToggleMusic();
 }
 
+void ASFBattleManager::FillForecast(FSFPreview& Out, const sf::Unit& Caster, const sf::Resolved& Skill, int32 X, int32 Z, const std::vector<int>& Affected)
+{
+ Out = FSFPreview();
+ Out.Ability = ToF(Skill.name);
+ for (int32 Id : Affected)
+ {
+  const auto& Recipient = Battle.units[Id];
+  const sf::Calc Cl = Battle.CalcHit(Skill, Caster, Recipient, Caster.x, Caster.z, Out.Recipients.Num());
+  Out.Recipients.Add(FSFRecipient{Id, Cl.amount, Recipient.hp, Cl.heal, Cl.buff});
+  if (!Out.bValid || (Recipient.x == X && Recipient.z == Z))
+  {
+   Out.bValid = true;
+   Out.Target = Id;
+   Out.Hit = Cl.hit;
+   Out.Amount = Cl.amount;
+   Out.bHeal = Cl.heal;
+   Out.bBuff = Cl.buff;
+   Out.Dir = ToF(Cl.dir);
+  }
+ }
+ Out.Others = FMath::Max(0, Out.Recipients.Num()-1);
+}
+
 void ASFBattleManager::Execute(int32 CasterIdx, const sf::Resolved& Ab, int32 Tx, int32 Tz)
 {
 	const sf::Unit& C = Battle.units[CasterIdx];
-	if (Battle.ShouldCutIn(Ab, C, Tx, Tz))
+	Preview = FSFPreview();
+ FillForecast(Intent,C,Ab,Tx,Tz,Battle.Affected(Ab,C,Tx,Tz));
+ Intent.bCommitted = true;
+ Intent.PreviousExp = C.job.exp;
+ Intent.PreviousLevel = C.job.level;
+ ImpactReadTime = 0.f;
+ if (Battle.ShouldCutIn(Ab, C, Tx, Tz))
 	{
 		CutInUnit = sf::FocusCost(Ab.id) == 3 && Ab.id != "trinity" ? ToF(Ab.id) : ToF(C.name);
 		if (SFArt::Panel(TEXT("CutIns/") + CutInUnit))
@@ -2442,12 +2554,8 @@ void ASFBattleManager::Execute(int32 CasterIdx, const sf::Resolved& Ab, int32 Tx
 // Rain falling on every tile the cast covers.
 float ASFBattleManager::RainOver(const FSFFxCast& Fx, TFunction<void(int32)> Land)
 {
-	if (Splats)
-		for (const FVector3f& Tile : Fx.AoeTiles)
-			for (int32 I = 0; I < 26; ++I)
-				Splats->AddSpell(FSplat(Tile + FVector3f(FMath::FRandRange(-.45f,.45f), FMath::FRandRange(-.45f,.45f), 2.1f))
-					.Vel(FVector3f(.25f,0.f,-6.2f)).Delay(FMath::FRandRange(0.f,.75f)).Lifetime(.33f).Rad(.017f,.008f)
-					.Stretch(5.f,1).Color(FLinearColor(.6f,.9f,1.25f)).Alpha(.75f).Fade(.03f,.15f));
+	ShowerCells = Fx.AoeTiles;
+	ShowerAge = 0.f;
 	After(.45f, [Land, N = Fx.Hits.Num()] { for (int32 I = 0; I < N; ++I) Land(I); });
 	return 1.1f;
 }
@@ -2468,7 +2576,7 @@ void ASFBattleManager::ExecuteAttack(int32 CasterIdx, const sf::Resolved& Ab, in
 	if (Ab.id == "gale") Fx.Id = TEXT("shockwave");
 	if (bGround) Fx.Id = TEXT("slam");
 	if (Fx.WhiteMagic() || sf::Battlefield(Ab.id) || sf::Ultimate(Ab.id)) Fx.Art = ToF(Ab.id);
-	Fx.Lv = sf::Ultimate(Ab.id) ? 3 : Ab.lv;
+	Fx.Lv = Ab.lv; // Ultimates use their learned rank for the seal, cast and impact too.
 	Fx.Aoe = Ab.aoe;
 	Fx.CasterClass = ToF(C.cls);
 	Fx.CasterFeet = bGround ? FVector3f(Target / 100.f) : FVector3f(CA->GetActorLocation() / 100.f);
@@ -2533,7 +2641,30 @@ void ASFBattleManager::ExecuteAttack(int32 CasterIdx, const sf::Resolved& Ab, in
 		bFireCasting = true;
 		PreviewFire(Battle, Battle.AoeTiles(Ab,Tx,Tz));
 	}
-	const sf::ActionResult R = Battle.Perform(C, Ab, Tx, Tz);
+	// Perform mutates HP immediately. Reveal it on each recipient's impact instead.
+ TArray<int32> PriorHp;
+ for (const auto& Unit : Battle.units) PriorHp.Add(Unit.hp);
+ const sf::ActionResult R = Battle.Perform(C, Ab, Tx, Tz);
+ const auto Forecast = MoveTemp(Intent.Recipients);
+ Intent.Recipients.Reset();
+ for (const auto& H : R.hits)
+ {
+  const auto* Predicted = Forecast.FindByPredicate([&](const FSFRecipient& P){return P.Unit == H.unit;});
+  FSFRecipient Entry = Predicted ? *Predicted : FSFRecipient{};
+  Entry.Unit = H.unit;
+  Entry.HpBefore = PriorHp[H.unit];
+  Intent.Recipients.Add(Entry);
+ }
+ Intent.bValid = !Intent.Recipients.IsEmpty();
+ if (Intent.bValid && !Intent.Recipients.ContainsByPredicate([this](const FSFRecipient& P){return P.Unit == Intent.Target;}))
+  Intent.Target = Intent.Recipients[0].Unit;
+ Intent.Others = FMath::Max(0,Intent.Recipients.Num()-1);
+	if (R.leveled)
+ {
+  Intent.LevelGains = FString::Printf(TEXT("HP +%d     MP +%d     %s +1"), R.gains.hp,R.gains.mp,R.gains.ma ? TEXT("MAG") : TEXT("ATK"));
+  Results.LevelUps.Add(FString::Printf(TEXT("%s   Lv %d     %s"),*ToF(C.name),C.job.level,*Intent.LevelGains));
+ }
+ 
 	if (!R.combo.empty())
 	{
 		ReactionIcon=ToF(R.combo);
@@ -2592,11 +2723,29 @@ void ASFBattleManager::ExecuteAttack(int32 CasterIdx, const sf::Resolved& Ab, in
 	TSharedPtr<TSet<int32>> LandedHits = MakeShared<TSet<int32>>();
 	const auto Shoves = R.shoves;
 	const FString BuffLabel = ToF(Ab.name).ToUpper();
-	auto Land = [this, Hits, Deaths, LandedHits, ImpactOnce, Ranked, Shoves, BuffLabel](int32 I) {
+	auto Land = [this, Hits, Deaths, LandedHits, ImpactOnce, Ranked, Shoves, BuffLabel, Exp = R.expEarned, Jp = R.jpEarned](int32 I) {
 		if (!Hits.IsValidIndex(I) || LandedHits->Contains(I)) return;
 		LandedHits->Add(I);
 		ImpactOnce();
 		const sf::Hit& H = Hits[I];
+  if (Intent.Recipients.IsValidIndex(I))
+  {
+   auto& P = Intent.Recipients[I];
+   P.bLanded = true;
+   P.Amount = H.amount;
+   P.bHeal = H.heal;
+   P.bBuff = H.buff;
+   P.bMiss = H.miss;
+   P.bCritical = H.critical;
+   ImpactReadTime = FMath::Max(.9f, ImpactReadTime);
+   if (!H.miss && Exp && !Intent.ExpEarned)
+   {
+    Intent.ExpEarned = Exp;
+    Intent.JpEarned = Jp;
+    ImpactReadTime = Intent.LevelGains.IsEmpty() ? 1.15f : 2.65f;
+    if (!Intent.LevelGains.IsEmpty()) After(.58f,[this]{ Sfx(TEXT("levelup")); });
+   }
+  }
 		if (!H.miss && !H.buff)
 		{
 			const bool bAlly = Battle.units[H.unit].team == sf::Team::Player;
@@ -2633,6 +2782,7 @@ void ASFBattleManager::ExecuteAttack(int32 CasterIdx, const sf::Resolved& Ab, in
 		for (const auto& H : Fx.Hits) WhiteTiles.AddUnique(FVector3f(TileTop(H.Tx,H.Tz)/100.));
 		Fx.AoeTiles = WhiteTiles;
 	}
+	SpellFX.PrepareCastEffects(Fx,SpellId,TileSize);
 	const float Duration = Fireball ? SpellFX.SquareFire(Fx, TileSize, Land,
 		[this, Tx, Tz, ImpactOnce, GroundOnly = Hits.IsEmpty(), Changes = R.fields] {
 			LandFire();
@@ -2652,7 +2802,7 @@ void ASFBattleManager::ExecuteAttack(int32 CasterIdx, const sf::Resolved& Ab, in
 			if (Changed) SyncFields(true,Tx,Tz);
 		}) : bRain ? RainOver(Fx, Land) : SpellFX.Play(Fx, Land);
 	// Each family keeps its attack as higher ranks gain glass and weight.
-	if (Audio) Audio->CastCue(Fx.Lv, Ab.leap || Ab.kind == sf::Kind::Phys || Ab.kind == sf::Kind::Thrown,
+	if (Audio) Audio->CastCue(SpellId, Fx.CasterClass, Fx.Lv, Ab.leap || Ab.kind == sf::Kind::Phys || Ab.kind == sf::Kind::Thrown,
 		Ab.kind == sf::Kind::Heal || Ab.kind == sf::Kind::Buff, SpellFX.LastChargeSeconds());
 	if (Storm)
 	{
@@ -2684,7 +2834,7 @@ void ASFBattleManager::ExecuteAttack(int32 CasterIdx, const sf::Resolved& Ab, in
 			: H.buff   ? FString::Printf(TEXT(" %s protected"), *ToF(Battle.units[H.unit].name))
 					   : FString::Printf(TEXT(" %s %s%d"), *ToF(Battle.units[H.unit].name), H.heal ? TEXT("+") : TEXT("-"), H.amount);
 	if (R.mpReturned) Line += FString::Printf(TEXT("  +%d MP"),R.mpReturned);
-	if (R.jpEarned) Line += FString::Printf(TEXT("  +%d JP"), R.jpEarned);
+	
 	AddLog(Line);
 	for (int Id : R.deaths) AddLog(FString::Printf(TEXT("%s is defeated."), *ToF(Battle.units[Id].name)));
 	State = ESFState::Animating;
@@ -2946,7 +3096,10 @@ void ASFBattleManager::Tick(float DeltaSeconds)
 		if (FirePeak == 0.f) { FireArea.Reset(); FireNotches.Reset(); }
 		DrawFire();
 	}
-	SpellFX.Tick(DeltaSeconds);
+	if (Intent.ExpEarned) Intent.RewardAge += DeltaSeconds;
+ for (auto& Recipient : Intent.Recipients) if (Recipient.bLanded) Recipient.ImpactAge += DeltaSeconds;
+ ImpactReadTime -= DeltaSeconds;
+ SpellFX.Tick(DeltaSeconds);
 	TickFields(DeltaSeconds);
 	TickFalls();
 	SceneAge += DeltaSeconds;
@@ -3014,11 +3167,12 @@ void ASFBattleManager::Tick(float DeltaSeconds)
 		break;
 	case ESFState::Animating:
 	{
-		bool bBusy = WaitT > 0.f || Timers.Num() > 0;
+		bool bBusy = WaitT > 0.f || Timers.Num() > 0 || ImpactReadTime > 0.f;
 		for (ASFUnitActor* A : UnitActors) if (A && A->IsBusy()) bBusy = true;
 		if (!bBusy && AfterAnim)
 		{
-			TFunction<void()> Fn = MoveTemp(AfterAnim);
+			Intent = FSFPreview();
+   TFunction<void()> Fn = MoveTemp(AfterAnim);
 			AfterAnim = nullptr;
 			Fn();
 		}

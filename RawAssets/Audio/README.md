@@ -18,3 +18,11 @@ Press F6 at the title in development builds. Left and Right cycle between the ti
 Battle begins with a 1.5-second crossfade. Fire emphasizes lows, ice adds brightness and holy ground brings out the middle register. Losing an ally softens the high end. The last enemy adds weight and presence. These are mix changes on the running recording. They do not change the tempo or add instruments. The score fades out on a result.
 
 Run Splatfall.Audio.Interface in Unreal Automation. For listening review, check both loop seams, the transition to the first turn and the handoff to each result.
+
+## Spell effects
+
+Run `python Tools/build_spell_audio.py` with NumPy to regenerate the 32 kHz mono PCM16 bank and a listening preview one directory above the project. This replaces the generated WAVs. Keep any custom takes backed up before rendering. The generator checks the style list in SFSpellStyle.h, including class variants.
+
+Each style has a spell_<style>_cast.wav and three spell_<style>_hit_<rank>.wav files. The cast follows the visual wind-up. Impacts play once per action with slight pitch variation. A missing or invalid file falls back to the previous synthesized cue. F7 at the title previews individual files and adjusts their gains. Use combat or FX Lab to hear rank-three music ducking and the cast timing.
+
+The pulse times in GROUPS are milliseconds from impact. Tune those for individual spells and change the group renderer to adjust an entire branch. Rebuild packaging after adding files.

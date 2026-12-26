@@ -3,10 +3,16 @@
 Read this first. Three AI assistants work on this project (Claude in the cloud, Claude Code in a terminal on the
 owner's PC, and ChatGPT/Codex), plus the owner, Ziah. This file keeps us out of each other's way.
 
+## Local project entry point
+
+Build, edit and play the project beside this guide. The parent folder contains earlier snapshots and linked worktrees. Its Play-Splatfall.cmd and feature shortcuts launch this project's code. Keep new shared features in this checkout. Before starting work, check the branch, pending edits, and existing runtime implementation with the other contributors.
+
+For a skill, trace its ID through SFSpellStyle.h, SFSpellFX.cpp, SFBattleManager.cpp and SFAudio.cpp. Reuse the existing cast and impact WAVs in RawAssets/Audio, Niagara assets in Content/VFX/Spells and Content/Splatfall/VFX, and painted art in RawAssets/SpellFX. Combat and FX Lab share PrepareCastEffects for the authored Fireball and Frost packages. Keep hit callbacks and sound on the gameplay timeline. Check the skill in combat as well as in preview. The directories under Saved are build outputs and review material.
+
 ## What the game is
 
 Splatfall is a 2.5D tactics RPG in the style of Final Fantasy Tactics, built in Unreal Engine 5.9 with C++.
-Its hook: **spells are Gaussian splats, and they reshape the battlefield.** Fire burns, ice makes units slide,
+**Spells reshape the battlefield.** The live skill presentation combines authored Niagara effects, painted impacts, Gaussian splats and rank-specific audio. Fire burns, ice makes units slide,
 holy ground protects. The look: Ziah's painted character drawings, rigged as smooth 2.5D puppets with an ink outline, on a
 painted diorama board with soft glowing spells and a light tilt-shift. Characters are **not** pixelated.
 
@@ -27,7 +33,7 @@ If you need to change a file in someone else's lane, say so in your PR descripti
 ## Workflow
 
 - **Branch per task, then a pull request into `main`.** Small, focused PRs. Don't push straight to `main`.
-- Pull before you start: `git pull origin main`. The PC folder is the live project; it pulls from GitHub.
+- The PC folder is the live project. Start new local work from local `main`, which can contain integrated work awaiting publication. Check `git status -sb` and compare `main` with `origin/main` before syncing. Coordinate a branch switch with anyone using the live folder.
 - Binary files (`.uasset`, `.umap`, `.png`, `.glb`, `.fbx`) go through **Git LFS** (see `.gitattributes`).
 - Line endings: **LF** in source files.
 - Write the PR description for Ziah: what changed and what it looks or plays like, in plain words.
