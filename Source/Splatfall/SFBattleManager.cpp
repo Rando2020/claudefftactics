@@ -300,6 +300,43 @@ void ASFBattleManager::BeginPlay()
 		}
 		return;
 	}
+	// Opens Seren's Fireball in Learn, then buys and switches branches on her Skill Tree the way the keys do.
+	if (FParse::Param(FCommandLine::Get(), TEXT("TreePreview")))
+	{
+		for (int32 I=0; I<UnitActors.Num(); ++I)
+			if (Battle.units[I].cls == "mage" && Battle.units[I].team == sf::Team::Player) Active = I;
+		if (Active >= 0)
+		{
+			auto& Mage = Battle.units[Active];
+			Mage.job = {};
+			Mage.job.jp = 180;
+			OpenCamp();
+			Camp.Ally = Camp.Allies.Find(Active);
+			State = ESFState::Roster;
+			OpenStudy(0,0);
+			After(2.f, [] { FScreenshotRequest::RequestScreenshot(TEXT("TreeLearn.png"),false,true); });
+			After(3.f, [this] {
+				CampSelect(FStudy::Grow,true);
+				for (int32 Node : {0,1,2}) // Forceful, Blast Wave, then Wildfire
+				{
+					CampSelect(FStudy::Node+Node,true);
+					CampSelect(-1,true);
+					CampSelect(-1,true);
+				}
+				const auto& Student = Battle.units[Camp.Allies[Camp.Ally]];
+				const auto Twist = Battle.AbFor(Student,"fireball").twist;
+				const bool Passed = Student.job.jp==70 && Twist.spread && !Twist.push && Study.Tree=="fireball";
+				UE_LOG(LogTemp, Display, TEXT("TreePreview purchases=%d balance=%d"), int32(Passed), Student.job.jp);
+			});
+			After(4.f, [] { FScreenshotRequest::RequestScreenshot(TEXT("TreeFireball.png"),false,true); });
+			After(5.f, [this] { OpenTree("frost"); TreeMove(1,0); });
+			After(6.f, [] { FScreenshotRequest::RequestScreenshot(TEXT("TreeFrost.png"),false,true); });
+			After(7.f, [this] { OpenTree("chain"); });
+			After(8.f, [] { FScreenshotRequest::RequestScreenshot(TEXT("TreeChain.png"),false,true); });
+			After(9.f, [] { FPlatformMisc::RequestExit(false); });
+			return;
+		}
+	}
 	// Isolated menu smoke test. No writes to the campaign or live combat.
 	const bool KnightPreview = FParse::Param(FCommandLine::Get(), TEXT("KnightMasteryPreview"));
 	const bool WhitePreview = FParse::Param(FCommandLine::Get(), TEXT("WhiteMasteryPreview"));
