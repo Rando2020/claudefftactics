@@ -676,12 +676,13 @@ void ASFBattleManager::TestCombatStorm()
 	});
 }
 
-// -LandshaperTest: Seren soaks, freezes and blows a foe along the ice through the real controls, then exits 0 on a pass.
+// -LandshaperTest: Rowan soaks, freezes and blows a foe along the ice through the real controls, then exits 0 on a pass.
 void ASFBattleManager::TestLandshaper()
 {
 	Battle.rng.seed(7);
-	Active = 1;
-	auto& Seren = Battle.units[Active];
+	Active = 0;
+	while (Active < UnitActors.Num() - 1 && Battle.units[Active].name != "Rowan") ++Active;
+	auto& Rowan = Battle.units[Active];
 	auto Open = [this](int32 X, int32 Z) {
 		const sf::Tile* T = Battle.TileAt(X,Z);
 		return T && !T->blocked && !T->water && !T->bridge && !T->tree && !T->crystal && T->field != sf::Field::Holy;
@@ -706,7 +707,7 @@ void ASFBattleManager::TestLandshaper()
 				break;
 			}
 	const int32 Foe = 3;
-	Seren.x = Rx; Seren.z = Rz;
+	Rowan.x = Rx; Rowan.z = Rz;
 	Battle.units[Foe].x = Rx + 1; Battle.units[Foe].z = Rz;
 	Battle.units[Foe].hp = Battle.units[Foe].hpMax = 200;
 	for (int32 K = 1; K < 7; ++K) Battle.Paint(Rx+K,Rz,sf::Field::None,0,0,sf::Team::Player);
