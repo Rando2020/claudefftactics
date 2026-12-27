@@ -40,7 +40,7 @@ struct ClassDef
 const std::map<std::string, ClassDef>& Classes()
 {
 	static const std::map<std::string, ClassDef> C = {
-		{"ranger", {"Ranger", 32, 18, 10, 4, 4, 4, 8, 4, 4, 1.f, {"pinshot", "windpiercer", "arrowrain", "hawkeye"}}},
+		{"ranger", {"Ranger", 32, 26, 10, 4, 4, 4, 8, 4, 4, 1.f, {"pinshot", "windpiercer", "arrowrain", "hawkeye"}}},
 		{"knight", {"Knight", 46, 24, 13, 3, 7, 3, 8, 4, 3, 1.f, {"shockwave", "guard", "runeblade", "anchorfall", "bash", "intercept", "cleave", "iron", "rush", "breakarmor", "sentinel", "split", "lionheart", "eternal", "heavenfall", "wrath", "trinity", "leap", "earthbreaker", "bastion", "prismatic"}}},
 		{"mage", {"Arcanist", 28, 48, 5, 15, 3, 8, 7, 3, 2, 1.f, {"fireball", "frost", "chain", "stormdebt", "cinder", "rime", "fulgur", "flare", "whiteout", "staticarc",
 			"firewall", "detonate", "prison", "icewall", "beacon", "conduction", "thermal", "tempest", "sunfall", "winterhold", "thundercrown"}}},
@@ -556,8 +556,8 @@ Battle BuildBattle(uint32_t seed, const char* const* rows, const std::vector<std
 		u.fz = r.team == Team::Player ? 1 : -1;
 		if (u.cls == "hexer") u.job.learned["voidbolt"] = 2;
 		if (u.name == "Vael") for (const char* skill : {"downpour", "flashfreeze"}) u.spells.push_back(skill);
-		// Seren sets out as a Landshaper too. The party can hand it to anyone before a battle.
-		if (r.team == Team::Player && u.name == "Seren") { u.job.second = "shaper"; AddSecond(u); }
+		// Rowan sets out as a Landshaper too: Rowan works the ground, Seren pays it off. Anyone can take it over before a battle.
+		if (r.team == Team::Player && u.name == "Rowan") { u.job.second = "shaper"; AddSecond(u); }
 		b.units.push_back(u);
 	}
 	return b;

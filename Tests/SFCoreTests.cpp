@@ -739,7 +739,7 @@ static void TestStages()
 	EXPECT(!range.ValidTarget(eye,archer,7,1) && !range.ValidTarget(rain,archer,5,1), "no allied or point blank target");
 	EXPECT(range.Perform(archer,rain,7,1).hits.size()==2 && ally.hp==ally.hpMax, "volley spares center ally");
 	EXPECT(range.Perform(archer,eye,8,1).hits.size()==1 && farFoe.st.broken==2, "hawk shot breaks armor");
-	EXPECT(range.Perform(archer,wind,9,1).hits.size()==2 && archer.mp==0, "one full sequence costs 18 MP");
+	EXPECT(range.Perform(archer,wind,9,1).hits.size()==2 && archer.mp==archer.mpMax-18, "one full sequence costs 18 MP");
 	for (const char* skill : {"windpiercer","arrowrain","hawkeye"})
 	{
 		archer.job.jp=100;
@@ -1713,12 +1713,14 @@ static void TestTimeMage()
 
 static void TestLandshaper()
 {
-	// Seren sets out with the second class, on top of everything she already had
+	// Rowan sets out with the second class, on top of the bow
 	{
-		Battle b = FlatBoard();
-		Unit& m = U(b, "Seren");
+		Battle b = Battle::FromStage(Stages()[0], 5);
+		Unit& m = U(b, "Rowan");
 		EXPECT(m.job.second == "shaper" && b.AbFor(m, "downpour").lv == 1 && b.AbFor(m, "landswrath").lv == 1, "second class ready to use");
-		EXPECT(b.AbFor(m, "fireball").lv == 1, "main class kept");
+		EXPECT(b.AbFor(m, "pinshot").lv == 1, "main class kept");
+		EXPECT(m.mpMax == 26 && m.mp == 26, "MP for four rains");
+		EXPECT(U(b, "Seren").job.second.empty() && !b.LearnCost(U(b, "Seren"), "gale"), "Seren is a Black Mage only");
 		m.job.jp = 30;
 		EXPECT(b.Learn(m, "gale") && b.AbFor(m, "gale").lv == 2, "second class ranks up");
 	}
@@ -1838,13 +1840,13 @@ static void TestLandshaper()
 				if (rows[static_cast<size_t>(i)].id == "shaper") return Train(b, u, gear, 3, i);
 			return false;
 		};
-		Unit& m = U(b, "Seren");
+		Unit& m = U(b, "Rowan");
 		Unit& a = U(b, "Aldric");
 		EXPECT(toggle(m) && !m.st.slow && !b.LearnCost(m, "gale"), "taken off");
 		EXPECT(toggle(a) && b.LearnCost(a, "gale") == 30, "given to another hero");
 		const PartyXP xp = b.CollectXP();
 		Battle next = Battle::FromStage(Stages()[1], 6, &xp);
-		EXPECT(U(next, "Seren").job.second.empty() && !next.LearnCost(U(next, "Seren"), "gale"), "stays off next battle");
+		EXPECT(U(next, "Rowan").job.second.empty() && !next.LearnCost(U(next, "Rowan"), "gale"), "stays off next battle");
 		EXPECT(U(next, "Aldric").job.second == "shaper" && next.LearnCost(U(next, "Aldric"), "gale") == 30, "stays on next battle");
 	}
 }

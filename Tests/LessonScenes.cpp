@@ -5,6 +5,7 @@ int main()
 	int checked=0,failed=0;
 	std::map<int,std::string> illustrations;
 	auto demo=sf::Battle::Demo();
+	for (const auto& u:sf::Battle::FromStage(sf::Stages()[0],1).units) if (u.cls=="chrono") demo.units.push_back(u); // not in the demo party
 	for (const auto& hero:demo.units) if (hero.team==sf::Team::Player)
 	for (const auto& id:hero.spells)
 	for (int rank=1;rank<=int(sf::Abilities().at(id).levels.size());++rank)
