@@ -690,17 +690,21 @@ void ASFBattleManager::TestImpact()
 		{"sunlance", TEXT("Holy"), 3, false, 3},
 		{"attack", TEXT("Weapon"), 3, false, 3},
 	};
-	constexpr int32 Count = UE_ARRAY_COUNT(Cases), Foe = 3, Blocker = 4, Row = sf::D / 2, Left = 1;
+	constexpr int32 Count = UE_ARRAY_COUNT(Cases), Hero = 1, Foe = 3, Blocker = 4, Row = sf::D / 2, Left = 1;
 	constexpr float Each = 5.f;
 	if (UnitActors.Num() <= Blocker) { UE_LOG(LogTemp, Error, TEXT("Impact: not enough units")); FPlatformMisc::RequestExitWithStatus(false, 1); return; }
 	Battle.rng.seed(7);
-	Active = 1;
+	Active = Hero;
+	State = ESFState::Animating; // otherwise the intro ends and the turn order hands the turn to someone else
+	if (ASFCameraPawn* Cam = CameraPawn()) Cam->Zoom(.55f);
 	const auto Failures = MakeShared<int32>(0);
 	for (int32 N = 0; N < Count; ++N)
 	{
 		const auto Peak = MakeShared<FVector4f>(0.f, 0.f, 0.f, 0.f); // offset, lift, lean, squash
 		After(2.f + N * Each, [this, N]() {
 			const FCase& Now = Cases[N];
+			Active = Hero;
+			State = ESFState::Animating;
 			// everyone else waits in a corner; the lane is clean, dry and level
 			int32 Spare = 0;
 			for (int32 I = 0; I < UnitActors.Num(); ++I)
@@ -716,7 +720,14 @@ void ASFBattleManager::TestImpact()
 				UnitActors[I]->SetActorLocation(TileTop(Body.x, Body.z));
 				UnitActors[I]->SetShown(true);
 			}
-			for (int32 K = 0; K < 7; ++K) Battle.Paint(Left + K, Row, sf::Field::None, 0, 0, sf::Team::Player);
+			for (int32 Z = Row - 3; Z <= Row + 3; ++Z) // no standing flames in front of the target
+				for (int32 X = 0; X < sf::W; ++X)
+				{
+					sf::Tile& Ground = Battle.tiles[Z][X];
+					if (Ground.water || Ground.blocked) continue;
+					Ground.field = sf::Field::None;
+					Ground.fieldTurns = Ground.fieldPower = 0;
+				}
 			SyncFields(false);
 			UnitActors[Active]->SetFacing(1, 0);
 			UnitActors[Foe]->SetFacing(-1, 0);
@@ -746,10 +757,11 @@ void ASFBattleManager::TestImpact()
 			const bool bReacted = Peak->X > 1.f || Peak->W > .01f;
 			const bool bPlace = Body.x == Left + Was.EndX && Body.z == Row;
 			const bool bRest = UnitActors[Foe]->GetReaction().Resting() && FVector::Dist2D(UnitActors[Foe]->GetActorLocation(), TileTop(Body.x, Body.z)) < 1.f;
-			const bool bPass = bReacted && bPlace && bRest;
+			const bool bHurt = Body.hp < Body.hpMax;
+			const bool bPass = bHurt && bReacted && bPlace && bRest;
 			if (!bPass) ++*Failures;
-			UE_LOG(LogTemp, Display, TEXT("Impact %s offset=%.1f lift=%.1f lean=%.1f squash=%.3f at=%d,%d reacted=%d place=%d rest=%d passed=%d"), Was.Label,
-				Peak->X, Peak->Y, Peak->Z, Peak->W, Body.x, Body.z, int32(bReacted), int32(bPlace), int32(bRest), int32(bPass));
+			UE_LOG(LogTemp, Display, TEXT("Impact %s offset=%.1f lift=%.1f lean=%.1f squash=%.3f at=%d,%d hurt=%d reacted=%d place=%d rest=%d passed=%d"), Was.Label,
+				Peak->X, Peak->Y, Peak->Z, Peak->W, Body.x, Body.z, int32(bHurt), int32(bReacted), int32(bPlace), int32(bRest), int32(bPass));
 			if (N + 1 < Count) return;
 			UE_LOG(LogTemp, Display, TEXT("Impact done failures=%d"), *Failures);
 			After(.5f, [Failures]() { FPlatformMisc::RequestExitWithStatus(false, *Failures ? 1 : 0); });
