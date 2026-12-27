@@ -65,7 +65,7 @@ int main()
 		EXPECT(c.along < k.along * .6f && c.lift == 0.f, "frost locks the body");
 		EXPECT(t.side > 5.f, "thunder makes them convulse");
 		EXPECT(g.back < -8.f, "gravity drags them toward the well");
-		EXPECT(h.squash > k.squash * 1.5f, "holy light presses them down");
+		EXPECT(h.squash > k.squash * 1.5f && h.lean < 3.f, "holy light presses them straight down");
 	}
 	{
 		BodyReaction s;

@@ -2818,7 +2818,7 @@ void ASFBattleManager::ExecuteAttack(int32 CasterIdx, const sf::Resolved& Ab, in
 		Take.Way = bBurst ? FVector2D(AtX - Tx, AtZ - Tz) : FVector2D(AtX - C.x, AtZ - C.z);
 		if (Take.Way.IsNearlyZero()) Take.Way = FVector2D(AtX - C.x, AtZ - C.z); // the middle of the burst
 		if (bWell) Take.Way = FVector2D(Tx - AtX, Tz - AtZ);
-		Take.Force = FMath::Clamp(.4f + 1.4f * H.amount / FMath::Max(1, Body.hpMax), .4f, 1.f);
+		Take.Force = FMath::Clamp(.2f + 1.5f * H.amount / FMath::Max(1, Body.hpMax), .2f, 1.f);
 		if (H.critical || Deaths.Contains(H.unit)) Take.Force = 1.f;
 		const bool bHolds = Body.st.iron > 0;
 		if (bHolds) Take.Force *= .4f;

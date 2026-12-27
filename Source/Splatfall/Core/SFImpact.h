@@ -13,7 +13,7 @@ struct BodyReaction
 {
 	static constexpr float MAX_OFFSET = 38.f; // a tile is 100 across: the feet never leave it
 	static constexpr float WALL_GAP = 10.f;   // where whatever blocked a shove is felt
-	static constexpr float MAX_LEAN = 34.f;   // degrees
+	static constexpr float MAX_LEAN = 30.f;   // degrees; the hit animation bends the body further
 
 	float mass = 1.f;             // brute 1.6, goblin 0.8
 	float x = 0.f, z = 0.f;       // offset on the board
@@ -39,8 +39,8 @@ struct BodyReaction
 		case Blow::Frost: push = 230.f; tip = 300.f; crush = .5f; hold = .5f; break; // seizes up mid-recoil
 		case Blow::Thunder: push = 150.f; tip = 140.f; crush = 1.f; convulse = 8.f + 9.f * force; break;
 		case Blow::Gravity: push = 700.f; tip = 520.f; crush = -1.6f; stiff = 80.f; break; // drawn out toward the well
-		case Blow::Holy: push = 180.f; tip = 140.f; crush = 6.5f; break;               // pressed down
-		case Blow::Shadow: push = 420.f; tip = 420.f; crush = 2.2f; stiff = 90.f; break;
+		case Blow::Holy: push = 50.f; tip = 25.f; crush = 6.5f; break;                 // pressed straight down
+		case Blow::Shadow: push = 420.f; tip = 270.f; crush = 2.2f; stiff = 90.f; break;
 		}
 		vx = dirX * push * force;
 		vz = dirZ * push * force;
