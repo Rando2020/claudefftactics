@@ -1,5 +1,6 @@
 // Standalone tests for the Splatfall rules. Build: see Tests/README.md (g++ or MSVC, no Unreal needed).
 #include "../Source/Splatfall/Core/SFCore.h"
+#include "../Source/Splatfall/Core/SFTree.h"
 #include "../Source/Splatfall/SFSpellStyle.h"
 
 #include "../Source/Splatfall/SFVariation.h"
@@ -1470,6 +1471,126 @@ static void TestCutIn()
 	EXPECT(cues > 0 && cues < 50,"crit cues are rare");
 }
 
+static void TestSkillTree()
+{
+	auto grow = [](Unit& u, const char* skill, int branch, int steps) {
+		u.job.trees[skill].own[branch] = steps;
+		u.job.trees[skill].live = branch;
+	};
+	// Buying: in order, one branch active, switching is free.
+	{
+		Battle b = FlatBoard();
+		Unit& u = U(b,"Seren");
+		u.job.jp = 109;
+		EXPECT(TreeCost(b,u,"fireball",0) == 30 && !TreeCost(b,u,"fireball",3) && !TreeCost(b,u,"attack",0) && !TreeCost(b,U(b,"Aldric"),"fireball",0), "only skills you own, with a tree");
+		EXPECT(GrowTree(b,u,"fireball",0) && TreeCost(b,u,"fireball",0) == 50 && GrowTree(b,u,"fireball",0) && u.job.jp == 29, "30 then 50 JP");
+		EXPECT(!TreeCost(b,u,"fireball",0) && !GrowTree(b,u,"fireball",1), "finished branch, then too little JP");
+		EXPECT(!UseBranch(u,"fireball",1) && b.AbFor(u,"fireball").twist.push == 3, "the bought branch is active");
+		u.job.jp = 30;
+		EXPECT(GrowTree(b,u,"fireball",1) && !b.AbFor(u,"fireball").twist.push && b.AbFor(u,"fireball").twist.spread, "a new branch takes over");
+		EXPECT(UseBranch(u,"fireball",0) && b.AbFor(u,"fireball").twist.push == 3 && UseBranch(u,"fireball",0) && !b.AbFor(u,"fireball").twist.push, "switch back, then off");
+	}
+	// Fireball
+	{
+		Battle b = FlatBoard();
+		Unit& u = U(b,"Seren"); Unit& foe = U(b,"Snik");
+		Put(u,2,5); Put(foe,6,5);
+		u.mp = u.mpMax = 200; foe.hp = foe.hpMax = 999;
+		grow(u,"fireball",0,1);
+		b.Perform(u,b.AbFor(u,"fireball"),5,5);
+		EXPECT(foe.x == 8, "Forceful throws two tiles");
+		Put(foe,6,5);
+		grow(u,"fireball",0,2);
+		b.Perform(u,b.AbFor(u,"fireball"),5,5);
+		EXPECT(foe.x == 9, "Blast Wave throws three");
+	}
+	{
+		Battle b = FlatBoard();
+		Unit& u = U(b,"Seren");
+		Put(u,2,5);
+		u.mp = u.mpMax = 200;
+		grow(u,"fireball",1,2);
+		b.Perform(u,b.AbFor(u,"fireball"),6,5);
+		EXPECT(b.FieldAt(8,5) == Field::Fire && b.FieldAt(8,6) == Field::Fire && b.FieldAt(8,7) == Field::None, "Wildfire reaches past the blast");
+		EXPECT(b.tiles[5][6].fieldTurns == FIREBALL_TURNS + 2, "Slow Burn lasts longer");
+	}
+	{
+		Battle b = FlatBoard();
+		Unit& u = U(b,"Seren"); Unit& mid = U(b,"Snik"); Unit& edge = U(b,"Grub");
+		Put(u,2,5); Put(edge,5,4); Put(mid,6,5);
+		const Resolved plain = b.AbFor(u,"fireball");
+		grow(u,"fireball",2,1);
+		const Resolved twin = b.AbFor(u,"fireball");
+		const auto order = b.Affected(twin,u,6,5);
+		EXPECT(order.size() == 2 && order[0] == mid.id, "the middle comes first");
+		EXPECT(b.CalcHit(twin,u,mid,2,5,0).amount > b.CalcHit(plain,u,mid,2,5,0).amount && b.CalcHit(twin,u,edge,2,5,1).amount == b.CalcHit(plain,u,edge,2,5,1).amount, "only the middle is hit twice");
+	}
+	// Frost Lance
+	{
+		Battle b = FlatBoard();
+		Unit& u = U(b,"Seren"); Unit& foe = U(b,"Snik"); Unit& side = U(b,"Grub");
+		u.mp = u.mpMax = 200; foe.hp = foe.hpMax = side.hp = side.hpMax = 999;
+		Put(u,2,5); Put(foe,4,5);
+		b.Perform(u,b.AbFor(u,"frost"),4,5);
+		EXPECT(foe.x == 4, "the plain lance doesn't push");
+		grow(u,"frost",0,1);
+		b.Perform(u,b.AbFor(u,"frost"),4,5);
+		EXPECT(foe.x == 5, "Ram knocks back");
+		Put(foe,4,7); Put(u,2,7);
+		grow(u,"frost",0,2);
+		b.Perform(u,b.AbFor(u,"frost"),4,7);
+		EXPECT(foe.x > 5 && b.FieldAt(5,7) == Field::Ice && b.FieldAt(6,7) == Field::Ice, "Ice Trail makes them slide");
+		Put(u,2,9); Put(foe,4,9); Put(side,5,9);
+		grow(u,"frost",1,2);
+		Resolved lance = b.AbFor(u,"frost");
+		EXPECT(b.Affected(lance,u,4,9).size() == 2, "Skewer goes one deeper");
+		foe.st.slow = 0;
+		const int cold = b.CalcHit(lance,u,foe,2,9,0).amount;
+		foe.st.slow = 1;
+		EXPECT(b.CalcHit(lance,u,foe,2,9,0).amount > cold, "Shatter punishes the slowed");
+		foe.st.slow = side.st.slow = 0;
+		Put(side,4,10);
+		grow(u,"frost",2,2);
+		lance = b.AbFor(u,"frost");
+		const auto cells = b.FieldFootprint(lance,u,4,9);
+		EXPECT(cells.size() == 3 && cells[0].x == 4 && cells[0].z == 9, "Split Lance: straight tile first, then both sides");
+		b.Perform(u,lance,4,9);
+		EXPECT(foe.st.slow && side.st.slow, "Frostbite slows them all");
+	}
+	// Chain Lightning
+	{
+		Battle b = FlatBoard();
+		Unit& u = U(b,"Seren"); Unit& one = U(b,"Snik"); Unit& two = U(b,"Grub");
+		u.mp = u.mpMax = 200; one.hp = one.hpMax = two.hp = two.hpMax = 999;
+		Put(u,1,5); Put(one,4,5); Put(two,8,5);
+		EXPECT(b.Affected(b.AbFor(u,"chain"),u,4,5).size() == 1, "four tiles is too far");
+		grow(u,"chain",0,2);
+		EXPECT(b.Affected(b.AbFor(u,"chain"),u,4,5).size() == 2 && b.AbFor(u,"chain").chain == 4, "Long Arc gets there");
+		grow(u,"chain",1,2);
+		const Resolved bolt = b.AbFor(u,"chain");
+		EXPECT(b.CalcHit(bolt,u,one,1,5,2).amount > b.CalcHit(bolt,u,one,1,5,0).amount, "Build Up grows");
+		grow(u,"chain",2,1);
+		one.ct = 50;
+		b.Perform(u,b.AbFor(u,"chain"),4,5);
+		EXPECT(one.ct == 30, "Stagger takes 20 CT");
+	}
+	// Every step shows something on the little board, and the plain words exist.
+	{
+		Battle b = FlatBoard();
+		const Unit& u = U(b,"Seren");
+		for (const SkillTree& tree : SkillTrees())
+			for (int branch = 0; branch < 3; ++branch)
+				for (int step = 0; step < 2; ++step)
+				{
+					const TreeView view = PreviewTree(u,tree.skill,branch,step);
+					EXPECT(view.cells[3][3].hit && view.cells[3][3].damage > 0, tree.steps[branch][step].name);
+				}
+		const TreeView push = PreviewTree(u,"fireball",0,0);
+		EXPECT(push.cells[3][6].arrow.x == 1 && push.cells[0][3].arrow.z == -1, "the board shows the throw");
+		EXPECT(u.job.trees.empty(), "looking costs nothing");
+	}
+}
+
 static void TestPassives()
 {
 	Battle b = FlatBoard();
@@ -2289,6 +2410,7 @@ int main()
 	TestTileKit();
 	TestResonance();
 	TestPassives();
+	TestSkillTree();
 	TestSkillTags();
 	TestMap();
 	TestMovement();

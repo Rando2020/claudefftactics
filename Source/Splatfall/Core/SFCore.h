@@ -106,6 +106,21 @@ struct Ability
 };
 
 // An ability resolved for a caster at a concrete level.
+// How an upgrade branch changes a skill's impact (see SFTree.h). The defaults change nothing.
+struct Twist
+{
+	int push = 0;          // tiles thrown; 0 keeps the skill's own push
+	bool spread = false;   // the painted ground reaches one tile past the blast
+	int fieldTurns = 0;    // extra unit turns the ground lasts
+	float center = 0.f;    // extra damage to whoever is closest to the center
+	bool trail = false;    // freezes the ground behind the target before the push
+	bool split = false;    // also strikes both sides of the target
+	float shatter = 0.f;   // extra damage to slowed or rooted targets
+	int reach = 0;         // extra tiles per jump
+	float fade = .75f;     // strength kept with each jump
+	float stagger = 0.f;   // CT taken from the first foe
+};
+
 struct Resolved
 {
 	const Ability* base = nullptr;
@@ -119,6 +134,7 @@ struct Resolved
 	int lv = 1, maxLv = 1;
 	int originX = 0, originZ = 0;
 	std::string desc;
+	Twist twist;
 };
 
 // ------------------------------------------------------------------ equipment
@@ -144,6 +160,8 @@ struct Item
 const std::map<std::string, Item>& Items();
 const Item* FindItem(const std::string& id); // null for an empty slot
 
+struct TreeProgress { int own[3] = {}; int live = -1; }; // steps bought per branch, and the active one
+
 struct JobProgress
 {
 	int jp = 0;
@@ -152,6 +170,7 @@ struct JobProgress
 	std::string primary, secondary, passive;
 	std::string second; // a whole second class, used alongside the main one
 	std::map<std::string, int> learned;
+	std::map<std::string, TreeProgress> trees; // by skill
 };
 
 // Where a unit stood and how it was doing when its last turn began. hp 0: it has not had a turn yet.

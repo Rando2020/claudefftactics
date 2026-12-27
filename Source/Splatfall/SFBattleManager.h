@@ -303,16 +303,24 @@ public:
 	};
 	struct FStudy
 	{
-		enum { Tab = 100, Prev = 200, Next, Buy, Accept, Cycle, Filter = 300, Rank = 400 };
+		enum { Tab = 100, Prev = 200, Next, Buy, Accept, Cycle, Filter = 300, Rank = 400, Node = 500, TreeTab = 520, Grow = 600 };
 		// 0 every spell, 3 mastery links, 2 Resonance, 4 ultimates, 1 passives.
 		TArray<FLesson> Pages[5];
 		int32 Page = 0, Pick = 0, First = 0; // Pick is a lesson; First is the first row on screen
 		int32 Tag = 0; // sf::SkillTag the spell list is filtered by, 0 for all
 		TArray<int32> Tags; // the filters worth showing, 0 (all) first
 		bool Prompt = false;
+		std::string Tree; // the skill whose upgrade page is open, or empty
+		int32 Branch = 0, Step = 0;
 	} Study;
 	void OpenStudy(int32 Page = 0, int32 Pick = -1);
 	void StudySelect(int32 Code, bool bConfirm);
+	// Skill Tree page (SFSkillTree.cpp), opened from a skill in Learn
+	std::vector<std::string> TreeSkills() const; // the owned skills of the shown ally that have a tree
+	bool HasTree(const std::string& Id) const;
+	void OpenTree(const std::string& Id);
+	void TreeMove(int32 Horizontal, int32 Vertical);
+	void TreeSelect(int32 Code, bool bConfirm);
 	TArray<int32> StudyView() const; // one lesson per spell: the picked rank, or the next one to learn
 	int32 StudyRows() const { return Study.Page == 0 ? 6 : 7; }
 	bool CanStudy(const sf::Unit& U) const;

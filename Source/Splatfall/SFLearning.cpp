@@ -169,7 +169,9 @@ void ASFBattleManager::StudySelect(int32 Code, bool bConfirm)
 {
 	if (State != ESFState::Learning) return;
 	if (Code == FCampMenu::Back) { if (bConfirm) CampBack(); return; }
+	if (!Study.Tree.empty()) { TreeSelect(Code,bConfirm); return; }
 	const auto& Rows = Study.Pages[Study.Page];
+	if (Code == FStudy::Grow) { if (bConfirm && !Study.Prompt && Rows.IsValidIndex(Study.Pick)) OpenTree(Rows[Study.Pick].Id); return; }
 	if (!Study.Prompt && Rows.IsValidIndex(Code))
 	{
 		if (Study.Pick != Code)

@@ -634,6 +634,7 @@ void ASFBattleManager::CampMove(int32 Horizontal, int32 Vertical)
 {
 	if (State == ESFState::Learning)
 	{
+		if (!Study.Tree.empty()) { TreeMove(Horizontal,Vertical); return; }
 		if (Study.Prompt) return;
 		if (Horizontal)
 		{
@@ -709,6 +710,7 @@ void ASFBattleManager::CampBack()
 	if (State == ESFState::Learning)
 	{
 		if (Study.Prompt) Study.Prompt = false;
+		else if (!Study.Tree.empty()) Study.Tree.clear();
 		else State = ESFState::Roster;
 	}
 	else if (Camp.bOverlay) Camp.bOverlay = false;
@@ -2459,11 +2461,14 @@ void ASFBattleManager::UpdateTargetHint()
 	else
 		for (const sf::Step& St : Battle.AoeTiles(Targeting, HoverX, HoverZ)) AoeSet.Add(sf::Battle::Key(St.x, St.z));
 	if (Targeting.id == "frost")
-		for (const sf::Step& Cell : Battle.FieldFootprint(Targeting, U, HoverX, HoverZ))
-		{
-			AoeSet.Add(sf::Battle::Key(Cell.x, Cell.z));
-			StormRoute.Add(FIntPoint(Cell.x,Cell.z));
-		}
+	{
+		for (const sf::Step& Cell : Battle.FieldFootprint(Targeting, U, HoverX, HoverZ)) AoeSet.Add(sf::Battle::Key(Cell.x, Cell.z));
+		sf::Resolved Flight = Targeting;
+		Flight.twist.split = false; // the side tiles are struck, but the lance flies straight
+		for (const sf::Step& Cell : Battle.FieldFootprint(Flight, U, HoverX, HoverZ)) StormRoute.Add(FIntPoint(Cell.x,Cell.z));
+	}
+	if (Targeting.twist.spread)
+		for (const sf::Step& Cell : Battle.FieldFootprint(Targeting, U, HoverX, HoverZ)) AoeSet.Add(sf::Battle::Key(Cell.x, Cell.z));
 	if (Battle.PaintKind(Targeting) == sf::Field::Ice)
 		for (const sf::Step& Cell : Battle.PaintFootprint(Targeting, U, HoverX, HoverZ)) AoeSet.Add(sf::Battle::Key(Cell.x, Cell.z));
 	bIceRoute = Targeting.id == "frost";
@@ -2767,8 +2772,10 @@ void ASFBattleManager::ExecuteAttack(int32 CasterIdx, const sf::Resolved& Ab, in
 	const bool Storm = Ab.id == "frost" || Ab.id == "chain";
 	StormRoute.Reset();
 	bIceRoute = Ab.id == "frost";
+	sf::Resolved Flight = Ab;
+	Flight.twist.split = false; // the side tiles are struck, but the lance flies straight
 	if (bIceRoute)
-		for (const auto& Cell : Battle.FieldFootprint(Ab,C,Tx,Tz))
+		for (const auto& Cell : Battle.FieldFootprint(Flight,C,Tx,Tz))
 		{
 			Fx.LineTiles.Add(FVector3f(TileTop(Cell.x,Cell.z)/100.));
 			Fx.LineCoords.Add(FIntPoint(Cell.x,Cell.z));

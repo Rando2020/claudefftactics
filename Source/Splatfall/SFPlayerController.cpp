@@ -168,6 +168,7 @@ void ASFPlayerController::PlayerTick(float DeltaTime)
 		else if (Press(EKeys::Left) || Press(EKeys::A) || Press(EKeys::Q)) M->CampMove(-1,0);
 		else if (Press(EKeys::Right) || Press(EKeys::D) || Press(EKeys::E)) M->CampMove(1,0);
 		else if (bLearning && Press(EKeys::Tab)) M->CampSelect(ASFBattleManager::FStudy::Cycle,true);
+		else if (bLearning && Press(EKeys::T)) M->CampSelect(ASFBattleManager::FStudy::Grow,true);
 		else if (bLearning && Press(EKeys::One)) M->CampSelect(ASFBattleManager::FStudy::Rank+1,true);
 		else if (bLearning && Press(EKeys::Two)) M->CampSelect(ASFBattleManager::FStudy::Rank+2,true);
 		else if (bLearning && Press(EKeys::Three)) M->CampSelect(ASFBattleManager::FStudy::Rank+3,true);

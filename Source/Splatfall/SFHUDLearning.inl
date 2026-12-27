@@ -21,6 +21,11 @@ auto Stroke = [&](float X,float Y,float X2,float Y2,FLinearColor Color,float Wid
 auto Sprite = [&](UTexture2D* Img,float A,float D,float DU,float DV,float X,float Y,float Wid,float Tall){
 	if (Img) DrawTexture(Img,L+X*S,T+Y*S,Wid*S,Tall*S,A,D,DU,DV);
 };
+if (!Study.Tree.empty())
+{
+#include "SFHUDSkillTree.inl"
+	return;
+}
 Box(0,0,1672,941,FLinearColor(.006f,.006f,.02f,.25f));
 Sprite(Panel(TEXT("Camp/Teachers")),Hero/3.f,0,1.f/3,1,0,68,512,873);
 Box(0,0,1672,71,FLinearColor(.005f,.008f,.022f,.62f));
@@ -152,6 +157,13 @@ else
 #include "SFHUDLessonPreview.inl"
 }
 for (int32 i=0;i<3;++i) Diamond(L+(1338+18*i)*S,T+523*S,5*S,i==Phase ? Brass : Thin);
+if (M->HasTree(Lesson.Id))
+{
+	Box(1420,468,178,46,Brass);
+	Box(1422,470,174,42,Navy);
+	Label(TEXT("Skill tree"),1509,472,31,Cream,true);
+	Hit(StudyMenu::Grow,1420,468,178,46);
+}
 for (int32 i=0;i<=2;++i) Box(1110,534+46*i,492,1.4f,Thin);
 if (Lesson.Secret) Label(TEXT("Resonance"),1355,560,34,Brass,true);
 else if (Lesson.Passive)
@@ -207,7 +219,7 @@ Fit(Caption,1356,707,39,CanBuy ? 338 : 392,CanBuy ? Navy : Cream,true);
 if (CanBuy) Hit(StudyMenu::Buy,1147,700,419,62);
 Box(0,867,1672,74,StudyInk);
 Rule(28,867,1616);
-Fit(TEXT("Left / Right   Category      Up / Down   Ability      1 2 3   Level      Tab   Filter      Enter   Learn"),45,884,29,1060,Cream);
+Fit(TEXT("Left / Right   Category      Up / Down   Ability      1 2 3   Level      Tab   Filter      T   Tree      Enter   Learn"),45,884,29,1060,Cream);
 Label(TEXT("Q      E     Switch ally"),1148,882,31,Cream);
 Hit(StudyMenu::Prev,1127,869,54,70);
 Hit(StudyMenu::Next,1182,869,220,70);

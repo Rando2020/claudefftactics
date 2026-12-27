@@ -1,5 +1,6 @@
 // Splatfall tactics rules. A straight port of the web demo's rules so both builds play the same.
 #include "SFCore.h"
+#include "SFTree.h"
 #include "SFRanks.h"
 
 #include <algorithm>
@@ -958,7 +959,7 @@ bool Battle::PushesByFire(const Resolved& ab)
 
 bool Battle::Pushes(const Resolved& ab)
 {
-	return PushesByFire(ab) || ab.id == "bash" || ab.id == "rush" || ab.id == "gale" || ab.id == "earthbreaker" ||
+	return PushesByFire(ab) || (ab.id == "frost" && ab.twist.push) || ab.id == "bash" || ab.id == "rush" || ab.id == "gale" || ab.id == "earthbreaker" ||
 		(ab.id == "shockwave" && ab.lv >= 2);
 }
 
@@ -985,7 +986,12 @@ std::vector<Shove> Battle::Push(const Resolved& ab, const Unit& caster, int tx, 
 	{
 		Unit& u = units[id];
 		std::vector<Step> ways; // directions to try, best first
-		if (!fire) ways.push_back({Sign(tx - caster.x), Sign(tz - caster.z)});
+		if (ab.id == "frost") // straight along the lance, even at a target off to the side
+		{
+			const int vx = tx - caster.x, vz = tz - caster.z;
+			ways.push_back(std::abs(vx) >= std::abs(vz) ? Step{Sign(vx), 0} : Step{0, Sign(vz)});
+		}
+		else if (!fire) ways.push_back({Sign(tx - caster.x), Sign(tz - caster.z)});
 		else
 		{
 			int vx = u.x - fromX, vz = u.z - fromZ;
@@ -1001,7 +1007,7 @@ std::vector<Shove> Battle::Push(const Resolved& ab, const Unit& caster, int tx, 
 		for (const Step& way : ways)
 		{
 			if (!way.x && !way.z) continue;
-			for (int step = ab.id == "gale" ? ab.lv : 1; step > 0; --step)
+			for (int step = ab.id == "gale" ? ab.lv : std::max(1, ab.twist.push); step > 0; --step)
 			{
 				const int x = u.x + way.x, z = u.z + way.z;
 				const Tile* dest = TileAt(x, z);
@@ -1087,17 +1093,26 @@ std::vector<Step> Battle::FieldFootprint(const Resolved& ab, const Unit& caster,
 			area.erase(std::remove_if(area.begin(), area.end(), [&](const Step& s) {
 				return s.x == caster.x && s.z == caster.z;
 			}), area.end());
+		if (ab.twist.spread)
+			for (int z = tz - 2; z <= tz + 2; ++z)
+				for (int x = tx - 2; x <= tx + 2; ++x)
+					if (InBounds(x, z) && std::max(std::abs(x - tx), std::abs(z - tz)) == 2 && Manh(x, z, tx, tz) <= 3) area.push_back({x, z});
 		return area;
 	}
 	const int vx = tx - caster.x, vz = tz - caster.z;
 	const int dx = std::abs(vx) >= std::abs(vz) ? Sign(vx) : 0;
 	const int dz = dx ? 0 : Sign(vz);
 	std::vector<Step> cells;
+	const int hitX = tx, hitZ = tz;
 	for (int k = 0; k <= ab.pierce && InBounds(tx, tz); ++k, tx += dx, tz += dz)
 	{
 		cells.push_back({tx, tz});
 		if (!dx && !dz) break;
 	}
+	// The side tiles come last, so the straight flight stays first in the list.
+	if (ab.twist.split)
+		for (int side : {-1, 1})
+			if (InBounds(hitX + side * dz, hitZ + side * dx)) cells.push_back({hitX + side * dz, hitZ + side * dx});
 	return cells;
 }
 
@@ -1666,6 +1681,7 @@ Resolved Battle::AbFor(const Unit& u, const std::string& id, int rank) const
 			r.desc += fire ? "  Fire infused." : "  Ice infused.";
 		}
 	}
+	ApplyTree(u, r);
 	if (u.job.passive == "longsight" && r.range >= 3 && !r.leap) ++r.range;
 	return r;
 }
@@ -1801,7 +1817,7 @@ std::vector<int> Battle::Affected(const Resolved& ab, const Unit& caster, int tx
 		for (int i = 0; i < ab.chain; ++i)
 		{
 			const Unit& last = units[list.back()];
-			const int reach = ab.id == "chain" ? ChainReach(last.x, last.z) : 3;
+			const int reach = ab.id == "chain" ? ChainReach(last.x, last.z) + ab.twist.reach : 3;
 			const Unit* best = nullptr;
 			int bestD = 1 << 20;
 			for (const Unit& o : units)
@@ -1844,6 +1860,10 @@ std::vector<int> Battle::Affected(const Resolved& ab, const Unit& caster, int tx
 	{
 		for (const Step& s : AoeTiles(ab, tx, tz))
 			if (const Unit* o = UnitAt(s.x, s.z)) list.push_back(o->id);
+		// The second spark falls on whoever is closest to the middle, so they lead the list.
+		if (ab.twist.center > 0.f)
+			std::stable_sort(list.begin(), list.end(), [&](int a, int b) {
+				return Manh(units[a].x, units[a].z, tx, tz) < Manh(units[b].x, units[b].z, tx, tz); });
 	}
 	if (ab.id=="guard" || ab.id=="bastion" || ab.id=="runeblade" || ab.id=="prismatic" || ab.id=="earthbreaker")
 	{
@@ -1948,7 +1968,9 @@ Calc Battle::CalcHit(const Resolved& ab, const Unit& a, const Unit& t, int fromX
 			if (const Tile* ground = TileAt(t.x,t.z); ground && (ground->rubble || ground->field == Field::Fire || ground->field == Field::Ice || ground->field == Field::Wet))
 				amt += a.ma * .3f;
 		if (ab.id == "detonate") amt += t.st.burn * t.st.burnDmg;
-		if (ab.chain > 0 && ab.id != "thundercrown") amt *= std::pow(.75f, static_cast<float>(idx));
+		if (ab.chain > 0 && ab.id != "thundercrown") amt *= std::pow(ab.twist.fade, static_cast<float>(idx));
+		if (idx == 0) amt *= 1.f + ab.twist.center;
+		if (t.st.slow || t.st.prison) amt *= 1.f + ab.twist.shatter;
 		r.amount = std::max(1, RoundI(amt));
 	}
 	else if (ab.kind == Kind::Thrown)
@@ -2252,6 +2274,7 @@ ActionResult Battle::Perform(Unit& caster, const Resolved& ab, int tx, int tz)
 			caster.ct+=stolen;
 			if (u.st.broken) caster.st.barrier=std::max(6,caster.st.barrier);
 		}
+		if (ab.twist.stagger > 0.f && &h == &res.hits.front()) u.ct = std::max(0.f, u.ct - ab.twist.stagger);
 		if (id=="stormdebt" && u.st.charged)
 		{
 			u.st.charged=0;
@@ -2377,7 +2400,18 @@ ActionResult Battle::Perform(Unit& caster, const Resolved& ab, int tx, int tz)
 			Unit& u = units[h.unit];
 			if (h.miss || !u.alive) continue;
 			struck.push_back(u.id);
-			if (!PushesByFire(ab) && id!="gale" && u.team!=caster.team && !u.st.iron && Concord(caster,"chain")) ApplySlow(u,2);
+			if (!PushesByFire(ab) && id!="gale" && id!="frost" && u.team!=caster.team && !u.st.iron && Concord(caster,"chain")) ApplySlow(u,2);
+		}
+		if (ab.twist.trail)
+		{
+			// Ice first, so whoever is knocked back slides on it.
+			const int vx = tx - caster.x, vz = tz - caster.z;
+			const Step way = std::abs(vx) >= std::abs(vz) ? Step{Sign(vx), 0} : Step{0, Sign(vz)};
+			for (int k = 1; k <= ab.pierce + 2; ++k)
+			{
+				FieldChange change;
+				if (Paint(tx + way.x * k, tz + way.z * k, Field::Ice, ICE_TURNS, 0, caster.team, &change)) res.fields.push_back(change);
+			}
 		}
 		res.shoves = Push(ab, caster, tx, tz, struck);
 		for (const Shove& s : res.shoves) res.pushed.push_back(s.unit);
@@ -2427,7 +2461,7 @@ ActionResult Battle::Perform(Unit& caster, const Resolved& ab, int tx, int tz)
 		else if (ab.id == "tempest" || ab.id == "winterhold" || ab.id == "flashfreeze")
 			for (const Step& s : frozen) paint(s.x, s.z, Field::Ice, ICE_TURNS, 0);
 		else if (ElementFX(ab.id) == "fireball")
-			for (const Step& s : FieldFootprint(ab, caster, tx, tz)) paint(s.x, s.z, Field::Fire, ab.id == "fireball" ? FIREBALL_TURNS : FIRE_TURNS, std::max(2, RoundI(caster.ma * .25f)) + (ab.id=="firewall" ? ab.lv-1 : 0));
+			for (const Step& s : FieldFootprint(ab, caster, tx, tz)) paint(s.x, s.z, Field::Fire, ab.id == "fireball" ? FIREBALL_TURNS + ab.twist.fieldTurns : FIRE_TURNS, std::max(2, RoundI(caster.ma * .25f)) + (ab.id=="firewall" ? ab.lv-1 : 0));
 		else if (ab.id == "bomb")
 			paint(tx, tz, Field::Fire, BOMB_FIRE_TURNS, std::max(2, RoundI(caster.pa * .25f)));
 		else if (id=="hallow" || id=="celestial" || ab.id == "sanctuary" || ab.id == "haven")

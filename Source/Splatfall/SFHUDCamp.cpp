@@ -1,5 +1,6 @@
 #include "SFHUD.h"
 #include "SFLessonScene.h"
+#include "Core/SFTree.h"
 #include "SFBattleManager.h"
 #include "SFArt.h"
 #include "Engine/Canvas.h"
