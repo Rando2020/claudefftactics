@@ -1753,6 +1753,21 @@ static void TestTimeMage()
 		}
 		EXPECT(SecondKit("slow") == "chrono" && SecondKit("gale") == "shaper" && SecondKit("fireball").empty(), "each second kit knows its own skills");
 	}
+	// a fifth party member makes every enemy one step tougher, and only while they are in the roster
+	{
+		for (const Stage& stage : Stages())
+		{
+			Stage four = stage;
+			four.units.erase(std::remove_if(four.units.begin(), four.units.end(), [](const StageUnit& u) { return std::string(u.name) == "Orin"; }), four.units.end());
+			Battle five = Battle::FromStage(stage, 7), before = Battle::FromStage(four, 7);
+			for (const Unit& u : before.units)
+			{
+				const Unit& now = U(five, u.name.c_str());
+				const int step = u.team == Team::Enemy ? 1 : 0;
+				EXPECT(now.hpMax == u.hpMax + 6 * step && now.hp == now.hpMax && now.pa == u.pa + step, "enemies match the party's size");
+			}
+		}
+	}
 	// anyone can train as one, or borrow the kit; progress carries over
 	{
 		Battle b = Battle::FromStage(Stages()[0], 7);
