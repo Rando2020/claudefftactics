@@ -307,13 +307,10 @@ void ASFUnitActor::TickPuppet(float DeltaSeconds)
 	if (HurtT > 0.f && Reaction.Resting()) At += Right * FMath::Sin(HurtT * 90.f) * HurtT * 14.f; // a quick shake
 	if (DodgeT > 0.f) At += Right * (ViewYaw < 0.f ? 1.f : -1.f) * 26.f * FMath::Sin(DodgeT * UE_PI);
 	if (bFloat && Path.Num() == 0 && LeapT < 0.f) At.Z += 5.f + 3.f * FMath::Sin(Age * 2.1f);
-	Body->SetRelativeLocation(At + ReactionOffset());
-	const FQuat Stand = FRotationMatrix::MakeFromXZ(Right, FVector::UpVector).ToQuat();
-	const FVector TipAxis = FVector::CrossProduct(FVector::UpVector, FVector(Reaction.dirX, Reaction.dirZ, 0.f));
-	const float Tip = FMath::DegreesToRadians(Reaction.lean * HitLeanScale);
-	Body->SetWorldRotation(TipAxis.IsNearlyZero() ? Stand : FQuat(TipAxis.GetSafeNormal(), Tip) * Stand); // tips over its feet, away from the blow
-	const float Crush = Reaction.squash * HitRecoilScale;
-	Body->SetRelativeScale3D(FVector(1.f + Crush * .5f, 1.f + Crush * .5f, 1.f - Crush));
+	const FHitPose Struck = GetHitPose();
+	Body->SetRelativeLocation(At + Struck.Offset);
+	Body->SetWorldRotation(Struck.Tilt * FRotationMatrix::MakeFromXZ(Right, FVector::UpVector).ToQuat());
+	Body->SetRelativeScale3D(Struck.Scale);
 	if (bShown)
 	{
 		if (Solid) SFModel::Build(*Solid, Bones, ViewYaw, CmPerPx, CardStretch, InkCm, Act == ESFAct::Leap || Act == ESFAct::Weak, Shape);
@@ -368,6 +365,19 @@ void ASFUnitActor::TakeHit(const FVector2D& Direction, float Force, sf::Blow Blo
 		DrawDebugString(GetWorld(), HeadTop(), FString::Printf(TEXT("force %.2f%s"), Strength, bBlocked ? TEXT(" blocked") : TEXT("")), nullptr, FColor::White, 2.f);
 	}
 #endif
+}
+
+ASFUnitActor::FHitPose ASFUnitActor::GetHitPose() const
+{
+	FHitPose Out;
+	if (Reaction.Resting()) return Out;
+	Out.Offset = FVector(Reaction.x, Reaction.z, Reaction.lift) * HitRecoilScale;
+	// tips over the feet, away from the blow
+	const FVector Axis = FVector::CrossProduct(FVector::UpVector, FVector(Reaction.dirX, Reaction.dirZ, 0.f));
+	if (!Axis.IsNearlyZero()) Out.Tilt = FQuat(Axis.GetSafeNormal(), FMath::DegreesToRadians(Reaction.lean * HitLeanScale));
+	const float Crush = Reaction.squash * HitRecoilScale;
+	Out.Scale = FVector(1.f + Crush * .5f, 1.f + Crush * .5f, 1.f - Crush);
+	return Out;
 }
 
 void ASFUnitActor::SetFacing(int32 Fx, int32 Fz)
@@ -497,7 +507,8 @@ void ASFUnitActor::Tick(float DeltaSeconds)
 	}
 
 	Reaction.Step(DeltaSeconds);
-	FVector Offset = ReactionOffset();
+	const FHitPose Struck = GetHitPose();
+	FVector Offset = Struck.Offset;
 	if (LungeT >= 0.f)
 	{
 		LungeT += DeltaSeconds / .35f;
@@ -528,7 +539,7 @@ void ASFUnitActor::Tick(float DeltaSeconds)
 		Offset.Z += Lift * (bGrandCast ? 25.f : 7.f);
 		Pitch = (bGrandCast ? 17.f : 6.f) * Lift * (1.f - 2.4f * FMath::SmoothStep(.52f, .76f, U));
 	}
-	if (FlashT > 0.f) { Pitch = -12.f * FlashT; }
+	if (FlashT > 0.f && Reaction.Resting()) { Pitch = -12.f * FlashT; }
 	if (Solid || Rig)
 	{
 		TickPuppet(DeltaSeconds);
@@ -541,8 +552,8 @@ void ASFUnitActor::Tick(float DeltaSeconds)
 	{
 		LastPoseStep = PoseStep;
 		Visual->SetRelativeLocation(Offset);
-		Visual->SetRelativeRotation(FRotator(Pitch, FacingYaw, 0.f));
-		Visual->SetRelativeScale3D(Sc * FVector(1.f, 1.f, 1.f - Reaction.squash * HitRecoilScale));
+		Visual->SetRelativeRotation(Struck.Tilt * FRotator(Pitch, FacingYaw, 0.f).Quaternion());
+		Visual->SetRelativeScale3D(Sc * Struck.Scale);
 	}
 
 	// hit flash: push the base colour into HDR so bloom catches it

@@ -42,6 +42,10 @@ public:
 	void Die();
 	void Revive() { DeathT=-1.f; SetActorHiddenInGame(false); SetShown(true); }
 	void Cast(float Seconds, bool bEmpowered = false) { CastT = CastDuration = Seconds; bGrandCast = bEmpowered; }
+	// The hit reaction this frame, for whatever draws the figure: add Offset (board space), turn by Tilt in
+	// world space about the feet, multiply by Scale. All neutral when nothing is happening.
+	struct FHitPose { FVector Offset = FVector::ZeroVector; FQuat Tilt = FQuat::Identity; FVector Scale = FVector::OneVector; };
+	FHitPose GetHitPose() const;
 	const sf::BodyReaction& GetReaction() const { return Reaction; }
 	bool IsBusy() const { return Path.Num() > 0 || LungeT >= 0.f || LeapT >= 0.f; }
 	FVector Chest() const { return GetActorLocation() + FVector(0, 0, Height * .5f); }
@@ -126,7 +130,6 @@ private:
 	bool bShoved = false, bThrown = false; // being knocked along Path; still in the air on its first step
 	float ShoveForce = 0.f;
 	sf::BodyReaction Reaction;
-	FVector ReactionOffset() const { return FVector(Reaction.x, Reaction.z, Reaction.lift) * HitRecoilScale; }
 	FVector SegFrom = FVector::ZeroVector;
 	float SegT = 0.f;
 
