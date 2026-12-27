@@ -599,7 +599,12 @@ Battle Battle::Demo(uint32_t seed)
 Battle Battle::FromStage(const Stage& s, uint32_t seed, const PartyXP* xp, const PartyGear* gear)
 {
 	std::vector<RosterEntry> roster;
-	for (const StageUnit& u : s.units) roster.push_back({u.name, u.cls, u.team, u.x, u.z, u.bonus});
+	// The chapters were tuned for a party of four. Each extra member gives every enemy one bonus point, so
+	// taking a member out of the roster also takes the boost away.
+	int party = 0;
+	for (const StageUnit& u : s.units) party += u.team == Team::Player;
+	const int boost = std::max(0, party - 4);
+	for (const StageUnit& u : s.units) roster.push_back({u.name, u.cls, u.team, u.x, u.z, u.bonus + (u.team == Team::Enemy ? boost : 0)});
 	Battle b = BuildBattle(seed, s.map, s.trees, s.crystals, roster);
 	// Enemy casters do not use the party's JP shop. Stage bonuses advance Hex Chains.
 	for (auto& unit : b.units)
