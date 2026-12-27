@@ -23,6 +23,8 @@ public:
 	virtual void DrawHUD() override;
 	// Which command-menu row is under this screen point (-1 if none), so the mouse can drive the menu.
 	int32 MenuRowAt(const FVector2D& ScreenPos) const;
+	bool MenuTagAt(const FVector2D& ScreenPos, int32& OutTag) const;
+	bool MenuRankAt(const FVector2D& ScreenPos, FIntPoint& OutRowRank) const; // a level diamond in a spell row
 	// What the mouse is on in the status screen: a row, 100 + unit, 200 + item, or -1.
 	int32 StageHitAt(const FVector2D& ScreenPos) const;
 	int32 StatusHitAt(const FVector2D& ScreenPos) const;
@@ -97,6 +99,8 @@ private:
 	ASFBattleManager* Manager();
 	TWeakObjectPtr<ASFBattleManager> CachedManager;
 	TArray<FBox2D> MenuRows;
+	TArray<TPair<int32, FBox2D>> MenuTagHits;
+	TArray<TPair<FIntPoint, FBox2D>> MenuRankHits;
 	TMap<int32, int32> OrderNumber; // unit -> its place in the turn timeline (1 = acting now)
 	float UIScale = 1.f;            // 1 at 1080p
 	float HudTime = 0.f;

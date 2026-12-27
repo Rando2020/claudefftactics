@@ -22,6 +22,25 @@ static Unit& U(Battle& b, const char* name)
 }
 static void Put(Unit& u, int x, int z) { u.x = x; u.z = z; }
 
+static void TestSkillTags()
+{
+	EXPECT(SkillTags("fireball") == (TagDamage | TagFire), "Fireball is damage and fire");
+	EXPECT(SkillTags("icewall") == (TagUtility | TagFrost), "Ice Wall is utility and frost");
+	EXPECT(SkillTags("firewall") == (TagDamage | TagUtility | TagFire), "Fire Wall hurts and controls");
+	EXPECT((SkillTags("tempest") & (TagFrost | TagLightning)) == (TagFrost | TagLightning), "Tempest is two elements");
+	EXPECT(SkillTags("mend") == TagHealing, "Mend heals");
+	EXPECT(SkillTags("haste") == (TagUtility | TagTime) && (SkillTags("gravwell") & TagTime), "time magic has its own tag");
+	EXPECT(SkillTags("nothing") == 0, "an unknown skill has no tags");
+	int named = 0;
+	for (const TagName& entry : SkillTagNames()) named |= entry.tag;
+	for (const auto& entry : Abilities())
+	{
+		const int tags = SkillTags(entry.first);
+		EXPECT((tags & (TagDamage | TagHealing | TagUtility)) != 0, "every skill has a role");
+		EXPECT((tags & ~named) == 0, "every tag has a name to filter by");
+	}
+}
+
 static void TestMap()
 {
 	Battle b = Battle::Demo();
@@ -2138,6 +2157,7 @@ int main()
 	TestElementVariants();
 	TestRiverArt();
 	TestTileKit();
+	TestSkillTags();
 	TestMap();
 	TestMovement();
 	TestCombatMath();

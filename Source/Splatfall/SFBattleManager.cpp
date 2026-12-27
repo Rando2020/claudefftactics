@@ -641,7 +641,11 @@ void ASFBattleManager::CampMove(int32 Horizontal, int32 Vertical)
 			do { Page = (Page + Horizontal + 5) % 5; } while (Study.Pages[Page].IsEmpty());
 			StudySelect(FStudy::Tab + Page,true);
 		}
-		else StudySelect((Study.Pick + Vertical + Study.Pages[Study.Page].Num()) % Study.Pages[Study.Page].Num(),false);
+		else
+		{
+			const TArray<int32> View = StudyView();
+			StudySelect(View[(View.Find(Study.Pick) + Vertical + View.Num()) % View.Num()],false);
+		}
 		return;
 	}
 	if (Camp.bOverlay)
@@ -2217,10 +2221,6 @@ void ASFBattleManager::OpenAct()
 	Menu.Add({U.cls == "ranger" ? TEXT("Bow Shot") : TEXT("Attack"), TEXT(""), TEXT("attack"), !bActed});
 	if (!U.spells.empty()) Menu.Add({SkillsetName(U.cls), TEXT(""), TEXT("skills"), !bActed});
 	if (!U.job.second.empty() && U.job.second != U.cls) Menu.Add({SkillsetName(U.job.second), TEXT(""), TEXT("second"), !bActed});
-	for (const auto& Id : U.spells)
-		if (!sf::Ultimate(Id) && !sf::Battlefield(Id) && sf::ElementFX(Id) != Id && Battle.SpellLv(U, Id)) { Menu.Add({TEXT("Variants"), TEXT(""), TEXT("variants"), !bActed}); break; }
-	for (const auto& Id : U.spells)
-		if (sf::Battlefield(Id) && Battle.SpellLv(U, Id)) { Menu.Add({TEXT("Field Arts"), TEXT(""), TEXT("arts"), !bActed}); break; }
 	if (U.cls == "mage" || U.cls == "cleric" || U.cls == "knight")
 	{
 
@@ -2235,48 +2235,81 @@ void ASFBattleManager::OpenAct()
 	RefreshHighlights();
 }
 
-void ASFBattleManager::OpenMagic(bool Variants, bool Arts, bool Ultimates)
+FString ASFBattleManager::TagLabel(int32 Tag)
+{
+	for (const auto& Entry : sf::SkillTagNames()) if (Entry.tag == Tag) return UTF8_TO_TCHAR(Entry.name);
+	return TEXT("All");
+}
+
+TArray<int32> ASFBattleManager::UsefulTags(const std::vector<std::string>& Ids)
+{
+	TArray<int32> Out;
+	for (const auto& Entry : sf::SkillTagNames())
+	{
+		const int32 Matches = static_cast<int32>(std::count_if(Ids.begin(), Ids.end(),
+			[&Entry](const std::string& Id) { return (sf::SkillTags(Id) & Entry.tag) != 0; }));
+		if (Matches > 0 && Matches < static_cast<int32>(Ids.size())) Out.Add(Entry.tag);
+	}
+	if (!Out.IsEmpty()) Out.Insert(0, 0);
+	return Out;
+}
+
+FSFMenuEntry ASFBattleManager::SkillRow(const std::string& Id, int32 Rank) const
+{
+	const sf::Unit& U = Battle.units[Active];
+	const auto& Ability = sf::Abilities().at(Id);
+	const auto& Level = Ability.levels[Rank - 1];
+	FString Label = ToF(Ability.name);
+	if (Ability.levels.size() > 1) Label += Rank == 3 ? TEXT(" III") : Rank == 2 ? TEXT(" II") : TEXT(" I");
+	FSFMenuEntry E{Label, TEXT(""), FString(TEXT("ab:")) + ToF(Id),
+		U.mp >= Level.mp && Battle.ReadyFocus(U,Id) && !(Ability.leap && U.st.prison)};
+	E.Lv = Rank;
+	E.MaxLv = static_cast<int32>(Ability.levels.size());
+	E.Known = Battle.SpellLv(U, Id);
+	E.Mp = Level.mp;
+	E.Desc = ToF(Level.desc);
+	if (sf::FocusCost(Id)==3)
+		E.Desc = (Id=="trinity" ? FString(TEXT("All meters full. ")) : FString(TEXT("3 charges. "))) + E.Desc;
+	const auto School = sf::ElementFX(Id);
+	if ((Id=="runeblade" || Id=="prismatic")) E.Desc = ToF(Battle.AbFor(U,Id,Rank).desc);
+	if (School=="shockwave" && (Rank>=2 || sf::Ultimate(Id)) && Battle.Concord(U,"chain")) E.Desc += TEXT("   Stormfront slows foes.");
+	if (School=="guard" && Battle.Concord(U,"sanctuary")) E.Desc += TEXT("   Lys adds Regen and longer Protect.");
+	if (Battle.Concord(U,School))
+	{
+		if (Id == "renewal") E.Desc += TEXT("   Thaw clears Slow and Prison.");
+		if (School == "sunlance") E.Desc += TEXT("   Sunfire gives +30% vs burning foes.");
+		if (School == "sanctuary") E.Desc += TEXT("   Stormguard restores 3 MP to allies.");
+	}
+	if (School=="fireball") E.Desc += TEXT("   Pushes one tile.");
+	if (School=="chain") E.Desc += FString::Printf(TEXT("   Move -%d for a turn. Paralyzes on wet ground."), sf::NUMB_MOVE);
+	return E;
+}
+
+// One row per skill. The row casts its best affordable rank until the player picks another.
+void ASFBattleManager::OpenMagic(bool Ultimates)
 {
 	const sf::Unit& U = Battle.units[Active];
 	State = ESFState::Menu;
 	bSubMenu = true;
 	MenuDepth = 2;
-	MenuTitle = Ultimates ? TEXT("Ultimates") : Arts ? TEXT("Field Arts") : Variants ? TEXT("Variants") : SkillsetName(bSecondKit ? U.job.second : U.cls);
-	Menu.Reset();
+	bUltimates = Ultimates;
+	MenuTitle = Ultimates ? TEXT("Ultimates") : SkillsetName(bSecondKit ? U.job.second : U.cls);
+	std::vector<std::string> Listed;
 	for (const std::string& Id : U.spells)
 	{
-		if (!Variants && !Arts && !Ultimates && !U.job.second.empty() && (sf::SecondKit(Id) == U.job.second) != bSecondKit) continue;
-		const auto& Ability = sf::Abilities().at(Id);
-		const int32 Known = Battle.SpellLv(U, Id);
-		if (Ultimates != sf::Ultimate(Id) || Arts != sf::Battlefield(Id)) continue;
-		if (!Ultimates && !Arts && Variants != (sf::ElementFX(Id) != Id)) continue;
-		for (int32 Rank = 1; Rank <= Known; ++Rank)
-		{
-			const auto& Level = Ability.levels[Rank - 1];
-			FString Label = ToF(Ability.name);
-			if (Ability.levels.size() > 1) Label += Rank == 3 ? TEXT(" III") : Rank == 2 ? TEXT(" II") : TEXT(" I");
-			FSFMenuEntry E{Label, TEXT(""), FString(TEXT("ab:")) + ToF(Id),
-				U.mp >= Level.mp && Battle.ReadyFocus(U,Id) && !(Ability.leap && U.st.prison)};
-			E.Lv = Rank;
-			E.MaxLv = static_cast<int32>(Ability.levels.size());
-			E.Mp = Level.mp;
-			E.Desc = ToF(Level.desc);
-			if (sf::FocusCost(Id)==3)
-				E.Desc = (Id=="trinity" ? FString(TEXT("All meters full. ")) : FString(TEXT("3 charges. "))) + E.Desc;
-			const auto School = sf::ElementFX(Id);
-			if ((Id=="runeblade" || Id=="prismatic")) E.Desc = ToF(Battle.AbFor(U,Id,Rank).desc);
-			if (School=="shockwave" && (Rank>=2 || Ultimates) && Battle.Concord(U,"chain")) E.Desc += TEXT("   Stormfront slows foes.");
-			if (School=="guard" && Battle.Concord(U,"sanctuary")) E.Desc += TEXT("   Lys adds Regen and longer Protect.");
-			if (Battle.Concord(U,School))
-			{
-				if (Id == "renewal") E.Desc += TEXT("   Thaw clears Slow and Prison.");
-				if (School == "sunlance") E.Desc += TEXT("   Sunfire gives +30% vs burning foes.");
-				if (School == "sanctuary") E.Desc += TEXT("   Stormguard restores 3 MP to allies.");
-			}
-			if (School=="fireball") E.Desc += TEXT("   Pushes one tile.");
-			if (School=="chain") E.Desc += FString::Printf(TEXT("   Move -%d for a turn. Paralyzes on wet ground."), sf::NUMB_MOVE);
-			Menu.Add(E);
-		}
+		if (Ultimates != sf::Ultimate(Id) || Battle.SpellLv(U, Id) <= 0) continue;
+		if (!Ultimates && !U.job.second.empty() && (sf::SecondKit(Id) == U.job.second) != bSecondKit) continue;
+		Listed.push_back(Id);
+	}
+	MenuTags = UsefulTags(Listed);
+	if (!MenuTags.Contains(MenuTag)) MenuTag = 0;
+	Menu.Reset();
+	for (const std::string& Id : Listed)
+	{
+		if (MenuTag && !(sf::SkillTags(Id) & MenuTag)) continue;
+		int32 Rank = Battle.SpellLv(U, Id);
+		while (Rank > 1 && sf::Abilities().at(Id).levels[Rank - 1].mp > U.mp) --Rank;
+		Menu.Add(SkillRow(Id, Rank));
 	}
 	MenuSel = 0;
 	while (MenuSel < Menu.Num() - 1 && !Menu[MenuSel].bEnabled) ++MenuSel;
@@ -2285,6 +2318,30 @@ void ASFBattleManager::OpenMagic(bool Variants, bool Arts, bool Ultimates)
 	Preview = FSFPreview();
 	Hint = TEXT("Choose an ability");
 	RefreshHighlights();
+}
+
+void ASFBattleManager::MenuRank(int32 Index, int32 Rank)
+{
+	if (!HasRanks() || Status.bOpen || !Menu.IsValidIndex(Index)) return;
+	if (Rank < 1 || Rank > Menu[Index].Known) { Sfx(TEXT("menu_denied")); return; }
+	const bool bChanged = MenuSel != Index || Menu[Index].Lv != Rank;
+	MenuSel = Index;
+	Menu[Index] = SkillRow(TCHAR_TO_UTF8(*Menu[Index].Action.Mid(3)), Rank);
+	if (bChanged) Sfx(TEXT("menu_move"));
+}
+
+void ASFBattleManager::MenuFilter(int32 Tag)
+{
+	if (!HasRanks() || Status.bOpen || Tag == MenuTag || !MenuTags.Contains(Tag)) return;
+	MenuTag = Tag;
+	OpenMagic(bUltimates);
+	Sfx(TEXT("menu_move"));
+}
+
+void ASFBattleManager::MenuFilterNext()
+{
+	if (MenuTags.IsEmpty()) return;
+	MenuFilter(MenuTags[(MenuTags.Find(MenuTag) + 1) % MenuTags.Num()]);
 }
 
 FIntPoint ASFBattleManager::FacingDir(int32 Index)
@@ -3104,9 +3161,7 @@ void ASFBattleManager::MenuConfirm()
 	}
 	else if (A == TEXT("attack")) BeginTarget("attack");
 	else if (A == TEXT("skills") || A == TEXT("second")) OpenMagic();
-	else if (A == TEXT("ultimate")) OpenMagic(false,false,true);
-	else if (A == TEXT("arts")) OpenMagic(false,true);
-	else if (A == TEXT("variants")) OpenMagic(true);
+	else if (A == TEXT("ultimate")) OpenMagic(true);
 	else if (A.StartsWith(TEXT("ab:"))) BeginTarget(std::string(TCHAR_TO_UTF8(*A.Mid(3))), Menu[MenuSel].Lv);
 }
 
@@ -3133,7 +3188,18 @@ void ASFBattleManager::Cancel()
 		bSecondKit = !Second.empty() && sf::SecondKit(Targeting.id) == Second;
 		WhiteTiles.Reset();
 		if (Targeting.id == "attack") OpenAct();
-		else OpenMagic(sf::ElementFX(Targeting.id) != Targeting.id, sf::Battlefield(Targeting.id), sf::Ultimate(Targeting.id));
+		else
+		{
+			// back to the row and rank being aimed
+			OpenMagic(sf::Ultimate(Targeting.id));
+			const FString Aimed = FString(TEXT("ab:")) + ToF(Targeting.id);
+			const int32 Row = Menu.IndexOfByPredicate([&Aimed](const FSFMenuEntry& E) { return E.Action == Aimed; });
+			if (Row != INDEX_NONE)
+			{
+				MenuSel = Row;
+				if (Targeting.lv >= 1 && Targeting.lv <= Menu[Row].Known) Menu[Row] = SkillRow(Targeting.id, Targeting.lv);
+			}
+		}
 	}
 	else if (State == ESFState::Menu && MenuDepth >= 2) OpenAct();
 	else if (State == ESFState::Menu && MenuDepth == 1) OpenMenu();

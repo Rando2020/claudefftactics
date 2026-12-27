@@ -44,6 +44,7 @@ struct FSFMenuEntry
 	bool bEnabled = true;
 	int32 Lv = 0, MaxLv = 0, Mp = -1; // ability rows only
 	FString Desc;
+	int32 Known = 0; // highest rank this unit owns; Lv is the rank picked in the row
 };
 
 // What the HUD shows between attacker and target before you confirm (Final Fantasy Tactics style).
@@ -244,6 +245,15 @@ public:
 	void MenuSelect(int32 Index);
 	void MenuMove(int32 Delta);
 	void MenuHover(int32 Index);
+	void MenuRank(int32 Index, int32 Rank); // pick the rank a spell row casts
+	void MenuFilter(int32 Tag);
+	void MenuFilterNext();
+	bool HasRanks() const { return State == ESFState::Menu && MenuDepth == 2; }
+	const TArray<int32>& GetMenuTags() const { return MenuTags; }
+	int32 GetMenuTag() const { return MenuTag; }
+	static FString TagLabel(int32 Tag);
+	// The filters that split this list, 0 (all) first. Empty when no filter would help.
+	static TArray<int32> UsefulTags(const std::vector<std::string>& Ids);
 	void MenuConfirm();
 	void MenuWait();
 	void Cancel();
@@ -291,13 +301,18 @@ public:
 	};
 	struct FStudy
 	{
-		enum { Tab = 100, Prev = 200, Next, Buy, Accept, Visible = 7 };
+		enum { Tab = 100, Prev = 200, Next, Buy, Accept, Cycle, Filter = 300, Rank = 400 };
+		// 0 every spell, 3 mastery links, 4 ultimates. 1 and 2 stay empty, for upgrade trees and Resonance.
 		TArray<FLesson> Pages[5];
-		int32 Page = 0, Pick = 0, First = 0;
+		int32 Page = 0, Pick = 0, First = 0; // Pick is a lesson; First is the first row on screen
+		int32 Tag = 0; // sf::SkillTag the spell list is filtered by, 0 for all
+		TArray<int32> Tags; // the filters worth showing, 0 (all) first
 		bool Prompt = false;
 	} Study;
 	void OpenStudy(int32 Page = 0, int32 Pick = -1);
 	void StudySelect(int32 Code, bool bConfirm);
+	TArray<int32> StudyView() const; // one lesson per spell: the picked rank, or the next one to learn
+	int32 StudyRows() const { return Study.Page == 0 ? 6 : 7; }
 	bool CanStudy(const sf::Unit& U) const;
 	void CampSelect(int32 Code, bool bConfirm);
 	void CampBack();
@@ -363,7 +378,8 @@ private:
 	void RunPerf(); // -SFPerf: times the frame, then again with one feature off at a time
 	void RunTour(); // -SFTour: plays itself through the screens and saves screenshots
 	void OpenAct();
-	void OpenMagic(bool Variants = false, bool Arts = false, bool Ultimates = false);
+	void OpenMagic(bool Ultimates = false);
+	FSFMenuEntry SkillRow(const std::string& Id, int32 Rank) const;
 	void BeginFacing();
 	void ConfirmFacing();
 	void Sfx(FName Id, float Volume = 1.f);
@@ -424,6 +440,9 @@ private:
 	int32 MenuDepth = 0;
 	bool bSecondKit = false; // the ability list shows the second class's skills
 	FString MenuTitle;
+	bool bUltimates = false;
+	TArray<int32> MenuTags;
+	int32 MenuTag = 0;
 	FSFStatusScreen Status;
 	sf::PartyGear Gear;
 	int32 FacingIdx = 0;

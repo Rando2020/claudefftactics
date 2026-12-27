@@ -156,6 +156,7 @@ void ASFPlayerController::PlayerTick(float DeltaTime)
 		const FVector2D Point(XPos, YPos);
 		if (Code >= 0 && !LastStatusMouse.Equals(Point, 1.)) M->CampSelect(Code, false);
 		LastStatusMouse = Point;
+		const bool bLearning = M->GetState() == ESFState::Learning;
 		auto Press = [this](FKey Key) { return WasInputKeyJustPressed(Key); };
 		if (Press(EKeys::Escape) || Press(EKeys::BackSpace) || Press(EKeys::RightMouseButton)) M->CampBack();
 		else if (Press(EKeys::LeftMouseButton) && Code >= 0) M->CampSelect(Code, true);
@@ -166,6 +167,10 @@ void ASFPlayerController::PlayerTick(float DeltaTime)
 			M->CampSelect(Press(EKeys::Q) ? ASFBattleManager::FStudy::Prev : ASFBattleManager::FStudy::Next,true);
 		else if (Press(EKeys::Left) || Press(EKeys::A) || Press(EKeys::Q)) M->CampMove(-1,0);
 		else if (Press(EKeys::Right) || Press(EKeys::D) || Press(EKeys::E)) M->CampMove(1,0);
+		else if (bLearning && Press(EKeys::Tab)) M->CampSelect(ASFBattleManager::FStudy::Cycle,true);
+		else if (bLearning && Press(EKeys::One)) M->CampSelect(ASFBattleManager::FStudy::Rank+1,true);
+		else if (bLearning && Press(EKeys::Two)) M->CampSelect(ASFBattleManager::FStudy::Rank+2,true);
+		else if (bLearning && Press(EKeys::Three)) M->CampSelect(ASFBattleManager::FStudy::Rank+3,true);
 		else if (Press(EKeys::M)) M->ToggleMusic();
 		return;
 	}
@@ -235,14 +240,25 @@ void ASFPlayerController::PlayerTick(float DeltaTime)
 	}
 
 	// the command menu takes the mouse first: hover moves the hand, click picks the row
-	int32 Row = -1;
+	int32 Row = -1, HitTag = 0;
+	FIntPoint HitRank(0, 0);
+	bool bOnTag = false, bOnRank = false;
 	float Mx = 0.f, My = 0.f;
 	if (const ASFHUD* Hud = Cast<ASFHUD>(GetHUD()))
-		if (GetMousePosition(Mx, My)) Row = Hud->MenuRowAt(FVector2D(Mx, My));
+		if (GetMousePosition(Mx, My))
+		{
+			const FVector2D Point(Mx, My);
+			Row = Hud->MenuRowAt(Point);
+			bOnTag = Hud->MenuTagAt(Point, HitTag);
+			bOnRank = Hud->MenuRankAt(Point, HitRank);
+		}
 	if (Row >= 0) M->MenuHover(Row);
+	if (WasInputKeyJustPressed(EKeys::Tab)) M->MenuFilterNext();
 	if (WasInputKeyJustPressed(EKeys::LeftMouseButton))
 	{
-		if (Row >= 0) M->MenuSelect(Row);
+		if (bOnTag) M->MenuFilter(HitTag);
+		else if (bOnRank) M->MenuRank(HitRank.X, HitRank.Y);
+		else if (Row >= 0) M->MenuSelect(Row);
 		else if (X >= 0) M->ClickTile(X, Z);
 	}
 	if (WasInputKeyJustPressed(EKeys::RightMouseButton) || WasInputKeyJustPressed(EKeys::Escape) || WasInputKeyJustPressed(EKeys::BackSpace)) M->Cancel();
@@ -267,7 +283,11 @@ void ASFPlayerController::PlayerTick(float DeltaTime)
 	if (WasInputKeyJustPressed(EKeys::W)) M->MenuWait();
 	const FKey Digits[9] = {EKeys::One, EKeys::Two, EKeys::Three, EKeys::Four, EKeys::Five, EKeys::Six, EKeys::Seven, EKeys::Eight, EKeys::Nine};
 	for (int32 i = 0; i < 9; ++i)
-		if (WasInputKeyJustPressed(Digits[i])) M->MenuSelect(i);
+		if (WasInputKeyJustPressed(Digits[i]))
+		{
+			if (M->HasRanks()) M->MenuRank(M->GetMenuSel(), i + 1);
+			else M->MenuSelect(i);
+		}
 
 	if (Cam)
 	{

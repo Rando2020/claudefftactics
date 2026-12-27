@@ -43,6 +43,20 @@ int32 ASFHUD::MenuRowAt(const FVector2D& ScreenPos) const
 	return -1;
 }
 
+bool ASFHUD::MenuTagAt(const FVector2D& ScreenPos, int32& OutTag) const
+{
+	for (const auto& Chip : MenuTagHits)
+		if (Chip.Value.IsInside(ScreenPos)) { OutTag = Chip.Key; return true; }
+	return false;
+}
+
+bool ASFHUD::MenuRankAt(const FVector2D& ScreenPos, FIntPoint& OutRowRank) const
+{
+	for (const auto& Pip : MenuRankHits)
+		if (Pip.Value.IsInside(ScreenPos)) { OutRowRank = Pip.Key; return true; }
+	return false;
+}
+
 // ------------------------------------------------------------------ type
 UFont* ASFHUD::Serif() const
 {
@@ -1106,6 +1120,8 @@ void ASFHUD::DrawCommandMenu(ASFBattleManager* M)
 {
 	const TArray<FSFMenuEntry>& Menu = M->GetMenu();
 	MenuRows.Reset();
+	MenuTagHits.Reset();
+	MenuRankHits.Reset();
 	if (M->GetState() != ESFState::Menu || Menu.Num() == 0) return;
 	const float s = UIScale;
 	UFont* Sf = Serif();
@@ -1118,7 +1134,27 @@ void ASFHUD::DrawCommandMenu(ASFBattleManager* M)
 	const float Y = (Rows>7 ? 232.f : 300.f + Depth * 26.f)*s;
 
 	// title, on a gold hairline
-	Txt(M->GetMenuTitle(), LeftEdge + 30.f * s, Y - 42.f * s, Sf, 28.f * s, Gold);
+	const bool bTags = bAbilities && !M->GetMenuTags().IsEmpty();
+	Txt(M->GetMenuTitle(), LeftEdge + 30.f * s, Y - (bTags ? 88.f : 42.f) * s, Sf, 28.f * s, Gold);
+	if (bAbilities)
+		TxtRight(bTags ? TEXT("1 2 3  Level      Tab  Filter") : TEXT("1 2 3  Level"), LeftEdge + W - 8.f * s, Y - (bTags ? 82.f : 36.f) * s, Sans(), 17.f * s, ParchDim);
+	if (bTags)
+	{
+		float Total = 0.f;
+		for (int32 Tag : M->GetMenuTags()) Total += Measure(ASFBattleManager::TagLabel(Tag), Sf, 22.f * s).X + 26.f * s;
+		const float Fit = FMath::Min(1.f, W / Total);
+		float Tx = LeftEdge;
+		for (int32 Tag : M->GetMenuTags())
+		{
+			const FString Name = ASFBattleManager::TagLabel(Tag);
+			const float Tw = (Measure(Name, Sf, 22.f * s).X + 26.f * s) * Fit;
+			const bool bOn = Tag == M->GetMenuTag();
+			DrawRect(bOn ? GoldDeep : Ink.CopyWithNewOpacity(.78f), Tx, Y - 48.f * s, Tw - 6.f * s, 34.f * s);
+			TxtCenter(Name, Tx + (Tw - 6.f * s) * .5f, Y - 45.f * s, Sf, 22.f * Fit * s, bOn ? Parch : ParchDim);
+			MenuTagHits.Emplace(Tag, FBox2D(FVector2D(Tx, Y - 50.f * s), FVector2D(Tx + Tw, Y - 10.f * s)));
+			Tx += Tw;
+		}
+	}
 	Hair(LeftEdge, Y - 6.f * s, W, .7f, 0.f, Gold);
 
 	for (int32 i = 0; i < Menu.Num(); ++i)
@@ -1154,9 +1190,14 @@ void ASFHUD::DrawCommandMenu(ASFBattleManager* M)
 		Txt(E.Label, LabelX, Ry + 8.f * s, Sf, (Menu.Num()>9 ? 26.f : 30.f)*s, C);
 		if (bAbilities)
 		{
+			// gold up to the picked rank, hollow for owned ranks above it, dark for ranks not learned yet
 			for (int32 p = 0; p < 3; ++p)
-				Diamond(X + W - 175.f * s + p * 20.f * s, Ry + RowH * .5f, 7.f * s,
-					p < E.Lv ? Gold : p < E.MaxLv ? FLinearColor(.5f, .48f, .42f, 1.f) : FLinearColor(.25f, .24f, .22f, .6f));
+			{
+				const float Px = X + W - 184.f * s + p * 26.f * s, Py = Ry + RowH * .5f;
+				Diamond(Px, Py, 8.f * s, p < E.Known ? Gold : p < E.MaxLv ? FLinearColor(.5f, .48f, .42f, .7f) : FLinearColor(.25f, .24f, .22f, .5f));
+				if (p >= E.Lv && p < E.MaxLv) Diamond(Px, Py, 5.5f * s, FLinearColor(.05f, .05f, .07f, 1.f));
+				if (p < E.Known) MenuRankHits.Emplace(FIntPoint(i, p + 1), FBox2D(FVector2D(Px - 13.f * s, Ry), FVector2D(Px + 13.f * s, Ry + RowH)));
+			}
 			TxtRight(E.Mp > 0 ? FString::Printf(TEXT("%d %s"), E.Mp, TEXT("MP")) : TEXT("-"), X + W - 20.f * s, Ry + 13.f * s, Sans(), 22.f * s, E.bEnabled ? MpB : Grey);
 		}
 		else if (E.Action == TEXT("act") || E.Action == TEXT("skills"))

@@ -1302,6 +1302,31 @@ std::string ElementFX(const std::string& id)
 	return id;
 }
 
+const std::vector<TagName>& SkillTagNames()
+{
+	static const std::vector<TagName> names = {{TagDamage,"Damage"}, {TagHealing,"Healing"}, {TagUtility,"Utility"},
+		{TagFire,"Fire"}, {TagFrost,"Frost"}, {TagLightning,"Lightning"}, {TagTime,"Time"}};
+	return names;
+}
+int SkillTags(const std::string& id)
+{
+	const auto found = Abilities().find(id);
+	if (found == Abilities().end()) return 0;
+	const Ability& ab = found->second;
+	const bool strikes = ab.kind != Kind::Heal && ab.kind != Kind::Buff && ab.levels[0].power > 0.f;
+	int tags = strikes ? TagDamage : ab.kind == Kind::Heal ? TagHealing : TagUtility;
+	if (id == "radiance" || id == "hallow" || id == "trinity") tags |= TagHealing;
+	// These hurt or heal as well, but you mostly cast them to control the field.
+	for (const char* control : {"firewall","prison","rime","whiteout","staticarc","pinshot","gale","downpour","flashfreeze","gravwell","hex","purify"})
+		if (id == control) tags |= TagUtility;
+	const std::string element = ElementFX(id);
+	if (element == "fireball" || id == "bomb") tags |= TagFire;
+	if (element == "frost" || id == "flashfreeze" || id == "tempest") tags |= TagFrost;
+	if (element == "chain") tags |= TagLightning;
+	if (TimeMagic(id)) tags |= TagTime;
+	return tags;
+}
+
 int Battle::SpellLv(const Unit& u, const std::string& id) const
 {
 	auto it = u.job.learned.find(id);

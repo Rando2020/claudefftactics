@@ -312,6 +312,11 @@ bool Landshaping(const std::string& id); // the Landshaper's skills: they work t
 bool TimeMagic(const std::string& id);   // the Time Mage's spells: turn order and gravity
 std::string SecondKit(const std::string& id); // the second class a skill belongs to, or empty
 std::string ElementFX(const std::string& id);
+// What a skill is for, so a long list can be filtered. A skill can carry several tags.
+enum SkillTag { TagDamage = 1, TagHealing = 2, TagUtility = 4, TagFire = 8, TagFrost = 16, TagLightning = 32, TagTime = 64 };
+struct TagName { int tag; const char* name; };
+const std::vector<TagName>& SkillTagNames(); // in the order the menus show them
+int SkillTags(const std::string& id);
 
 class Battle
 {

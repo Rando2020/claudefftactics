@@ -33,11 +33,13 @@ FrameBox(40,736,356,96);
 IconAt(7,96,784,88);
 Label(ToStr(U.name),150,736,54,Cream);
 Label(ToStr(U.label),151,788,33,Cream);
-const TCHAR* Tabs[] = {Hero==1 ? TEXT("Skills") : TEXT("Spells"),TEXT("Variants"),TEXT("Field Arts"),TEXT("Mastery"),TEXT("Ultimates")};
+const TCHAR* Tabs[] = {Hero==1 ? TEXT("Skills") : TEXT("Spells"),TEXT(""),TEXT(""),TEXT("Mastery"),TEXT("Ultimates")};
 const int Glyphs[] = {1,7,2,0,5};
+int32 TabAt=0;
 for (int32 i=0;i<5;++i)
 {
-	const float X=512+i*223;
+	if (i==1 || i==2) continue; // no upgrade trees or Resonance yet
+	const float X=512+(TabAt++)*223;
 	const bool Enabled=!Study.Pages[i].IsEmpty();
 	Box(X,125,220,52,Study.Page==i ? FLinearColor(.37f,.17f,.048f,.94f) : StudyInk);
 	Box(X,124,220,2,Study.Page==i ? Brass : Thin);
@@ -47,7 +49,27 @@ for (int32 i=0;i<5;++i)
 	if (Enabled) Hit(StudyMenu::Tab+i,X,124,220,54);
 }
 Rule(512,177,1115);
-FrameBox(512,201,545,577);
+const bool Filtered=Study.Page==0 && !Study.Tags.IsEmpty();
+const float ListTop=Filtered ? 243 : 201;
+FrameBox(512,ListTop,545,778-ListTop);
+if (Filtered)
+{
+	float Total=0;
+	for (int32 Tag : Study.Tags) Total+=Measure(ASFBattleManager::TagLabel(Tag),Serif(),25*S).X/S+28;
+	const float Shrink=FMath::Min(1.f,545/Total);
+	float X=512;
+	for (int32 i=0;i<Study.Tags.Num();++i)
+	{
+		const FString Name=ASFBattleManager::TagLabel(Study.Tags[i]);
+		const float Wid=(Measure(Name,Serif(),25*S).X/S+28)*Shrink;
+		const bool On=Study.Tags[i]==Study.Tag;
+		Box(X,194,Wid-6,38,On ? FLinearColor(.37f,.17f,.048f,.94f) : StudyInk);
+		Box(X,232,Wid-6,2,On ? Brass : Thin);
+		Label(Name,X+(Wid-6)*.5f,197+(1-Shrink)*12,25*Shrink,Cream,true);
+		Hit(StudyMenu::Filter+i,X,190,Wid-2,46);
+		X+=Wid;
+	}
+}
 FrameBox(1087,201,539,577);
 auto LessonIcon = [&](const std::string& Id,int32 Rank){
 	if (const auto School=sf::ElementFX(Id); School=="guard" || School=="runeblade")
@@ -58,10 +80,13 @@ auto LessonIcon = [&](const std::string& Id,int32 Rank){
 	if (auto* Found=AbilityIcon(ToStr(Id),Rank)) return Found;
 	return Icon(TEXT("impact"));
 };
-for (int32 i=Study.First;i<Rows.Num() && i<Study.First+StudyMenu::Visible;++i)
+const TArray<int32> View=M->StudyView();
+const int32 Visible=M->StudyRows();
+for (int32 Line=Study.First;Line<View.Num() && Line<Study.First+Visible;++Line)
 {
+	const int32 i=View[Line];
 	const auto& R=Rows[i];
-	const float Y=217+78*(i-Study.First);
+	const float Y=ListTop+16+78*(Line-Study.First);
 	if (i==Study.Pick) Highlight(519,Y,533,74);
 	else Box(552,Y+74,483,1,Thin);
 	Box(573,Y+5,66,65,Brass);
@@ -80,12 +105,22 @@ for (int32 i=Study.First;i<Rows.Num() && i<Study.First+StudyMenu::Visible;++i)
 	else Label(FString::Printf(TEXT("%d JP"),R.Cost),993,Y+18,34,Brass,true);
 	Hit(i,519,Y,533,77);
 }
-if (Rows.Num()>StudyMenu::Visible)
+if (View.Num()>Visible)
 {
-	Box(1048,220,3,539,Thin);
-	Box(1047,220+539.f*Study.First/Rows.Num(),5,539.f*float(StudyMenu::Visible)/Rows.Num(),Brass);
+	const float Track=759-ListTop-19;
+	Box(1048,ListTop+19,3,Track,Thin);
+	Box(1047,ListTop+19+Track*Study.First/View.Num(),5,Track*float(Visible)/View.Num(),Brass);
 }
-Fit(Lesson.Title,1132,201,55,462,Cream);
+const int32 Ranks=Study.Page==3 ? 1 : int32(sf::Abilities().at(Lesson.Id).levels.size());
+Fit(Lesson.Title,1132,201,55,Ranks>1 ? 340 : 462,Cream);
+if (Ranks>1) for (int32 i=1;i<=Ranks;++i)
+{
+	const float X=1482+(i-1)*42;
+	const bool On=i==Lesson.Rank;
+	Diamond(L+X*S,T+233*S,(On ? 15 : 11)*S,On ? Brass : Thin);
+	if (B.SpellLv(U,Lesson.Id)<i) Diamond(L+X*S,T+233*S,(On ? 10 : 8)*S,Navy);
+	Hit(StudyMenu::Rank+i,X-21,212,42,42);
+}
 Rule(1113,261,485);
 const auto& Ab = Lesson.Ability;
 const int32 Phase = int32(FMath::Fmod(M->GetSceneAge(),2.4f)/.8f);
@@ -160,7 +195,7 @@ Fit(Caption,1356,707,39,CanBuy ? 338 : 392,CanBuy ? Navy : Cream,true);
 if (CanBuy) Hit(StudyMenu::Buy,1147,700,419,62);
 Box(0,867,1672,74,StudyInk);
 Rule(28,867,1616);
-Label(TEXT("Left / Right    Category          Up / Down    Ability          Enter    Learn"),45,884,29,Cream);
+Fit(TEXT("Left / Right   Category      Up / Down   Ability      1 2 3   Level      Tab   Filter      Enter   Learn"),45,884,29,1060,Cream);
 Label(TEXT("Q      E     Switch ally"),1148,882,31,Cream);
 Hit(StudyMenu::Prev,1127,869,54,70);
 Hit(StudyMenu::Next,1182,869,220,70);

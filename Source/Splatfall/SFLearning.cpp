@@ -38,12 +38,13 @@ void ASFBattleManager::OpenStudy(int32 Page, int32 Pick)
 	const int32 StudentIndex = Camp.Allies[Camp.Ally];
 	if (StudentIndex < 0 || StudentIndex >= int32(Battle.units.size())) return;
 	const auto& U = Battle.units[StudentIndex];
+	const int32 KeptTag = Study.Tag;
 	Study = FStudy();
 	// Resolve future ranks on a copy. Never grant a rank just to preview it.
 	auto Student = U;
 	for (const auto& Id : U.spells)
 	{
-		const int32 Category = sf::Ultimate(Id) ? 4 : sf::Battlefield(Id) ? 2 : sf::ElementFX(Id)!=Id ? 1 : 0;
+		const int32 Category = sf::Ultimate(Id) ? 4 : 0;
 		const int32 Known = Battle.SpellLv(U,Id);
 		const int32 Count = int32(sf::Abilities().at(Id).levels.size());
 		Student.job.learned[Id] = Count;
@@ -86,10 +87,41 @@ void ASFBattleManager::OpenStudy(int32 Page, int32 Pick)
 	if (Rows.IsEmpty()) return;
 	State = ESFState::Learning;
 	Study.Page = Page;
-	if (Pick<0) Pick = Rows.IndexOfByPredicate([](const FLesson& R){ return !R.Owned && R.Requirement.IsEmpty(); });
+	if (Page==0)
+	{
+		std::vector<std::string> Ids;
+		for (const auto& Row : Rows) if (Row.Rank==1) Ids.push_back(Row.Id);
+		Study.Tags = UsefulTags(Ids);
+	}
+	// A lesson asked for by name wins over the filter.
+	const bool bKeep = Study.Tags.Contains(KeptTag) && (!Rows.IsValidIndex(Pick) || (sf::SkillTags(Rows[Pick].Id) & KeptTag));
+	Study.Tag = bKeep ? KeptTag : 0;
+	if (Pick<0) Pick = Rows.IndexOfByPredicate([this](const FLesson& R){
+		return !R.Owned && R.Requirement.IsEmpty() && (!Study.Tag || (sf::SkillTags(R.Id) & Study.Tag)); });
+	Study.Pick = -1;
+	if (Pick<0) Pick = StudyView()[0];
 	Study.Pick = FMath::Clamp(Pick,0,Rows.Num()-1);
-	Study.First = FMath::Max(0,Study.Pick-int32(FStudy::Visible)+1);
+	Study.First = FMath::Max(0,StudyView().Find(Study.Pick)-StudyRows()+1);
 	SceneAge = 0;
+}
+
+TArray<int32> ASFBattleManager::StudyView() const
+{
+	const auto& Rows = Study.Pages[Study.Page];
+	TArray<int32> View;
+	for (int32 I=0; I<Rows.Num();)
+	{
+		int32 End = I+1;
+		while (End<Rows.Num() && Rows[End].Id==Rows[I].Id) ++End;
+		if (!Study.Tag || Study.Page!=0 || (sf::SkillTags(Rows[I].Id) & Study.Tag))
+		{
+			int32 Shown = I;
+			while (Shown<End-1 && Rows[Shown].Owned) ++Shown;
+			View.Add(Study.Pick>=I && Study.Pick<End ? Study.Pick : Shown);
+		}
+		I = End;
+	}
+	return View;
 }
 
 void ASFBattleManager::StudySelect(int32 Code, bool bConfirm)
@@ -102,7 +134,9 @@ void ASFBattleManager::StudySelect(int32 Code, bool bConfirm)
 		if (Study.Pick != Code)
 		{
 			Study.Pick = Code;
-			Study.First = FMath::Clamp(Study.First,Code-int32(FStudy::Visible)+1,Code);
+			const TArray<int32> View = StudyView();
+			const int32 At = View.Find(Code);
+			Study.First = FMath::Clamp(Study.First,At-StudyRows()+1,FMath::Max(0,At));
 			SceneAge = 0;
 			Sfx(TEXT("menu_move"));
 		}
@@ -112,6 +146,22 @@ void ASFBattleManager::StudySelect(int32 Code, bool bConfirm)
 	if (!Study.Prompt && Code>=FStudy::Tab && Code<FStudy::Tab+5)
 	{
 		if (!Study.Pages[Code-FStudy::Tab].IsEmpty()) OpenStudy(Code-FStudy::Tab);
+		return;
+	}
+	if (!Study.Prompt && Study.Page==0 && (Code==FStudy::Cycle || (Code>=FStudy::Filter && Code<FStudy::Rank)))
+	{
+		if (Study.Tags.IsEmpty()) return;
+		const int32 At = Code==FStudy::Cycle ? (Study.Tags.Find(Study.Tag)+1) % Study.Tags.Num() : Code-FStudy::Filter;
+		if (!Study.Tags.IsValidIndex(At) || Study.Tags[At]==Study.Tag) return;
+		Study.Tag = Study.Tags[At];
+		OpenStudy(0);
+		Sfx(TEXT("menu_move"));
+		return;
+	}
+	if (!Study.Prompt && Code>FStudy::Rank && Code<=FStudy::Rank+3)
+	{
+		const int32 At = Rows.IndexOfByPredicate([&](const FLesson& R){ return R.Id==Rows[Study.Pick].Id && R.Rank==Code-FStudy::Rank; });
+		if (At!=INDEX_NONE) StudySelect(At,true);
 		return;
 	}
 	if (!Study.Prompt && (Code==FStudy::Prev || Code==FStudy::Next))
