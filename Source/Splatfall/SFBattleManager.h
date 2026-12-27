@@ -414,6 +414,7 @@ private:
 	void TestCombatStorm();
 	void TestCombatFireball();
 	void TestLandshaper();
+	void TestImpact();
 #endif
 	ESFState State = ESFState::Intro;
 	int32 Active = -1;

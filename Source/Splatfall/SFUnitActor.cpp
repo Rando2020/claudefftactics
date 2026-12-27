@@ -5,6 +5,7 @@
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInterface.h"
 #include "Camera/PlayerCameraManager.h"
+#include "DrawDebugHelpers.h"
 #include "Kismet/GameplayStatics.h"
 #include "Misc/CommandLine.h"
 #include "SFSplatComponent.h"
@@ -63,6 +64,7 @@ void ASFUnitActor::Setup(const sf::Unit& U, float InHeight)
 	Height = InHeight;
 	bFloat = U.cls == "hexer";
 	bPlayerSide = U.team == sf::Team::Player;
+	Reaction.mass = U.cls == "brute" ? 1.6f : U.cls == "knight" ? 1.25f : U.cls == "goblin" ? .8f : 1.f;
 	const FString Cls(U.cls.c_str());
 
 	// 0) the character in 3D, or its own drawing, rigged
@@ -232,6 +234,7 @@ ESFAct ASFUnitActor::PickAct(float& T, float& Rate) const
 		return ESFAct::Attack;
 	}
 	if (SwingT >= 0.f) { Rate = 34.f; T = SwingT / SwingLength; return ESFAct::Attack; }
+	if (bShoved && Path.Num() > 0) { Rate = 30.f; return ESFAct::Hit; }
 	if (Path.Num() > 0)
 	{
 		Rate = 20.f;
@@ -260,7 +263,7 @@ void ASFUnitActor::SampleModel(ESFAct Act, float T, TArray<float>& Out) const
 	case ESFAct::Guard: Once(ESFClip::Guard, D.Length(ESFClip::Guard) * .5f); break;
 	case ESFAct::Attack: Once(ESFClip::Attack, T * D.Length(ESFClip::Attack)); break;
 	case ESFAct::Cast: Once(ESFClip::Cast, T * D.Length(ESFClip::Cast)); break;
-	case ESFAct::Hit: Once(ESFClip::Hit, (1.f - HurtT / .38f) * D.Length(ESFClip::Hit)); break;
+	case ESFAct::Hit: Once(ESFClip::Hit, (bShoved ? .45f : 1.f - HurtT / .38f) * D.Length(ESFClip::Hit)); break; // reeling until they stop
 	case ESFAct::Leap: Once(ESFClip::Jump, D.Length(ESFClip::Jump) * FMath::Lerp(.28f, .7f, FMath::Clamp(LeapT / .62f, 0.f, 1.f))); break;
 	case ESFAct::Weak: Loop(ESFClip::Weak, T); break;
 	case ESFAct::Cheer: Loop(ESFClip::Cheer, T); break;
@@ -301,11 +304,16 @@ void ASFUnitActor::TickPuppet(float DeltaSeconds)
 
 	FVector At = FVector::ZeroVector;
 	if (LungeT >= 0.f) At += LungeDir * 42.f * FMath::Sin(FMath::Min(LungeT, 1.f) * UE_PI);
-	if (HurtT > 0.f) At += Right * FMath::Sin(HurtT * 90.f) * HurtT * 14.f; // a quick shake
+	if (HurtT > 0.f && Reaction.Resting()) At += Right * FMath::Sin(HurtT * 90.f) * HurtT * 14.f; // a quick shake
 	if (DodgeT > 0.f) At += Right * (ViewYaw < 0.f ? 1.f : -1.f) * 26.f * FMath::Sin(DodgeT * UE_PI);
 	if (bFloat && Path.Num() == 0 && LeapT < 0.f) At.Z += 5.f + 3.f * FMath::Sin(Age * 2.1f);
-	Body->SetRelativeLocation(At);
-	Body->SetWorldRotation(FRotationMatrix::MakeFromXZ(Right, FVector::UpVector).Rotator());
+	Body->SetRelativeLocation(At + ReactionOffset());
+	const FQuat Stand = FRotationMatrix::MakeFromXZ(Right, FVector::UpVector).ToQuat();
+	const FVector TipAxis = FVector::CrossProduct(FVector::UpVector, FVector(Reaction.dirX, Reaction.dirZ, 0.f));
+	const float Tip = FMath::DegreesToRadians(Reaction.lean * HitLeanScale);
+	Body->SetWorldRotation(TipAxis.IsNearlyZero() ? Stand : FQuat(TipAxis.GetSafeNormal(), Tip) * Stand); // tips over its feet, away from the blow
+	const float Crush = Reaction.squash * HitRecoilScale;
+	Body->SetRelativeScale3D(FVector(1.f + Crush * .5f, 1.f + Crush * .5f, 1.f - Crush));
 	if (bShown)
 	{
 		if (Solid) SFModel::Build(*Solid, Bones, ViewYaw, CmPerPx, CardStretch, InkCm, Act == ESFAct::Leap || Act == ESFAct::Weak, Shape);
@@ -334,6 +342,32 @@ void ASFUnitActor::PlayPath(const TArray<FVector>& Points, const TArray<bool>& S
 	PathSlide.SetNum(Path.Num());
 	SegFrom = GetActorLocation();
 	SegT = 0.f;
+	bShoved = bThrown = false;
+}
+
+void ASFUnitActor::PlayShove(const TArray<FVector>& Points, float Force)
+{
+	TArray<bool> Glide;
+	Glide.Init(true, Points.Num());
+	PlayPath(Points, Glide);
+	bShoved = bThrown = Points.Num() > 0;
+	ShoveForce = FMath::Clamp(Force, 0.f, 1.f);
+}
+
+void ASFUnitActor::TakeHit(const FVector2D& Direction, float Force, sf::Blow Blow, bool bBlocked)
+{
+	const float Strength = FMath::Clamp(Force, 0.f, 1.f);
+	const float Dx = static_cast<float>(Direction.X), Dz = static_cast<float>(Direction.Y);
+	if (bBlocked) Reaction.Slam(Dx, Dz, Strength);
+	else Reaction.Strike(Dx, Dz, Strength, Blow);
+#if ENABLE_DRAW_DEBUG
+	if (bShowDebug && GetWorld())
+	{
+		const FVector From = Chest();
+		DrawDebugDirectionalArrow(GetWorld(), From, From + FVector(Dx, Dz, 0.f).GetSafeNormal() * (40.f + 120.f * Strength), 30.f, bBlocked ? FColor::Red : FColor::Orange, false, 2.f, 0, 3.f);
+		DrawDebugString(GetWorld(), HeadTop(), FString::Printf(TEXT("force %.2f%s"), Strength, bBlocked ? TEXT(" blocked") : TEXT("")), nullptr, FColor::White, 2.f);
+	}
+#endif
 }
 
 void ASFUnitActor::SetFacing(int32 Fx, int32 Fz)
@@ -442,29 +476,33 @@ void ASFUnitActor::Tick(float DeltaSeconds)
 		const FVector To = Path[0];
 		const bool bSlide = PathSlide.Num() > 0 && PathSlide[0];
 		const float Dh = FMath::Abs(To.Z - SegFrom.Z);
-		const float Dur = bSlide ? .09f : Dh > 1.f ? .26f : .17f;
+		const float Dur = bThrown ? .24f : bSlide ? .09f : Dh > 1.f ? .26f : .17f;
 		SegT += DeltaSeconds / Dur;
 		const float K = FMath::Min(SegT, 1.f);
 		FVector P = FMath::Lerp(SegFrom, To, K);
-		if (!bSlide) P.Z += (Dh > 1.f ? 35.f + Dh * .5f : 6.f) * 4.f * K * (1.f - K);
+		if (bThrown) P.Z += FMath::Lerp(16.f, 46.f, ShoveForce) * 4.f * K * (1.f - K);
+		else if (!bSlide) P.Z += (Dh > 1.f ? 35.f + Dh * .5f : 6.f) * 4.f * K * (1.f - K);
 		SetActorLocation(P);
 		const FVector D = (To - SegFrom).GetSafeNormal2D();
-		if (!D.IsNearlyZero()) FacingYaw = static_cast<float>(D.Rotation().Yaw);
+		if (!D.IsNearlyZero() && !bShoved) FacingYaw = static_cast<float>(D.Rotation().Yaw);
 		if (SegT >= 1.f)
 		{
 			SegFrom = To;
 			SegT = 0.f;
 			Path.RemoveAt(0);
 			if (PathSlide.Num() > 0) PathSlide.RemoveAt(0);
+			if (bThrown) { Reaction.Land(.45f + .55f * ShoveForce); bThrown = false; }
+			if (Path.Num() == 0) bShoved = false;
 		}
 	}
 
-	FVector Offset = FVector::ZeroVector;
+	Reaction.Step(DeltaSeconds);
+	FVector Offset = ReactionOffset();
 	if (LungeT >= 0.f)
 	{
 		LungeT += DeltaSeconds / .35f;
 		const float K = FMath::Min(LungeT, 1.f);
-		Offset = LungeDir * 38.f * FMath::Sin(K * UE_PI) + FVector(0, 0, 10.f * FMath::Sin(K * UE_PI));
+		Offset += LungeDir * 38.f * FMath::Sin(K * UE_PI) + FVector(0, 0, 10.f * FMath::Sin(K * UE_PI));
 		if (LungeT >= 1.f) LungeT = -1.f;
 	}
 	if (LeapT >= 0.f)
@@ -504,7 +542,7 @@ void ASFUnitActor::Tick(float DeltaSeconds)
 		LastPoseStep = PoseStep;
 		Visual->SetRelativeLocation(Offset);
 		Visual->SetRelativeRotation(FRotator(Pitch, FacingYaw, 0.f));
-		Visual->SetRelativeScale3D(Sc);
+		Visual->SetRelativeScale3D(Sc * FVector(1.f, 1.f, 1.f - Reaction.squash * HitRecoilScale));
 	}
 
 	// hit flash: push the base colour into HDR so bloom catches it

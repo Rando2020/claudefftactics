@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
 #include "Core/SFCore.h"
+#include "Core/SFImpact.h"
 #include "SFModel.h"
 #include "SFPuppet.h"
 #include "SFUnitActor.generated.h"
@@ -27,6 +28,10 @@ public:
 	void Setup(const sf::Unit& U, float InHeight);
 	// Slides (optional, one per point): glide that step fast and flat, still facing the same way, as on ice.
 	void PlayPath(const TArray<FVector>& Points, const TArray<bool>& Slides = TArray<bool>());
+	// Knocked along the path: thrown to the first tile, gliding over the rest, still facing the way they stood.
+	void PlayShove(const TArray<FVector>& Points, float Force);
+	// The body takes a blow travelling along Direction (board space). Force 0..1. bBlocked: shoved into something solid.
+	void TakeHit(const FVector2D& Direction, float Force, sf::Blow Blow, bool bBlocked = false);
 	void SetFacing(int32 Fx, int32 Fz);
 	void Lunge(const FVector& Toward);
 	void Leap(const FVector& To, float Seconds = .6f, float Height = 240.f);
@@ -37,6 +42,7 @@ public:
 	void Die();
 	void Revive() { DeathT=-1.f; SetActorHiddenInGame(false); SetShown(true); }
 	void Cast(float Seconds, bool bEmpowered = false) { CastT = CastDuration = Seconds; bGrandCast = bEmpowered; }
+	const sf::BodyReaction& GetReaction() const { return Reaction; }
 	bool IsBusy() const { return Path.Num() > 0 || LungeT >= 0.f || LeapT >= 0.f; }
 	FVector Chest() const { return GetActorLocation() + FVector(0, 0, Height * .5f); }
 	FVector HeadTop() const { return GetActorLocation() + FVector(0, 0, SpriteTop > 0.f ? SpriteTop : Height + 25.f); }
@@ -48,6 +54,15 @@ public:
 
 	UPROPERTY(EditAnywhere, Category = "Splatfall")
 	float MeshYawOffset = -90.f; // the imported glTF characters face +Y; the game's forward is +X
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Splatfall|Impact", meta = (ClampMin = "0", ClampMax = "2"))
+	float HitRecoilScale = 1.f; // how far a blow moves the body; 0 turns the reaction off
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Splatfall|Impact", meta = (ClampMin = "0", ClampMax = "2"))
+	float HitLeanScale = 1.f; // how far it tips over
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Splatfall|Impact")
+	bool bShowDebug = false; // draws the direction and strength of each blow
 
 	UPROPERTY(VisibleAnywhere, Category = "Splatfall")
 	TObjectPtr<USceneComponent> Root;
@@ -108,6 +123,10 @@ private:
 
 	TArray<FVector> Path;
 	TArray<bool> PathSlide;
+	bool bShoved = false, bThrown = false; // being knocked along Path; still in the air on its first step
+	float ShoveForce = 0.f;
+	sf::BodyReaction Reaction;
+	FVector ReactionOffset() const { return FVector(Reaction.x, Reaction.z, Reaction.lift) * HitRecoilScale; }
 	FVector SegFrom = FVector::ZeroVector;
 	float SegT = 0.f;
 

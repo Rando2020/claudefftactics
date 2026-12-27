@@ -59,3 +59,12 @@ For a development smoke test launch Splatfall.uproject through UnrealEditor with
 This places three enemies on Ember Ridge, targets Fireball through the combat controls,
 checks MP, damage and expiry, saves six frames in Saved/Screenshots/WindowsEditor and exits.
 Run with -FXNoParticles -NullRHI instead of capture to check gameplay without rendering.
+
+## Hits on the target
+
+The struck unit's body reacts to every hit: recoil, lean, lift and squash from `Core/SFImpact.h`, played by
+`ASFUnitActor::TakeHit`. A shoved unit is thrown along its path; a shove that is blocked slams and rebounds.
+Tune `HitRecoilScale` and `HitLeanScale` on the unit, or turn on `bShowDebug` to draw each blow.
+
+`-game -ImpactTest -NoSound` casts each kind of blow at one foe, checks that it reacts and settles on its tile, logs
+`Impact ... passed=1` lines and exits 0 on a pass. Add `-FXCapture` for frames in Saved/Screenshots.

@@ -676,6 +676,87 @@ void ASFBattleManager::TestCombatStorm()
 	});
 }
 
+// -ImpactTest: one foe takes each kind of blow through the real cast path. Checks that the body reacts and comes
+// to rest exactly on its tile, then exits 0 on a pass. Add -FXCapture for frames.
+void ASFBattleManager::TestImpact()
+{
+	struct FCase { const char* Id; const TCHAR* Label; int32 AimX; bool bWall; int32 EndX; };
+	static const FCase Cases[] = {
+		{"cinder", TEXT("Fire"), 3, false, 4},
+		{"cinder", TEXT("FireBlocked"), 3, true, 3},
+		{"frost", TEXT("Frost"), 3, false, 3},
+		{"fulgur", TEXT("Thunder"), 3, false, 3},
+		{"voidbolt", TEXT("Shadow"), 3, false, 3},
+		{"sunlance", TEXT("Holy"), 3, false, 3},
+		{"attack", TEXT("Weapon"), 3, false, 3},
+	};
+	constexpr int32 Count = UE_ARRAY_COUNT(Cases), Foe = 3, Blocker = 4, Row = sf::D / 2, Left = 1;
+	constexpr float Each = 5.f;
+	if (UnitActors.Num() <= Blocker) { UE_LOG(LogTemp, Error, TEXT("Impact: not enough units")); FPlatformMisc::RequestExitWithStatus(false, 1); return; }
+	Battle.rng.seed(7);
+	Active = 1;
+	const auto Failures = MakeShared<int32>(0);
+	for (int32 N = 0; N < Count; ++N)
+	{
+		const auto Peak = MakeShared<FVector4f>(0.f, 0.f, 0.f, 0.f); // offset, lift, lean, squash
+		After(2.f + N * Each, [this, N]() {
+			const FCase& Now = Cases[N];
+			// everyone else waits in a corner; the lane is clean, dry and level
+			int32 Spare = 0;
+			for (int32 I = 0; I < UnitActors.Num(); ++I)
+			{
+				sf::Unit& Body = Battle.units[I];
+				if (I == Active) { Body.x = Left; Body.z = Row; }
+				else if (I == Foe) { Body.x = Left + 3; Body.z = Row; }
+				else if (I == Blocker && Now.bWall) { Body.x = Left + 4; Body.z = Row; }
+				else { Body.x = Spare++; Body.z = 0; }
+				Body.alive = true;
+				Body.st = sf::Status{};
+				Body.hp = Body.hpMax = 120;
+				UnitActors[I]->SetActorLocation(TileTop(Body.x, Body.z));
+				UnitActors[I]->SetShown(true);
+			}
+			for (int32 K = 0; K < 7; ++K) Battle.Paint(Left + K, Row, sf::Field::None, 0, 0, sf::Team::Player);
+			SyncFields(false);
+			UnitActors[Active]->SetFacing(1, 0);
+			UnitActors[Foe]->SetFacing(-1, 0);
+			if (ASFCameraPawn* Cam = CameraPawn()) Cam->FocusOn(TileTop(Left + 3, Row));
+			sf::Unit& Caster = Battle.units[Active];
+			Caster.mp = Caster.mpMax = 99;
+			Caster.job.learned[Now.Id] = 1;
+			sf::Resolved Skill = Battle.AbFor(Caster, Now.Id);
+			Skill.hitMin = 100;
+			if (Skill.id == "attack") Skill.range = 3;
+			bActed = false;
+			Execute(Active, Skill, Left + Now.AimX, Row);
+		});
+		for (int32 Frame = 0; Frame < 130; ++Frame)
+			After(2.f + N * Each + .02f + Frame / 30.f, [this, N, Frame, Peak]() {
+				const sf::BodyReaction& Now = UnitActors[Foe]->GetReaction();
+				Peak->X = FMath::Max(Peak->X, FMath::Sqrt(Now.x * Now.x + Now.z * Now.z));
+				Peak->Y = FMath::Max(Peak->Y, Now.lift);
+				Peak->Z = FMath::Max(Peak->Z, FMath::Abs(Now.lean));
+				Peak->W = FMath::Max(Peak->W, FMath::Abs(Now.squash));
+				if (FParse::Param(FCommandLine::Get(), TEXT("FXCapture")) && !FScreenshotRequest::IsScreenshotRequested())
+					FScreenshotRequest::RequestScreenshot(FString::Printf(TEXT("Impact_%d_%s_%03d.png"), N + 1, Cases[N].Label, Frame), false, false);
+			});
+		After(2.f + (N + 1) * Each - .1f, [this, N, Peak, Failures]() {
+			const FCase& Was = Cases[N];
+			const sf::Unit& Body = Battle.units[Foe];
+			const bool bReacted = Peak->X > 1.f || Peak->W > .01f;
+			const bool bPlace = Body.x == Left + Was.EndX && Body.z == Row;
+			const bool bRest = UnitActors[Foe]->GetReaction().Resting() && FVector::Dist2D(UnitActors[Foe]->GetActorLocation(), TileTop(Body.x, Body.z)) < 1.f;
+			const bool bPass = bReacted && bPlace && bRest;
+			if (!bPass) ++*Failures;
+			UE_LOG(LogTemp, Display, TEXT("Impact %s offset=%.1f lift=%.1f lean=%.1f squash=%.3f at=%d,%d reacted=%d place=%d rest=%d passed=%d"), Was.Label,
+				Peak->X, Peak->Y, Peak->Z, Peak->W, Body.x, Body.z, int32(bReacted), int32(bPlace), int32(bRest), int32(bPass));
+			if (N + 1 < Count) return;
+			UE_LOG(LogTemp, Display, TEXT("Impact done failures=%d"), *Failures);
+			After(.5f, [Failures]() { FPlatformMisc::RequestExitWithStatus(false, *Failures ? 1 : 0); });
+		});
+	}
+}
+
 // -LandshaperTest: Seren soaks, freezes and blows a foe along the ice through the real controls, then exits 0 on a pass.
 void ASFBattleManager::TestLandshaper()
 {

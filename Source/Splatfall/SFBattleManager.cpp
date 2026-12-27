@@ -53,6 +53,19 @@ const FLinearColor DmgColor(1.f, .93f, .78f), HealColor(.55f, 1.f, .65f), BuffCo
 const FLinearColor FireTint(1.f, .52f, .2f), IceTint(.6f, .88f, 1.f), HolyTint(1.f, .86f, .45f);
 const FLinearColor DebuffTint(1.f, .9f, .4f); // thunder: numb and paralyzed
 
+// how a body reacts to an ability
+sf::Blow BlowOfAbility(const sf::Resolved& Ab)
+{
+	const std::string Element = sf::ElementFX(Ab.id);
+	if (Ab.id == "gravwell") return sf::Blow::Gravity;
+	if (Ab.id == "bomb" || Element == "fireball") return sf::Blow::Fire;
+	if (Ab.id == "flashfreeze" || Element == "frost") return sf::Blow::Frost;
+	if (Element == "chain") return sf::Blow::Thunder;
+	if (Element == "sunlance") return sf::Blow::Holy;
+	if (Element == "voidbolt" || Ab.id == "hex") return sf::Blow::Shadow;
+	return sf::Blow::Blunt;
+}
+
 int32 FieldLayer(sf::Field F) { return F == sf::Field::Fire ? 0 : F == sf::Field::Ice ? 1 : F == sf::Field::Holy ? 2 : -1; }
 } // namespace
 
@@ -126,7 +139,7 @@ void ASFBattleManager::BeginPlay()
 	Battle = sf::Battle::FromStage(GetStage(), static_cast<uint32_t>(FMath::Rand()), GI ? &GI->PartyXp : nullptr, GI ? &GI->Gear : nullptr);
 #if !UE_BUILD_SHIPPING
 	// The slide regression needs seven level tiles even when a campaign map changes.
-	if (FParse::Param(FCommandLine::Get(), TEXT("LandshaperTest")))
+	if (FParse::Param(FCommandLine::Get(), TEXT("LandshaperTest")) || FParse::Param(FCommandLine::Get(), TEXT("ImpactTest")))
 	{
 		const int32 Row = sf::D / 2;
 		for (int32 X = 1; X <= 7; ++X)
@@ -164,6 +177,7 @@ void ASFBattleManager::BeginPlay()
 		if (Lab.Active) return;
 	}
 	if (FParse::Param(FCommandLine::Get(), TEXT("LandshaperTest"))) { TestLandshaper(); return; }
+	if (FParse::Param(FCommandLine::Get(), TEXT("ImpactTest"))) { TestImpact(); return; }
 	if (FParse::Param(FCommandLine::Get(), TEXT("WhiteCombatTest"))) { TestCombatWhite(); return; }
 	if (FParse::Param(FCommandLine::Get(), TEXT("StormCombatTest"))) { TestCombatStorm(); return; }
 	if (FParse::Param(FCommandLine::Get(), TEXT("FireballCombatTest")))
@@ -2788,7 +2802,31 @@ void ASFBattleManager::ExecuteAttack(int32 CasterIdx, const sf::Resolved& Ab, in
 	TSet<int32> Stunned, Numbed;
 	for (int Id : R.paralyzed) Stunned.Add(Id);
 	for (int Id : R.numbed) Numbed.Add(Id);
-	auto Land = [this, Hits, Deaths, LandedHits, ImpactOnce, Ranked, Shoves, BuffLabel, Stunned, Numbed, Exp = R.expEarned, Jp = R.jpEarned](int32 I) {
+	// How each body takes its hit. Whether it is thrown comes only from the shoves the rules report.
+	struct FBodyHit { FVector2D Way = FVector2D::ZeroVector; float Force = .5f; bool bBlocked = false; };
+	TArray<FBodyHit> BodyHits;
+	const sf::Blow BlowKind = BlowOfAbility(Ab);
+	const bool bBurst = bWell || Ab.leap || (Ab.kind == sf::Kind::Mag && Ab.aoe > 0);
+	for (const sf::Hit& H : Hits)
+	{
+		const sf::Unit& Body = Battle.units[H.unit];
+		int32 AtX = Body.x, AtZ = Body.z;
+		bool bMovedOff = false;
+		for (const sf::Shove& Push : Shoves)
+			if (Push.unit == H.unit) { AtX = Push.from.x; AtZ = Push.from.z; bMovedOff = true; }
+		FBodyHit Take;
+		Take.Way = bBurst ? FVector2D(AtX - Tx, AtZ - Tz) : FVector2D(AtX - C.x, AtZ - C.z);
+		if (Take.Way.IsNearlyZero()) Take.Way = FVector2D(AtX - C.x, AtZ - C.z); // the middle of the burst
+		if (bWell) Take.Way = FVector2D(Tx - AtX, Tz - AtZ);
+		Take.Force = FMath::Clamp(.3f + 1.6f * H.amount / FMath::Max(1, Body.hpMax), .3f, 1.f);
+		if (H.critical || Deaths.Contains(H.unit)) Take.Force = 1.f;
+		const bool bHolds = Body.st.iron > 0;
+		if (bHolds) Take.Force *= .4f;
+		const bool bShovable = Body.team != C.team || sf::Battle::PushesByFire(Ab);
+		Take.bBlocked = !bMovedOff && !bHolds && !Body.st.prison && Body.alive && bShovable && H.unit != C.id && sf::Battle::Pushes(Ab);
+		BodyHits.Add(Take);
+	}
+	auto Land = [this, BodyHits, BlowKind, Hits, Deaths, LandedHits, ImpactOnce, Ranked, Shoves, BuffLabel, Stunned, Numbed, Exp = R.expEarned, Jp = R.jpEarned](int32 I) {
 		if (!Hits.IsValidIndex(I) || LandedHits->Contains(I)) return;
 		LandedHits->Add(I);
 		ImpactOnce();
@@ -2824,23 +2862,19 @@ void ASFBattleManager::ExecuteAttack(int32 CasterIdx, const sf::Resolved& Ab, in
 		{
 			AddFloater(H.unit, FString::FromInt(H.amount), DmgColor, H.critical ? FString(TEXT("CRITICAL")) : H.dir == "front" || H.dir.empty() ? FString() : ToF(H.dir).ToUpper());
 			UnitActors[H.unit]->Flash();
+			UnitActors[H.unit]->TakeHit(BodyHits[I].Way, BodyHits[I].Force, BlowKind, BodyHits[I].bBlocked);
 			const sf::Unit& Struck = Battle.units[H.unit];
 			if (Stunned.Contains(H.unit) || Numbed.Contains(H.unit))
 				After(.45f, [this, Id = H.unit, bStun = Stunned.Contains(H.unit)]() {
 					AddFloater(Id, bStun ? FString(TEXT("PARALYZED")) : FString::Printf(TEXT("MOVE -%d"), sf::NUMB_MOVE), DebuffTint);
 				});
 			for (const sf::Shove& Push : Shoves)
-				if (Push.unit == H.unit)
-				{
-					TArray<bool> Glide;
-					Glide.Init(true, static_cast<int32>(Push.path.size()));
-					UnitActors[H.unit]->PlayPath(PathWorld(Push.path), Glide);
-				}
+				if (Push.unit == H.unit) UnitActors[H.unit]->PlayShove(PathWorld(Push.path), BodyHits[I].Force);
 			const FName MaterialCue = Struck.st.protect > 0 ? TEXT("shield") : Struck.cls == "knight" ? TEXT("armor") : TEXT("flesh");
 			Sfx(MaterialCue, Ranked ? .48f : 1.f);
-			if (H.amount >= 14 || Deaths.Contains(H.unit)) Sfx(TEXT("hit_heavy"), .46f);
+			if (H.amount >= 14 || BodyHits[I].bBlocked || Deaths.Contains(H.unit)) Sfx(TEXT("hit_heavy"), .46f);
 		}
-		if (Deaths.Contains(H.unit)) After(.12f, [this, U = H.unit]() { DissolveUnit(U); });
+		if (Deaths.Contains(H.unit)) After(.28f, [this, U = H.unit]() { DissolveUnit(U); }); // let the killing blow throw the body first
 	};
 	TFunction<void(int32)> LandAll = Land;
 	if (bWell || Ab.id == "slow") // one pulse reaches everyone in it
@@ -2899,11 +2933,7 @@ void ASFBattleManager::ExecuteAttack(int32 CasterIdx, const sf::Resolved& Ab, in
 	// a shoved unit that took no hit of its own (someone covered it) still has to travel
 	for (const sf::Shove& Push : Shoves)
 		if (!Hits.ContainsByPredicate([&Push](const sf::Hit& H) { return H.unit == Push.unit && !H.miss; }))
-			After(Duration * .6f, [this, Push]() {
-				TArray<bool> Glide;
-				Glide.Init(true, static_cast<int32>(Push.path.size()));
-				UnitActors[Push.unit]->PlayPath(PathWorld(Push.path), Glide);
-			});
+			After(Duration * .6f, [this, Push]() { UnitActors[Push.unit]->PlayShove(PathWorld(Push.path), .4f); });
 	// safety net: anything a timeline didn't land, lands at the end
 	After(Duration, [Land, N = Hits.Num()]() { for (int32 i = 0; i < N; ++i) Land(i); });
 	for (int Id : R.deaths) if (!Hits.ContainsByPredicate([Id](const sf::Hit& H) { return H.unit == Id; })) After(Duration * .6f, [this, Id]() { DissolveUnit(Id); });
@@ -2963,6 +2993,7 @@ void ASFBattleManager::FinishTurn()
 		(Victim.team == sf::Team::Player ? Results.Taken : Results.Dealt) += Bolt.amount;
 		AddFloater(Bolt.unit, FString::FromInt(Bolt.amount), DmgColor, TEXT("STORM"));
 		UnitActors[Bolt.unit]->Flash();
+		UnitActors[Bolt.unit]->TakeHit(FVector2D::ZeroVector, .8f, sf::Blow::Thunder);
 		AddLog(FString::Printf(TEXT("Storm Beacon hit %s for %d."), *ToF(Victim.name), Bolt.amount));
 		if (!Victim.alive) DissolveUnit(Bolt.unit);
 		else if (Victim.st.paralyzed) AddLog(FString::Printf(TEXT("%s is paralyzed."), *ToF(Victim.name)));
