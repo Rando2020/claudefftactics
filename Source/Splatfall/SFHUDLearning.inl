@@ -33,13 +33,11 @@ FrameBox(40,736,356,96);
 IconAt(7,96,784,88);
 Label(ToStr(U.name),150,736,54,Cream);
 Label(ToStr(U.label),151,788,33,Cream);
-const TCHAR* Tabs[] = {Hero==1 ? TEXT("Skills") : TEXT("Spells"),TEXT(""),TEXT(""),TEXT("Mastery"),TEXT("Ultimates")};
+const TCHAR* Tabs[] = {Hero==1 ? TEXT("Skills") : TEXT("Spells"),TEXT("Passives"),TEXT("Resonance"),TEXT("Mastery"),TEXT("Ultimates")};
 const int Glyphs[] = {1,7,2,0,5};
-int32 TabAt=0;
 for (int32 i=0;i<5;++i)
 {
-	if (i==1 || i==2) continue; // no upgrade trees or Resonance yet
-	const float X=512+(TabAt++)*223;
+	const float X=512+i*223;
 	const bool Enabled=!Study.Pages[i].IsEmpty();
 	Box(X,125,220,52,Study.Page==i ? FLinearColor(.37f,.17f,.048f,.94f) : StudyInk);
 	Box(X,124,220,2,Study.Page==i ? Brass : Thin);
@@ -90,9 +88,11 @@ for (int32 Line=Study.First;Line<View.Num() && Line<Study.First+Visible;++Line)
 	if (i==Study.Pick) Highlight(519,Y,533,74);
 	else Box(552,Y+74,483,1,Thin);
 	Box(573,Y+5,66,65,Brass);
-	Tex(LessonIcon(R.Ability.id,R.Rank),L+575*S,T+(Y+7)*S,62*S,61*S);
+	if (R.Secret) { Box(575,Y+7,62,61,Navy); Label(TEXT("?"),606,Y+13,44,Cream,true); }
+	else Tex(LessonIcon(R.Passive ? R.Id : R.Ability.id,R.Rank),L+575*S,T+(Y+7)*S,62*S,61*S);
 	Fit(R.Title,657,Y+14,40,273,Cream);
-	if (R.Owned)
+	if (R.Worn) Label(TEXT("On"),1003,Y+18,34,Brass,true);
+	else if (R.Owned)
 	{
 		Stroke(991,Y+37,1001,Y+48,Brass,4);
 		Stroke(1001,Y+48,1020,Y+23,Brass,4);
@@ -111,7 +111,7 @@ if (View.Num()>Visible)
 	Box(1048,ListTop+19,3,Track,Thin);
 	Box(1047,ListTop+19+Track*Study.First/View.Num(),5,Track*float(Visible)/View.Num(),Brass);
 }
-const int32 Ranks=Study.Page==3 ? 1 : int32(sf::Abilities().at(Lesson.Id).levels.size());
+const int32 Ranks=Study.Page==3 || Lesson.Secret || Lesson.Passive ? 1 : int32(sf::Abilities().at(Lesson.Id).levels.size());
 Fit(Lesson.Title,1132,201,55,Ranks>1 ? 340 : 462,Cream);
 if (Ranks>1) for (int32 i=1;i<=Ranks;++i)
 {
@@ -124,7 +124,13 @@ if (Ranks>1) for (int32 i=1;i<=Ranks;++i)
 Rule(1113,261,485);
 const auto& Ab = Lesson.Ability;
 const int32 Phase = int32(FMath::Fmod(M->GetSceneAge(),2.4f)/.8f);
-if (Lesson.Id=="fireball" && Lesson.Rank==2)
+if (Lesson.Secret) Label(TEXT("?"),1356,300,170,Thin,true);
+else if (Lesson.Passive)
+{
+	Box(1281,316,150,150,Lesson.Worn ? Brass : Thin);
+	Tex(LessonIcon(Lesson.Id,1),L+1285*S,T+320*S,142*S,142*S);
+}
+else if (Lesson.Id=="fireball" && Lesson.Rank==2)
 	Sprite(Panel(TEXT("Camp/Fireball")),(Phase+.04f)/3,.084f,.92f/3,.844f,1133,265,446,264);
 else if (Study.Page==3)
 {
@@ -147,7 +153,13 @@ else
 }
 for (int32 i=0;i<3;++i) Diamond(L+(1338+18*i)*S,T+523*S,5*S,i==Phase ? Brass : Thin);
 for (int32 i=0;i<=2;++i) Box(1110,534+46*i,492,1.4f,Thin);
-if (Study.Page==3)
+if (Lesson.Secret) Label(TEXT("Resonance"),1355,560,34,Brass,true);
+else if (Lesson.Passive)
+{
+	Label(TEXT("Always on while worn"),1355,537,34,Brass,true);
+	Label(TEXT("Wear one, on any class"),1355,584,32,Cream,true);
+}
+else if (Study.Page==3)
 {
 	Label(TEXT("Mastery link"),1355,537,34,Brass,true);
 	Label(TEXT("Linked casts restore up to 2 MP"),1355,584,32,Cream,true);
@@ -176,8 +188,8 @@ float FontPx=30;
 auto Lines=Wrap(Lesson.Description,Serif(),FontPx*S,480*S);
 while (Lines.Num()>2 && FontPx>16) { FontPx-=2; Lines=Wrap(Lesson.Description,Serif(),FontPx*S,480*S); }
 for (int32 i=0;i<Lines.Num();++i) Label(Lines[i],1120,630+i*FontPx,FontPx,Cream);
-const bool CanBuy=!Lesson.Owned && Lesson.Requirement.IsEmpty() && U.job.jp>=Lesson.Cost;
-const FString Caption=Lesson.Owned ? TEXT("Learned") : !Lesson.Requirement.IsEmpty() ? Lesson.Requirement :
+const bool CanBuy=(Lesson.Passive && Lesson.Owned) || (!Lesson.Owned && Lesson.Requirement.IsEmpty() && U.job.jp>=Lesson.Cost);
+const FString Caption=Lesson.Passive && Lesson.Owned ? (Lesson.Worn ? TEXT("Take off") : TEXT("Put on")) : Lesson.Owned ? TEXT("Learned") : !Lesson.Requirement.IsEmpty() ? Lesson.Requirement :
 	CanBuy ? FString::Printf(TEXT("Learn for %d JP"),Lesson.Cost) : FString::Printf(TEXT("Need %d more JP"),Lesson.Cost-U.job.jp);
 for (int32 Side : {-1,1})
 {

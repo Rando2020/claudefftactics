@@ -716,6 +716,7 @@ void ASFHUD::DrawWorldOverlays(ASFBattleManager* M)
 		if (U.st.burn > 0) StatusTags += TEXT("Burn ");
 		if (U.st.slow > 0) StatusTags += TEXT("Slow ");
 		if (U.st.haste > 0) StatusTags += TEXT("Haste ");
+		if (U.st.warded) StatusTags += TEXT("Warded ");
 		if (U.st.protect > 0) StatusTags += TEXT("Protect ");
 		if (U.st.regen > 0) StatusTags += TEXT("Regen ");
 		const float TagWidth = StatusTags.IsEmpty() ? 0.f : Measure(StatusTags,Sans(),15.f*s).X;

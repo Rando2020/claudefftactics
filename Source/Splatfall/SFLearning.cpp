@@ -14,6 +14,11 @@ constexpr FLinkLesson Links[] = {
 	{"grace","renewal","sunlance"}, {"vigil","sunlance","sanctuary"}, {"refuge","sanctuary","renewal"}
 };
 
+const char* ClassTitle(const std::string& Cls)
+{
+	return Cls=="knight" ? "Knight" : Cls=="ranger" ? "Ranger" : Cls=="shaper" ? "Landshaper" : Cls=="cleric" ? "White Mage" : Cls=="chrono" ? "Time Mage" : "Black Mage";
+}
+
 FString LessonName(const std::string& Id)
 {
 	return UTF8_TO_TCHAR(sf::Abilities().at(Id).name.c_str());
@@ -28,6 +33,7 @@ bool ASFBattleManager::CanStudy(const sf::Unit& U) const
 	};
 	for (const auto& Id : U.spells) if (Affordable(Id)) return true;
 	for (const auto& Link : Links) if (Affordable(Link.Id)) return true;
+	for (const auto& Perk : sf::Passives()) if (Affordable(Perk.id)) return true;
 	return false;
 }
 
@@ -44,6 +50,7 @@ void ASFBattleManager::OpenStudy(int32 Page, int32 Pick)
 	auto Student = U;
 	for (const auto& Id : U.spells)
 	{
+		if (sf::Resonance(Id)) continue; // its own page, below
 		const int32 Category = sf::Ultimate(Id) ? 4 : 0;
 		const int32 Known = Battle.SpellLv(U,Id);
 		const int32 Count = int32(sf::Abilities().at(Id).levels.size());
@@ -68,6 +75,40 @@ void ASFBattleManager::OpenStudy(int32 Page, int32 Pick)
 					: LessonName(sf::ElementFX(Id)) + TEXT(" III or II with mastery");
 		}
 		Student.job = U.job;
+	}
+	for (const auto& Perk : sf::Passives())
+	{
+		const bool Known = U.job.learned.count(Perk.id)>0;
+		const int32 Cost = Battle.LearnCost(U,Perk.id);
+		if (!Known && !Cost) continue; // another class teaches it
+		auto& Row = Study.Pages[1].AddDefaulted_GetRef();
+		Row.Id = Perk.id;
+		Row.Passive = true;
+		Row.Owned = Known;
+		Row.Worn = U.job.passive==Perk.id;
+		Row.Cost = Cost;
+		Row.Title = UTF8_TO_TCHAR(Perk.name);
+		Row.Description = UTF8_TO_TCHAR(Perk.effect);
+	}
+	for (const auto& Pair : sf::Pairings())
+	{
+		if (U.cls!=Pair.first && U.cls!=Pair.second) continue;
+		const FString First = UTF8_TO_TCHAR(ClassTitle(Pair.first)), Other = UTF8_TO_TCHAR(ClassTitle(Pair.second));
+		const bool Worn = Pair.Open(U.cls,U.job.second);
+		auto& Row = Study.Pages[2].AddDefaulted_GetRef();
+		Row.Id = Pair.id;
+		Row.Secret = !Worn || !Pair.built;
+		Row.Title = Worn ? UTF8_TO_TCHAR(Pair.name) : TEXT("???");
+		Row.Description = Worn ? FString(UTF8_TO_TCHAR(Pair.idea)) : TEXT("A skill for someone who wears both classes at once.");
+		if (!Worn) Row.Requirement = First + TEXT(" + ") + Other;
+		else if (!Pair.built) Row.Requirement = TEXT("Not made yet");
+		if (Row.Secret) continue;
+		Student.job.learned[Pair.id] = 1;
+		Row.Ability = Battle.AbFor(Student,Pair.id,1);
+		Student.job = U.job;
+		Row.Description = UTF8_TO_TCHAR(Row.Ability.desc.c_str());
+		Row.Owned = Battle.SpellLv(U,Pair.id)>0;
+		Row.Cost = Battle.LearnCost(U,Pair.id);
 	}
 	for (const auto& Link : Links)
 	{
@@ -173,6 +214,15 @@ void ASFBattleManager::StudySelect(int32 Code, bool bConfirm)
 	if (Code!=-1 && Code!=(Study.Prompt ? FStudy::Accept : FStudy::Buy)) return;
 	const auto& Row = Rows[Study.Pick];
 	auto& U = Battle.units[Camp.Allies[Camp.Ally]];
+	if (Row.Passive && Row.Owned)
+	{
+		if (!sf::WearPassive(U,Row.Id)) return;
+		Sfx(TEXT("menu_confirm"));
+		const int32 Top = Study.First;
+		OpenStudy(Study.Page,Study.Pick);
+		Study.First = Top;
+		return;
+	}
 	if (Row.Owned || !Row.Requirement.IsEmpty() || Row.Cost<=0 || Row.Cost>U.job.jp ||
 		Battle.SpellLv(U,Row.Id)+1!=Row.Rank || Battle.LearnCost(U,Row.Id)!=Row.Cost)
 	{

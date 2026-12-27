@@ -204,7 +204,7 @@ void ASFHUD::DrawStatus(ASFBattleManager* M)
 		Txt(FString::Printf(TEXT("%d JP    /    %d HP    %d MP    %d ATK    %d MAG"),U.job.jp,U.hpMax,U.mpMax,U.pa,U.ma),Xp(660),166*s,Sf,32*s,Gold);
 		const FString Second=U.job.secondary.empty()?FString(TEXT("None")):ToStr(sf::Abilities().at(U.job.secondary).name);
 		const FString Class2=U.job.second.empty()?FString():FString(TEXT("Second class   "))+(U.job.second=="shaper"?FString(TEXT("Landshaper")):U.job.second=="chrono"?FString(TEXT("Time Mage")):ToStr(U.job.second))+TEXT("       ");
-		Txt(Class2+TEXT("Secondary   ")+Second+TEXT("       Passive   ")+(U.job.passive.empty()?FString(TEXT("None")):ToStr(U.job.passive)),Xp(660),218*s,Sans(),23*s,Parch);
+		Txt(Class2+TEXT("Secondary   ")+Second+TEXT("       Passive   ")+(sf::FindPassive(U.job.passive)?FString(UTF8_TO_TCHAR(sf::FindPassive(U.job.passive)->name)):FString(TEXT("None"))),Xp(660),218*s,Sans(),23*s,Parch);
 		for (int32 I=First;I<FMath::Min(Count,First+8);++I)
 		{
 			const auto& R=Rows[I];
@@ -354,6 +354,7 @@ void ASFHUD::StatusStats(ASFBattleManager* M, float X, float Y, float W)
 	if (U.st.numb > 0) Conds.Add({FString::Printf(TEXT("Numb, Move -%d"), sf::NUMB_MOVE), TEXT("st_slow"), FLinearColor(1.f, .9f, .4f)});
 	if (U.st.burn > 0) Conds.Add({Turns(TEXT("Burn"), U.st.burn), TEXT("fx_fire"), FLinearColor(1.f, .5f, .25f)});
 	if (U.st.slow > 0) Conds.Add({Turns(TEXT("Slow"), U.st.slow), TEXT("st_slow"), FLinearColor(.7f, .75f, .9f)});
+	if (U.st.warded > 0) Conds.Add({Turns(TEXT("Warded"), U.st.warded), TEXT("stat_spd"), FLinearColor(1.f, .95f, .7f)});
 	if (U.st.haste > 0) Conds.Add({Turns(TEXT("Haste"), U.st.haste), TEXT("stat_spd"), FLinearColor(1.f, .8f, .4f)});
 	if (U.st.protect > 0) Conds.Add({Turns(TEXT("Protect"), U.st.protect), TEXT("st_protect"), FLinearColor(1.f, .85f, .45f)});
 	if (U.st.regen > 0) Conds.Add({Turns(TEXT("Regen"), U.st.regen), TEXT("st_regen"), FLinearColor(.55f, 1.f, .6f)});

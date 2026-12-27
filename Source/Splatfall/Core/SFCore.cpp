@@ -334,6 +334,11 @@ const std::map<std::string, Ability>& Abilities()
 		m["anchorfall"]=Make("anchorfall","Anchor Fall",Kind::Phys,2,1,0,{Lv(6,1.25f,"Strike and steal 20 CT. Gain 6 barrier against Broken foes.")});
 		m["stormdebt"]=Make("stormdebt","Storm Debt",Kind::Mag,4,1,0,{Lv(7,1.45f,"Drain a Charged foe for 5 MP and inflict Slow for two turns.")});
 		m["sunthread"]=Make("sunthread","Sun Thread",Kind::Heal,4,0,0,{Lv(6,1.15f,"Heal and ward 4 HP, or 8 by consuming Burn or ground fire.")});
+		// Resonance, first versions: one rank each until they get their own upgrades.
+		m["wildshot"]=Make("wildshot","Wildshot",Kind::Phys,6,2,0,{Lv(8,1.1f,"Takes on the last fire, ice or water it flies over, and changes the ground where it lands.")});
+		m["wildshot"].hitMin=90;
+		m["rewind"]=Make("rewind","Rewind",Kind::Heal,4,1,0,{Lv(12,1.f,"Put an ally back where their last turn began, with the HP they had. Clears and blocks bad statuses.")});
+		m["rewind"].noSelf=true;
 		ExtendRanks(m);
 		return m;
 	}();
@@ -492,6 +497,8 @@ void AddSecond(Unit& u)
 {
 	const auto second = Classes().find(u.job.second);
 	if (second == Classes().end() || second->first == u.cls) return;
+	for (const Pairing& pair : Pairings())
+		if (pair.built && pair.Open(u.cls,u.job.second)) u.spells.push_back(pair.id);
 	for (const auto& id : second->second.spells)
 		if (!Ultimate(id) && !Battlefield(id) && !FocusCost(id) && std::find(u.spells.begin(),u.spells.end(),id) == u.spells.end())
 			u.spells.push_back(id);
@@ -1011,6 +1018,7 @@ std::vector<Shove> Battle::Push(const Resolved& ab, const Unit& caster, int tx, 
 
 bool Battle::Shock(Unit& u)
 {
+	if (u.st.warded) return false;
 	if (WouldParalyze(u)) { u.st.paralyzed = 1; u.st.numb = 0; return true; }
 	if (!u.st.paralyzed) u.st.numb = 1;
 	return false;
@@ -1115,6 +1123,28 @@ std::vector<Step> Battle::PaintFootprint(const Resolved& ab, const Unit& caster,
 			cells.push_back({x, z});
 		}
 	}
+	return cells;
+}
+
+Field Battle::ArrowCharge(const Unit& caster, int tx, int tz) const
+{
+	const int dx = tx - caster.x, dz = tz - caster.z, n = std::max(std::abs(dx),std::abs(dz));
+	Field charge = Field::None;
+	for (int k = 1; k <= n; ++k)
+	{
+		const Tile* t = TileAt(caster.x + RoundI(static_cast<float>(dx * k) / n), caster.z + RoundI(static_cast<float>(dz * k) / n));
+		if (!t) continue;
+		if (t->field == Field::Fire || t->field == Field::Ice || t->field == Field::Wet) charge = t->field;
+		else if (t->water) charge = Field::Wet;
+	}
+	return charge;
+}
+
+std::vector<Step> Battle::ArrowBurst(int tx, int tz) const
+{
+	std::vector<Step> cells;
+	for (Step d : {Step{0,0}, Step{1,0}, Step{-1,0}, Step{0,1}, Step{0,-1}})
+		if (InBounds(tx + d.x,tz + d.z)) cells.push_back({tx + d.x,tz + d.z});
 	return cells;
 }
 
@@ -1240,6 +1270,48 @@ bool Battlefield(const std::string& id)
 		id == "beacon" || id == "conduction" || id == "thermal" || id == "tempest";
 }
 
+const std::vector<Pairing>& Pairings()
+{
+	static const std::vector<Pairing> pairs = {
+		{"wildshot","ranger","shaper","Wildshot","An arrow that takes on the ground it flies over and changes the ground where it lands.",true},
+		{"rewind","cleric","chrono","Rewind","Put an ally back where their last turn began, and shield them from bad statuses.",true},
+		{"graymagic","mage","cleric","Gray Magic","Shadow magic that harms and heals at once, with strange, chaotic statuses.",false},
+		{"meteor","mage","chrono","Meteor","A falling rock that throws everyone apart.",false}};
+	return pairs;
+}
+
+bool Resonance(const std::string& id)
+{
+	return id == "wildshot" || id == "rewind";
+}
+
+const std::vector<Passive>& Passives()
+{
+	static const std::vector<Passive> all = {
+		{"steadfast","knight","Steadfast","+2 DEF and sure footing on ice"},
+		{"deepwell","mage","Deep Well","+8 MP and +1 magic"},
+		{"manaspring","mage","Mana Spring","Restore 3 MP at the end of every turn"},
+		{"dawnstep","cleric","Dawn Step","+1 movement and +1 magic defense"},
+		{"longsight","ranger","Long Sight","+1 range on every skill that already reaches 3 tiles or more"},
+		{"landstride","shaper","Land Stride","+1 movement and burning ground does no harm"},
+		{"quickening","chrono","Quickening","Skip your move or your action and your next turn comes sooner"}};
+	return all;
+}
+
+const Passive* FindPassive(const std::string& id)
+{
+	for (const Passive& p : Passives()) if (id == p.id) return &p;
+	return nullptr;
+}
+
+bool WearPassive(Unit& u, const std::string& id)
+{
+	if (!FindPassive(id) || !u.job.learned.count(id)) return false;
+	u.job.passive = u.job.passive == id ? "" : id;
+	ApplyJob(u);
+	return true;
+}
+
 bool Landshaping(const std::string& id)
 {
 	return id == "downpour" || id == "flashfreeze" || id == "gale" || id == "stonepillar" || id == "rockfall" || id == "landswrath";
@@ -1305,7 +1377,7 @@ std::string ElementFX(const std::string& id)
 const std::vector<TagName>& SkillTagNames()
 {
 	static const std::vector<TagName> names = {{TagDamage,"Damage"}, {TagHealing,"Healing"}, {TagUtility,"Utility"},
-		{TagFire,"Fire"}, {TagFrost,"Frost"}, {TagLightning,"Lightning"}, {TagTime,"Time"}};
+		{TagFire,"Fire"}, {TagFrost,"Frost"}, {TagLightning,"Lightning"}, {TagTime,"Time"}, {TagResonance,"Resonance"}};
 	return names;
 }
 int SkillTags(const std::string& id)
@@ -1317,13 +1389,14 @@ int SkillTags(const std::string& id)
 	int tags = strikes ? TagDamage : ab.kind == Kind::Heal ? TagHealing : TagUtility;
 	if (id == "radiance" || id == "hallow" || id == "trinity") tags |= TagHealing;
 	// These hurt or heal as well, but you mostly cast them to control the field.
-	for (const char* control : {"firewall","prison","rime","whiteout","staticarc","pinshot","gale","downpour","flashfreeze","gravwell","hex","purify"})
+	for (const char* control : {"firewall","prison","rime","whiteout","staticarc","pinshot","gale","downpour","flashfreeze","gravwell","hex","purify","wildshot","rewind"})
 		if (id == control) tags |= TagUtility;
 	const std::string element = ElementFX(id);
 	if (element == "fireball" || id == "bomb") tags |= TagFire;
 	if (element == "frost" || id == "flashfreeze" || id == "tempest") tags |= TagFrost;
 	if (element == "chain") tags |= TagLightning;
-	if (TimeMagic(id)) tags |= TagTime;
+	if (TimeMagic(id) || id == "rewind") tags |= TagTime;
+	if (Resonance(id)) tags |= TagResonance;
 	return tags;
 }
 
@@ -1331,7 +1404,7 @@ int Battle::SpellLv(const Unit& u, const std::string& id) const
 {
 	auto it = u.job.learned.find(id);
 	if (it != u.job.learned.end()) return it->second;
-	return !Mastery(id) && ElementFX(id) == id ? 1 : 0;
+	return !Mastery(id) && !Resonance(id) && ElementFX(id) == id ? 1 : 0;
 }
 
 // Both schools must be learned and both casters must still be on the board.
@@ -1406,14 +1479,14 @@ std::vector<TrainingRow> Training(const Battle& b,const Unit& u,int page)
 {
 	std::vector<TrainingRow> rows;
 	if (u.team!=Team::Player) return rows;
-	struct School { const char *key,*name,*perk,*title,*effect,*links[3]; };
+	struct School { const char *key,*name,*links[3]; };
 	const School schools[]={
-		{"knight","Knight","steadfast","Steadfast","+2 DEF and sure footing on ice",{"bulwark","aegis","onslaught"}},
-		{"mage","Black Mage","deepwell","Deep Well","+8 MP and +1 magic",{"steam","sleet","plasma"}},
-		{"cleric","White Mage","dawnstep","Dawn Step","+1 movement and +1 magic defense",{"grace","vigil","refuge"}},
-		{"ranger","Ranger",nullptr,nullptr,nullptr,{nullptr,nullptr,nullptr}},
-		{"shaper","Landshaper","landstride","Land Stride","+1 movement and burning ground does no harm",{nullptr,nullptr,nullptr}},
-		{"chrono","Time Mage",nullptr,nullptr,nullptr,{nullptr,nullptr,nullptr}}};
+		{"knight","Knight",{"bulwark","aegis","onslaught"}},
+		{"mage","Black Mage",{"steam","sleet","plasma"}},
+		{"cleric","White Mage",{"grace","vigil","refuge"}},
+		{"ranger","Ranger",{nullptr,nullptr,nullptr}},
+		{"shaper","Landshaper",{nullptr,nullptr,nullptr}},
+		{"chrono","Time Mage",{nullptr,nullptr,nullptr}}};
 	if (page==3 || page==4) rows.push_back({"","Unequip","Leave this slot open.","",true});
 	for (const auto& school:schools)
 	{
@@ -1425,12 +1498,17 @@ std::vector<TrainingRow> Training(const Battle& b,const Unit& u,int page)
 		if (page==3 && seconds && u.cls!=key) rows.push_back({school.key,std::string(school.name)+"   second class",
 			key=="chrono" ? "Adds Haste, Slow and Gravity Well. Select again to take it off." :
 			"Adds Downpour, Gale, Stone Pillar, Rockfall and Land's Wrath. Select again to take it off.",u.job.second==key?"Active":"Equip",true});
-		const bool known=school.perk && u.job.learned.count(school.perk)>0;
 		if (page==1 && !extra) rows.push_back({school.key,school.name,
 			"Standard kit   HP "+std::to_string(c.hp)+"   MP "+std::to_string(c.mp)+"   Attack "+std::to_string(c.pa)+"   Magic "+std::to_string(c.ma),
 			current?"Active":"Change",!current});
-		if ((school.perk && page==2 && current && !known) || (page==4 && known))
-			rows.push_back({school.perk,school.title,school.effect,known?(u.job.passive==school.perk?"Active":"Equip"):"20 JP   Passive",known || u.job.jp>=20});
+		for (const Passive& p : Passives())
+		{
+			if (key!=p.cls) continue;
+			const bool known=u.job.learned.count(p.id)>0;
+			const int cost=b.LearnCost(u,p.id);
+			if ((page==2 && cost) || (page==4 && known))
+				rows.push_back({p.id,p.name,p.effect,known?(u.job.passive==p.id?"Active":"Equip"):std::to_string(cost)+" JP   Passive",known || u.job.jp>=cost});
+		}
 		if (page==2 && current)
 		{
 			auto ids=c.spells;
@@ -1484,11 +1562,7 @@ bool Train(Battle& b,Unit& u,PartyGear& gear,int page,int row)
 			if (auto item=FindItem(slot); item && !Battle::CanEquip(u,*item)) { gear.bag.push_back(slot); slot.clear(); }
 	}
 	else if (page==2)
-	{
-		if (id!="steadfast" && id!="deepwell" && id!="dawnstep" && id!="landstride") return b.Learn(u,id);
-		u.job.jp-=20;
-		u.job.learned[id]=1;
-	}
+		return b.Learn(u,id);
 	else if (page==3 && Classes().count(id))
 	{
 		u.job.second=u.job.second==id ? "" : id;
@@ -1503,6 +1577,8 @@ bool Train(Battle& b,Unit& u,PartyGear& gear,int page,int row)
 
 int Battle::LearnCost(const Unit& u, const std::string& id) const
 {
+	if (const Passive* p = FindPassive(id))
+		return u.team == Team::Player && (u.cls == p->cls || u.job.second == p->cls) && !u.job.learned.count(id) ? PASSIVE_JP : 0;
 	if (Mastery(id))
 	{
 		const bool knight = id=="bulwark" || id=="aegis" || id=="onslaught";
@@ -1513,6 +1589,7 @@ int Battle::LearnCost(const Unit& u, const std::string& id) const
 	const int known = SpellLv(u, id);
 	if (known >= static_cast<int>(Abilities().at(id).levels.size())) return 0;
 	if (known > 0) return known == 1 ? 30 : 50;
+	if (Resonance(id)) return RESONANCE_JP;
 	if (FocusCost(id)==3) return 40;
 	if (Ultimate(id)) return 30;
 	if (Battlefield(id)) return id == "tempest" || id == "thermal" ? 40 : 20;
@@ -1523,7 +1600,7 @@ bool Battle::Learn(Unit& u, const std::string& id)
 {
 	const int cost = LearnCost(u, id);
 	if (!cost || u.job.jp < cost || !Prerequisite(u,id)) return false;
-	const int next = SpellLv(u, id) + 1;
+	const int next = FindPassive(id) ? 1 : SpellLv(u, id) + 1;
 	u.job.jp -= cost;
 	u.job.learned[id] = next;
 	return true;
@@ -1584,6 +1661,7 @@ Resolved Battle::AbFor(const Unit& u, const std::string& id, int rank) const
 			r.desc += fire ? "  Fire infused." : "  Ice infused.";
 		}
 	}
+	if (u.job.passive == "longsight" && r.range >= 3 && !r.leap) ++r.range;
 	return r;
 }
 
@@ -1783,8 +1861,10 @@ std::vector<int> Battle::Affected(const Resolved& ab, const Unit& caster, int tx
 		list.erase(std::remove_if(list.begin(),list.end(),[&](int i){
 			return (units[i].team==caster.team)!=(ab.kind==Kind::Heal || ab.kind==Kind::Buff);
 		}),list.end());
-	if (Landshaping(ab.id) || Archery(ab.id))
+	if (Landshaping(ab.id) || Archery(ab.id) || ab.id=="wildshot")
 		list.erase(std::remove_if(list.begin(),list.end(),[&](int i){return units[i].team==caster.team;}),list.end());
+	if (ab.id=="rewind")
+		list.erase(std::remove_if(list.begin(),list.end(),[&](int i){return units[i].team!=caster.team;}),list.end());
 	if (TimeMagic(ab.id))
 		list.erase(std::remove_if(list.begin(),list.end(),[&](int i){return (units[i].team==caster.team)!=(ab.id=="haste");}),list.end());
 	// Redirect only direct attacks. Area effects and chains keep their original footprint.
@@ -1806,12 +1886,18 @@ std::vector<int> Battle::Affected(const Resolved& ab, const Unit& caster, int tx
 bool Battle::ValidTarget(const Resolved& ab, const Unit& caster, int tx, int tz) const
 {
 	if (!ab.lv || !InBounds(tx,tz) || !ReadyFocus(caster,ab.id)) return false;
-	if (Archery(ab.id) || (ElementFX(ab.id)!=ab.id && (ab.id=="sunthread" || ab.id=="anchorfall" || ab.id=="stormdebt" || caster.cls=="knight" || caster.cls=="cleric")))
+	if (Archery(ab.id) || Resonance(ab.id) || (ElementFX(ab.id)!=ab.id && (ab.id=="sunthread" || ab.id=="anchorfall" || ab.id=="stormdebt" || caster.cls=="knight" || caster.cls=="cleric")))
 	{
 		const int distance=Manh(tx,tz,caster.x,caster.z);
 		if (distance<ab.minRange || distance>ab.range || (ab.line && tx!=caster.x && tz!=caster.z)) return false;
 	}
 	if ((ab.id=="guard" || ab.id=="bastion") && (tx!=caster.x || tz!=caster.z)) return false;
+	if (ab.id == "wildshot")
+	{
+		// It can be shot at a foe or into the ground, never at an ally.
+		if (const Unit* there = UnitAt(tx,tz)) return there->team != caster.team;
+		return CanHoldField(tx,tz) || (tiles[tz][tx].water && ArrowCharge(caster,tx,tz) == Field::Ice);
+	}
 	if (ab.id == "beacon") return CanHoldField(tx,tz) && !tiles[tz][tx].beacon;
 	if (ab.id == "stonepillar")
 		return CanHoldField(tx,tz) && !UnitAt(tx,tz) && !tiles[tz][tx].beacon && FieldAt(tx,tz) != Field::Holy;
@@ -1845,6 +1931,7 @@ Calc Battle::CalcHit(const Resolved& ab, const Unit& a, const Unit& t, int fromX
 {
 	Calc r;
 	if (ab.kind == Kind::Buff) { r.buff = true; return r; }
+	if (ab.id=="rewind") { r.heal=true; r.amount=std::max(0,t.lastTurn.hp-t.hp); return r; }
 	if (ab.id=="rebirth") { r.heal=true; r.amount=std::max(1,t.hpMax*(ab.lv+1)/5); return r; }
 	if (ab.kind == Kind::Heal || ((ab.id=="radiance" || ab.id=="trinity") && t.team==a.team)) { r.heal = true; r.amount = RoundI(a.ma * ab.power); return r; }
 	if (ab.kind == Kind::Mag)
@@ -1896,6 +1983,7 @@ bool Battle::ShouldCutIn(const Resolved& ab, const Unit& caster, int tx, int tz)
 
 bool Battle::ApplySlow(Unit& u, int turns, bool stack)
 {
+	if (u.st.warded) return false;
 	if (u.st.haste > 0) { u.st.haste = 0; return true; }
 	const int was = u.st.slow;
 	u.st.slow = std::max(was, stack && was > 0 ? std::max(turns, std::min(4, was + 1)) : turns);
@@ -1973,7 +2061,7 @@ std::vector<Hit> Battle::Resolve(const Resolved& ab, const Unit& caster, int tx,
 		// Label the top 5% of existing damage rolls. No bonus damage or extra RNG.
 		h.critical = aff.size() == 1 && !h.miss && !c.buff && !c.heal &&
 			units[h.unit].team != caster.team && roll >= 1.072f;
-		if (ab.id=="rebirth") h.amount=c.amount;
+		if (ab.id=="rebirth" || ab.id=="rewind") h.amount=c.amount;
 		hits.push_back(h);
 	}
 	return hits;
@@ -1984,10 +2072,12 @@ ActionResult Battle::Perform(Unit& caster, const Resolved& ab, int tx, int tz)
 	ActionResult res;
 	if (!ab.lv || ab.lv > SpellLv(caster, ab.id) || ab.mp > caster.mp) return res;
 	if (!caster.alive || caster.st.paralyzed || !ReadyFocus(caster,ab.id)) return res;
-	if ((Archery(ab.id) || ElementFX(ab.id)!=ab.id || Battlefield(ab.id) || Ultimate(ab.id) || TimeMagic(ab.id) || ab.id=="guard" || ab.id=="stonepillar" || ab.leap) && !ValidTarget(ab,caster,tx,tz)) return res;
+	if ((Archery(ab.id) || ElementFX(ab.id)!=ab.id || Battlefield(ab.id) || Ultimate(ab.id) || TimeMagic(ab.id) || Resonance(ab.id) || ab.id=="guard" || ab.id=="stonepillar" || ab.leap) && !ValidTarget(ab,caster,tx,tz)) return res;
 	FaceToward(caster, tx, tz);
 	res.hits = Resolve(ab, caster, tx, tz);
 	const bool paints = CanCastOnGround(ab, caster, tx, tz);
+	const bool arrow = ab.id == "wildshot";
+	const Field charge = arrow ? ArrowCharge(caster,tx,tz) : Field::None; // read before anything changes the ground
 	if (ab.id == "icewall")
 	{
 		for (const Step& s : AoeTiles(ab,tx,tz))
@@ -2013,7 +2103,7 @@ ActionResult Battle::Perform(Unit& caster, const Resolved& ab, int tx, int tz)
 		t.beaconRank = ab.lv;
 		t.boltPower = caster.ma * (3+ab.lv) / 2;
 	}
-	else if (res.hits.empty() && !ab.leap && !paints &&
+	else if (res.hits.empty() && !ab.leap && !paints && !arrow &&
 		!((ab.id=="fireball" || ab.id=="frost") && FieldAt(tx,tz)==Field::Holy && tiles[tz][tx].fieldTeam==caster.team)) return res;
 	caster.mp -= ab.mp;
 	const auto& id=ab.id;
@@ -2121,6 +2211,21 @@ ActionResult Battle::Perform(Unit& caster, const Resolved& ab, int tx, int tz)
 		{
 			if (id=="rebirth") { u.alive=true; u.ct=0; u.st=Status{}; }
 			if (u.team==caster.team && (u.hp<u.hpMax || u.st.burn || u.st.prison || u.st.slow || u.st.numb || u.st.paralyzed || u.st.broken)) earned=true;
+			if (id=="rewind")
+			{
+				earned = true;
+				u.st.Cleanse();
+				u.st.warded = 2;
+				const Moment then = u.lastTurn;
+				const Tile* spot = then.hp > 0 ? TileAt(then.x,then.z) : nullptr;
+				// Someone or something may be standing there by now. Then only the HP goes back.
+				if (spot && !spot->blocked && !UnitAt(then.x,then.z))
+				{
+					res.shoves.push_back({u.id,{u.x,u.z},{{then.x,then.z}}});
+					u.x = then.x;
+					u.z = then.z;
+				}
+			}
 			if (id=="sunthread")
 			{
 				u.st.barrier=std::max(u.st.barrier,(u.st.burn || fireReaction) ? 8 : 4);
@@ -2204,12 +2309,43 @@ ActionResult Battle::Perform(Unit& caster, const Resolved& ab, int tx, int tz)
 			ApplySlow(u,ab.slow);
 			res.slowed.push_back(u.id);
 		}
+		if (arrow)
+		{
+			if (charge == Field::Fire)
+			{
+				u.st.burn = std::max(u.st.burn,2);
+				u.st.burnDmg = std::max(u.st.burnDmg,std::max(2,RoundI(std::max(caster.ma,caster.pa) * .3f)));
+				res.burned.push_back(u.id);
+			}
+			else if (charge == Field::Ice) { ApplySlow(u,2); res.slowed.push_back(u.id); }
+			else if (charge == Field::None) u.st.broken = std::max(u.st.broken,2);
+		}
 		if (ElementFX(id)=="chain") (Shock(u) ? res.paralyzed : res.numbed).push_back(u.id);
 	}
 	if (id=="gravwell")
 	{
 		res.shoves = PullToward(tx,tz,ab.aoe,ab.lv>=2 ? 2 : 1,caster.team);
 		for (const Shove& shove : res.shoves) res.pushed.push_back(shove.unit);
+	}
+	if (arrow)
+	{
+		if (charge == Field::Fire || charge == Field::Wet)
+		{
+			// The blast or the wave throws the target one tile, the way every fire hit does.
+			Resolved gust = ab;
+			gust.id = "bomb";
+			std::vector<int> struck;
+			for (const Hit& h : res.hits) if (!h.miss && units[h.unit].alive) struck.push_back(h.unit);
+			res.shoves = Push(gust,caster,tx,tz,struck);
+			for (const Shove& s : res.shoves) res.pushed.push_back(s.unit);
+		}
+		for (const Step& s : ArrowBurst(tx,tz))
+		{
+			if (charge == Field::None) { if (CanHoldField(s.x,s.z)) tiles[s.z][s.x].rubble = 8; continue; }
+			FieldChange change;
+			const int turns = charge == Field::Fire ? FIRE_TURNS : charge == Field::Ice ? ICE_TURNS : WET_TURNS;
+			if (Paint(s.x,s.z,charge,turns,charge == Field::Fire ? std::max(2,RoundI(caster.pa * .25f)) : 0,caster.team,&change)) res.fields.push_back(change);
+		}
 	}
 	if (id=="split" || id=="earthbreaker" || id=="shockwave")
 	{
@@ -2299,7 +2435,7 @@ ActionResult Battle::Perform(Unit& caster, const Resolved& ab, int tx, int tz)
 	if (ab.leap) FaceNearestFoe(caster);
 	// A landed action awards one share of experience and JP regardless of target count.
 	const bool connected = std::any_of(res.hits.begin(), res.hits.end(), [](const Hit& hit) { return !hit.miss; });
-	const bool placedTerrain = id == "icewall" || id == "beacon" || id == "stonepillar" ||
+	const bool placedTerrain = id == "icewall" || id == "beacon" || id == "stonepillar" || arrow ||
 		((Battlefield(id) || ElementFX(id) != id) && !res.fields.empty());
 	if (caster.team == Team::Player && (connected || placedTerrain))
 	{
@@ -2335,6 +2471,14 @@ ActionResult Battle::Perform(Unit& caster, const Resolved& ab, int tx, int tz)
 			res.mpReturned = std::max(0,std::min({2, ab.mp, caster.mpMax - caster.mp}));
 			caster.mp += res.mpReturned;
 		}
+	}
+	// Nothing harmful sticks to a warded unit, whatever the skill tried.
+	for (Unit& u : units)
+	{
+		if (!u.st.warded) continue;
+		u.st.Cleanse();
+		for (std::vector<int>* list : {&res.burned,&res.slowed,&res.numbed,&res.paralyzed})
+			list->erase(std::remove(list->begin(),list->end(),u.id),list->end());
 	}
 	return res;
 }
@@ -2383,7 +2527,7 @@ std::vector<int> Battle::PredictOrder(int activeIdx, int n) const
 	return out;
 }
 
-void Battle::BeginTurn(Unit& u) { u.st.cover=0; u.st.wardTarget=-1; u.st.sentinel=0; u.mp = std::min(u.mpMax, u.mp + 3); }
+void Battle::BeginTurn(Unit& u) { u.lastTurn={u.x,u.z,u.hp}; u.st.cover=0; u.st.wardTarget=-1; u.st.sentinel=0; u.mp = std::min(u.mpMax, u.mp + 3); }
 
 TickResult Battle::TickStatus(Unit& u)
 {
@@ -2412,7 +2556,7 @@ TickResult Battle::TickStatus(Unit& u)
 		r.fireDamage = u.st.protect > 0 ? std::max(1, RoundI(ground.fieldPower * .6f)) : ground.fieldPower;
 		u.hp = std::max(0, u.hp - r.fireDamage);
 	}
-	for (int* timer : {&u.st.shell,&u.st.broken,&u.st.iron,&u.st.charged}) if (*timer>0) --*timer;
+	for (int* timer : {&u.st.shell,&u.st.broken,&u.st.iron,&u.st.charged,&u.st.warded}) if (*timer>0) --*timer;
 	if (u.st.slow > 0) --u.st.slow;
 	if (u.st.haste > 0) --u.st.haste;
 	if (u.st.protect > 0) --u.st.protect;
@@ -2425,6 +2569,8 @@ std::vector<Hit> Battle::EndTurn(Unit& u, bool moved, bool acted)
 	if (u.alive) FaceNearestFoe(u);
 	u.ct -= (moved && acted) ? 100.f : (moved || acted) ? 80.f : 60.f;
 	u.ct = std::min(u.ct, 60.f);
+	if (u.job.passive == "quickening" && !(moved && acted)) u.ct += QUICK_CT;
+	if (u.job.passive == "manaspring" && u.alive) u.mp = std::min(u.mpMax, u.mp + SPRING_MP);
 	AgeFields(u.id);
 	if (u.st.prison) --u.st.prison;
 	if (u.st.numb) --u.st.numb;

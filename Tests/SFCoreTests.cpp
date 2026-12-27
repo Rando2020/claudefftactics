@@ -232,6 +232,91 @@ static Battle FlatBoard()
 	return b;
 }
 
+static void TestResonance()
+{
+	// The pair opens the skill, and it has to be bought.
+	{
+		Battle b = Battle::FromStage(Stages()[0], 5);
+		Unit& rowan = U(b,"Rowan");
+		EXPECT(std::count(rowan.spells.begin(),rowan.spells.end(),"wildshot") == 1 && b.SpellLv(rowan,"wildshot") == 0, "Rowan's pair offers Wildshot, not learned");
+		rowan.job.jp = RESONANCE_JP - 1;
+		EXPECT(!b.Learn(rowan,"wildshot"), "too little JP");
+		rowan.job.jp = RESONANCE_JP;
+		EXPECT(b.Learn(rowan,"wildshot") && !rowan.job.jp && b.SpellLv(rowan,"wildshot") == 1 && !b.LearnCost(rowan,"wildshot"), "bought once");
+		Unit& lys = U(b,"Lys");
+		PartyGear bag;
+		EXPECT(!std::count(lys.spells.begin(),lys.spells.end(),"rewind"), "no Time Mage, no Rewind");
+		const auto rows = Training(b,lys,3);
+		for (size_t i = 0; i < rows.size(); ++i) if (rows[i].id == "chrono") Train(b,lys,bag,3,static_cast<int>(i));
+		EXPECT(std::count(lys.spells.begin(),lys.spells.end(),"rewind") == 1, "White Mage with Time Mage offers Rewind");
+		Unit orin = lys;
+		orin.cls = "chrono";
+		EXPECT(Pairings()[1].Open("chrono","cleric") && !Pairings()[1].Open("chrono","shaper"), "either way round");
+	}
+	// Wildshot takes on the last ground it crosses.
+	for (Field ground : {Field::None,Field::Fire,Field::Ice,Field::Wet})
+	{
+		Battle b = FlatBoard();
+		Unit& archer = U(b,"Seren");
+		Unit& foe = U(b,"Snik");
+		archer.job.learned["wildshot"] = 1;
+		Put(archer,1,5); Put(foe,5,5);
+		archer.mp = archer.mpMax = 100; foe.hp = foe.hpMax = 500;
+		if (ground != Field::None) b.Paint(3,5,ground,9,3,archer.team);
+		Resolved shot = b.AbFor(archer,"wildshot");
+		shot.hitMin = 100;
+		EXPECT(b.ArrowCharge(archer,5,5) == ground, "charge read from the flight path");
+		const ActionResult r = b.Perform(archer,shot,5,5);
+		EXPECT(r.hits.size() == 1 && r.hits[0].amount > 0 && foe.hp < 500, "the arrow hits");
+		const bool thrown = ground == Field::Fire || ground == Field::Wet;
+		EXPECT(foe.x == (thrown ? 6 : 5) && r.shoves.size() == (thrown ? 1u : 0u), "fire and water throw the target one tile");
+		EXPECT((foe.st.burn > 0) == (ground == Field::Fire) && (foe.st.slow > 0) == (ground == Field::Ice) && (foe.st.broken > 0) == (ground == Field::None), "each charge leaves its own mark");
+		if (ground == Field::None) EXPECT(b.tiles[5][5].rubble > 0 && b.tiles[4][5].rubble > 0, "plain earth leaves rubble");
+		else EXPECT(b.FieldAt(5,5) == ground && b.FieldAt(5,4) == ground, "the landing changes the ground");
+	}
+	{
+		Battle b = FlatBoard();
+		Unit& archer = U(b,"Seren");
+		Unit& ally = U(b,"Lys");
+		archer.job.learned["wildshot"] = 1;
+		Put(archer,1,5); Put(ally,5,5);
+		const Resolved shot = b.AbFor(archer,"wildshot");
+		EXPECT(!b.ValidTarget(shot,archer,5,5) && b.ValidTarget(shot,archer,4,5) && !b.ValidTarget(shot,archer,2,5), "not at an ally, the ground is fine, not too close");
+		const int mp = archer.mp;
+		const ActionResult r = b.Perform(archer,shot,4,5);
+		EXPECT(r.hits.empty() && archer.mp == mp - shot.mp && b.tiles[5][4].rubble > 0, "a shot into the ground still changes it");
+	}
+	// Rewind: place, HP, a clean slate, and a ward that runs out.
+	{
+		Battle b = FlatBoard();
+		Unit& lys = U(b,"Lys");
+		Unit& seren = U(b,"Seren");
+		Unit& foe = U(b,"Snik");
+		lys.job.learned["rewind"] = 1;
+		lys.mp = lys.mpMax = 100;
+		Put(lys,4,4); Put(seren,2,2); Put(foe,10,10);
+		seren.hp = 20;
+		b.BeginTurn(seren);
+		Put(seren,5,5);
+		seren.hp = 6;
+		seren.st.burn = 2; seren.st.burnDmg = 3; seren.st.slow = 2; seren.st.paralyzed = 1;
+		const Resolved spell = b.AbFor(lys,"rewind");
+		EXPECT(!b.ValidTarget(spell,lys,4,4) && !b.ValidTarget(spell,lys,5,4), "an ally other than the caster");
+		const ActionResult r = b.Perform(lys,spell,5,5);
+		EXPECT(r.hits.size() == 1 && r.hits[0].amount == 14 && seren.hp == 20, "HP goes back");
+		EXPECT(seren.x == 2 && seren.z == 2 && r.shoves.size() == 1, "place goes back");
+		EXPECT(!seren.st.burn && !seren.st.slow && !seren.st.paralyzed && seren.st.warded == 2, "statuses cleared, ward up");
+		EXPECT(!Battle::ApplySlow(seren,2) && !b.Shock(seren) && !seren.st.slow && !seren.st.numb, "the ward blocks new ones");
+		b.TickStatus(seren); b.TickStatus(seren);
+		EXPECT(!seren.st.warded && Battle::ApplySlow(seren,2), "it wears off after two turns");
+		// Healthier than before, and someone on the old tile: nothing is taken away.
+		seren.hp = 25;
+		Put(seren,5,5); Put(foe,2,2);
+		b.Perform(lys,b.AbFor(lys,"rewind"),5,5);
+		EXPECT(seren.hp == 25 && seren.x == 5 && seren.z == 5 && !seren.st.slow, "never lowers HP, stays put when the tile is taken");
+	}
+}
+
 static bool Has(const std::vector<Step>& v, int x, int z)
 {
 	for (const Step& s : v) if (s.x == x && s.z == z) return true;
@@ -1385,6 +1470,35 @@ static void TestCutIn()
 	EXPECT(cues > 0 && cues < 50,"crit cues are rare");
 }
 
+static void TestPassives()
+{
+	Battle b = FlatBoard();
+	Unit& u = U(b,"Seren");
+	u.job.jp = 60;
+	EXPECT(!b.Learn(u,"longsight") && b.Learn(u,"manaspring") && u.job.jp == 40 && !b.LearnCost(u,"manaspring"), "only your own classes teach a passive, once");
+	u.job.second = "chrono";
+	EXPECT(b.Learn(u,"quickening"), "a second class teaches its passive too");
+	EXPECT(!WearPassive(u,"steadfast") && WearPassive(u,"manaspring") && u.job.passive == "manaspring", "only a learned one goes on");
+	u.mp = 5;
+	b.EndTurn(u,true,true);
+	EXPECT(u.mp == 5 + SPRING_MP, "MP back at the end of the turn");
+	u.mp = u.mpMax - 1;
+	b.EndTurn(u,true,true);
+	EXPECT(u.mp == u.mpMax, "never above the maximum");
+	EXPECT(WearPassive(u,"manaspring") && u.job.passive.empty(), "again takes it off");
+	auto after = [&](const char* worn, bool moved, bool acted) {
+		u.job.passive = worn;
+		u.ct = 100;
+		b.EndTurn(u,moved,acted);
+		return u.ct;
+	};
+	EXPECT(after("quickening",true,false) == after("",true,false) + QUICK_CT && after("quickening",true,true) == after("",true,true), "quicker only after a short turn");
+	u.job.passive.clear();
+	const int bolt = b.AbFor(u,"fireball").range, swing = b.AbFor(u,"attack").range;
+	u.job.passive = "longsight";
+	EXPECT(b.AbFor(u,"fireball").range == bolt + 1 && b.AbFor(u,"attack").range == swing, "reach for spells, not for a staff");
+}
+
 static void TestTraining()
 {
 	Battle b=Battle::FromStage(Stages()[0],42);
@@ -1512,6 +1626,7 @@ static void TestRankCoverage()
 		if (u.cls=="goblin" || u.cls=="brute") continue;
 		for (const auto& id : u.spells)
 		{
+			if (Resonance(id)) continue; // one rank for now, by design
 			const auto& levels=Abilities().at(id).levels;
 			EXPECT(levels.size()==3,"each class skill has three ranks");
 			const auto* style=StyleFor(id,u.cls);
@@ -2157,6 +2272,8 @@ int main()
 	TestElementVariants();
 	TestRiverArt();
 	TestTileKit();
+	TestResonance();
+	TestPassives();
 	TestSkillTags();
 	TestMap();
 	TestMovement();

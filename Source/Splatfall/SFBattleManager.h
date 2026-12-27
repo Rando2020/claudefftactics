@@ -296,13 +296,15 @@ public:
 		std::string Id;
 		int32 Rank = 1, Cost = 0;
 		bool Owned = false;
+		bool Secret = false; // Resonance: the pair isn't worn, or the skill isn't made yet. No picture or numbers.
+		bool Passive = false, Worn = false; // no spell behind it; Buy on an owned one puts it on or takes it off
 		FString Title, Requirement, Description;
 		sf::Resolved Ability;
 	};
 	struct FStudy
 	{
 		enum { Tab = 100, Prev = 200, Next, Buy, Accept, Cycle, Filter = 300, Rank = 400 };
-		// 0 every spell, 3 mastery links, 4 ultimates. 1 and 2 stay empty, for upgrade trees and Resonance.
+		// 0 every spell, 3 mastery links, 2 Resonance, 4 ultimates, 1 passives.
 		TArray<FLesson> Pages[5];
 		int32 Page = 0, Pick = 0, First = 0; // Pick is a lesson; First is the first row on screen
 		int32 Tag = 0; // sf::SkillTag the spell list is filtered by, 0 for all

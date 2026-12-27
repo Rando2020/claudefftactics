@@ -2513,6 +2513,27 @@ void ASFBattleManager::UpdateTargetHint()
 		Trial.Perform(Trial.units[Active], Targeting, HoverX, HoverZ);
 		TurnForecast = Trial.PredictOrder(Active, 9);
 	}
+	if (Targeting.id == "wildshot")
+	{
+		const bool bAim = Battle.ValidTarget(Targeting,U,HoverX,HoverZ);
+		const sf::Field Charge = Battle.ArrowCharge(U,HoverX,HoverZ);
+		if (bAim) for (const sf::Step& Cell : Battle.ArrowBurst(HoverX,HoverZ)) AoeSet.Add(sf::Battle::Key(Cell.x,Cell.z));
+		if (Aff.empty()) Line = ToF(Targeting.name) + (bAim ? TEXT(" ->  the ground") : TEXT(" ->  can't land there"));
+		if (bAim) Line += Charge == sf::Field::Fire ? TEXT("  carries fire: burns and pushes") : Charge == sf::Field::Ice ? TEXT("  carries ice: slows and freezes")
+			: Charge == sf::Field::Wet ? TEXT("  carries water: pushes and soaks") : TEXT("  carries earth: breaks armor, leaves rubble");
+	}
+	if (Targeting.id == "rewind" && !Aff.empty())
+	{
+		const sf::Unit& Ally = Battle.units[Aff.front()];
+		const sf::Moment& Then = Ally.lastTurn;
+		if (Then.hp > 0 && (Then.x != Ally.x || Then.z != Ally.z))
+		{
+			const bool bFree = !Battle.tiles[Then.z][Then.x].blocked && !Battle.UnitAt(Then.x,Then.z);
+			if (bFree) AoeSet.Add(sf::Battle::Key(Then.x,Then.z));
+			Line += bFree ? TEXT("  goes back") : TEXT("  stays, the old tile is taken");
+		}
+		Line += TEXT("  clears and blocks bad statuses");
+	}
 	if (Targeting.id == "gravwell" && !Aff.empty())
 	{
 		// Cast it on a copy of the board to show where each foe ends up.
@@ -2688,6 +2709,10 @@ void ASFBattleManager::ExecuteAttack(int32 CasterIdx, const sf::Resolved& Ab, in
 	if (Ab.id == "haste") Fx.Id = TEXT("guard");
 	if (Ab.id == "slow") Fx.Id = TEXT("hex");
 	if (bWell) Fx.Id = TEXT("voidbolt");
+	// Resonance borrows the pinning arrow, which strikes the ground, and the ward.
+	const bool bArrow = Ab.id == "wildshot";
+	if (bArrow) Fx.Id = TEXT("pinshot");
+	if (Ab.id == "rewind") Fx.Id = TEXT("guard");
 	if (Fx.WhiteMagic() || sf::Battlefield(Ab.id) || sf::Ultimate(Ab.id)) Fx.Art = ToF(Ab.id);
 	Fx.Lv = Ab.lv; // Ultimates use their learned rank for the seal, cast and impact too.
 	Fx.Aoe = Ab.aoe;
@@ -2808,6 +2833,16 @@ void ASFBattleManager::ExecuteAttack(int32 CasterIdx, const sf::Resolved& Ab, in
 		Fh.bMiss = H.miss;
 		Fx.Hits.Add(Fh);
 	}
+	if (bArrow && Fx.Hits.IsEmpty())
+	{
+		// Shot into the ground: give the arrow somewhere to land. Its index matches no real hit.
+		FSFFxHit Ground;
+		Ground.Feet = Fx.Target;
+		Ground.H = .2f;
+		Ground.Tx = Tx;
+		Ground.Tz = Tz;
+		Fx.Hits.Add(Ground);
+	}
 	if (bWell && !Fx.Hits.IsEmpty())
 	{
 		// The well opens over the chosen tile, not on the first foe it catches.
@@ -2880,7 +2915,13 @@ void ASFBattleManager::ExecuteAttack(int32 CasterIdx, const sf::Resolved& Ab, in
 		}
 		if (H.miss) { UnitActors[H.unit]->Dodge(); AddFloater(H.unit, TEXT("MISS"), MissColor); Sfx(TEXT("miss"), .8f); }
 		else if (H.buff) { AddFloater(H.unit, BuffLabel, BuffColor); Sfx(TEXT("buff")); }
-		else if (H.heal) { AddFloater(H.unit, FString::Printf(TEXT("+%d"), H.amount), HealColor); Sfx(TEXT("heal")); }
+		else if (H.heal)
+		{
+			AddFloater(H.unit, H.amount > 0 ? FString::Printf(TEXT("+%d"), H.amount) : BuffLabel, HealColor);
+			Sfx(TEXT("heal"));
+			for (const sf::Shove& Back : Shoves) // Rewind walks them back to where they were
+				if (Back.unit == H.unit) UnitActors[H.unit]->PlayPath(PathWorld(Back.path), TArray<bool>{true});
+		}
 		else
 		{
 			AddFloater(H.unit, FString::FromInt(H.amount), DmgColor, H.critical ? FString(TEXT("CRITICAL")) : H.dir == "front" || H.dir.empty() ? FString() : ToF(H.dir).ToUpper());
@@ -3017,7 +3058,9 @@ void ASFBattleManager::FinishTurn()
 				SpellFX.Play(Strike, [](int32){});
 				if (Audio) Audio->SpellImpact(TEXT("beacon"),TEXT("mage"),Strike.Lv);
 			}
+	const int32 ManaBefore = U.mp;
 	const auto Bolts = Battle.EndTurn(U, bMoved, bActed);
+	if (U.alive && U.mp > ManaBefore) AddFloater(Active, FString::Printf(TEXT("+%d MP"), U.mp - ManaBefore), HealColor);
 	for (const auto& Bolt : Bolts)
 	{
 		const auto& Victim = Battle.units[Bolt.unit];

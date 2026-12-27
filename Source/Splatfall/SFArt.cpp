@@ -133,10 +133,14 @@ UTexture2D* AbilityIcon(const FString& Id, int32 Rank)
 	if (UTexture2D* Own = Icon(Id)) return Own;
 	if (Id==TEXT("pinshot") || Id==TEXT("arrowrain") || Id==TEXT("hawkeye") || Id==TEXT("windpiercer"))
 		return ArcheryBadge(Id);
-	// Landshaper and Time Mage skills wear a related painting until they have their own: drop in Icons/<ability id>.png.
+	// Landshaper, Time Mage and Resonance skills wear a related painting until they have their own: drop in Icons/<ability id>.png.
 	static const TMap<FString, FString> StandIns = {{TEXT("downpour"), TEXT("conduction")}, {TEXT("flashfreeze"), TEXT("whiteout")},
 		{TEXT("gale"), TEXT("tempest")}, {TEXT("rockfall"), TEXT("slam")}, {TEXT("stonepillar"), TEXT("split")}, {TEXT("landswrath"), TEXT("thermal")},
-		{TEXT("haste"), TEXT("item_hourglass")}, {TEXT("slow"), TEXT("hex")}, {TEXT("gravwell"), TEXT("voidbolt")}};
+		{TEXT("haste"), TEXT("item_hourglass")}, {TEXT("slow"), TEXT("hex")}, {TEXT("gravwell"), TEXT("voidbolt")},
+		{TEXT("wildshot"), TEXT("shockwave")}, {TEXT("rewind"), TEXT("item_hourglass")},
+		// Passives
+		{TEXT("steadfast"), TEXT("iron")}, {TEXT("deepwell"), TEXT("celestial")}, {TEXT("manaspring"), TEXT("mend")}, {TEXT("dawnstep"), TEXT("daybreak")},
+		{TEXT("longsight"), TEXT("revelation")}, {TEXT("landstride"), TEXT("rush")}, {TEXT("quickening"), TEXT("item_hourglass")}};
 	if (const FString* Other = StandIns.Find(Id)) return Icon(*Other);
 	const FString Family = ToStr(sf::ElementFX(TCHAR_TO_UTF8(*Id)));
 	return Family == Id ? nullptr : Icon(Family);

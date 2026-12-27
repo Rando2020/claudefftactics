@@ -33,6 +33,8 @@ struct Scene
 		case 84: return {9,62};  // Slow
 		case 85: return {43,20}; // Gravity Well
 		case 86: return {41,37}; // Stone Pillar
+		case 87: return {38,14}; // Wildshot
+		case 88: return {58,66}; // Rewind
 		default: return {index,-1};
 		}
 	}
@@ -55,7 +57,8 @@ struct Scene
 			{"judgment",71},{"haven",72},{"trinity",73},
 			{"anchorfall",75},{"stormdebt",76},{"sunthread",77},{"downpour",78},
 			{"flashfreeze",79},{"gale",80},{"rockfall",81},{"landswrath",82},
-			{"haste",83},{"slow",84},{"gravwell",85},{"stonepillar",86}
+			{"haste",83},{"slow",84},{"gravwell",85},{"stonepillar",86},
+			{"wildshot",87},{"rewind",88}
 		};
 		const auto found=cells.find(id);
 		if (found==cells.end()) return -1;
@@ -114,6 +117,8 @@ struct Scene
 			if (id=="thermal") { target.st.prison=1; field(tx,tz,sf::Field::Ice); }
 			if (id=="judgment" || id=="revelation" || id=="prismatic" || (id=="runeblade" && rank==3)) target.st.protect=2;
 			if (id=="bash") target.st.charged=1;
+			if (id=="wildshot") field(tx-1,tz,sf::Field::Fire);
+			if (id=="rewind") { target.lastTurn={tx,tz+2,260}; target.st.slow=2; }
 		}
 		if (spell.chain)
 		{

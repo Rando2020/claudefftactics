@@ -30,6 +30,8 @@ inline const SpellStyle* StyleFor(const std::string& id, const std::string& job)
 		{"landswrath", "terrain", "quake", "#d79548", "#fff3ad", 3, 11},
 		{"haste", "buff", "whoosh", "#e8b04a", "#fff0c0", 7, 11},
 		{"slow", "void", "shield", "#7f8fb5", "#e8b04a", 8, 11},
+		{"wildshot", "whoosh", "terrain", "#d9b45a", "#c8ffd2", 4, 12},
+		{"rewind", "buff", "holy", "#e8c86a", "#fff6d8", 7, 7},
 		{"gravwell", "void", "quake", "#5a4bb0", "#ffd27a", 7, 12},
 		{"downpour_hexer", "terrain", "void", "#40649e", "#b09dff", 4, 11},
 		{"flashfreeze_hexer", "ice", "hit_heavy", "#6cb2ec", "#c1b3ff", 6, 11},

@@ -74,9 +74,11 @@ struct Status
 	int regen = 0, regenAmt = 0; // turns left, heal per tick
 	int numb = 0;                // thunder: NUMB_MOVE less Move through the unit's next turn
 	int paralyzed = 0;           // thunder on wet ground: the next turn is lost
+	int warded = 0;              // Rewind: nothing harmful can take hold
 	int steady = 0;              // just came out of paralysis: can't be paralyzed again until after a free turn
 
 	void Unbind() { slow = prison = numb = paralyzed = 0; } // everything that holds a unit back
+	void Cleanse() { Unbind(); burn = burnDmg = broken = charged = 0; }
 };
 
 // One level of an ability. Fields left at -1 inherit the ability's base value.
@@ -152,6 +154,9 @@ struct JobProgress
 	std::map<std::string, int> learned;
 };
 
+// Where a unit stood and how it was doing when its last turn began. hp 0: it has not had a turn yet.
+struct Moment { int x = -1, z = -1, hp = 0; };
+
 struct Unit
 {
 	int id = 0;
@@ -171,6 +176,7 @@ struct Unit
 	std::string gear[SLOTS]; // item ids, empty = nothing worn
 	bool fireproof = false, sureFooted = false; // from equipment
 	JobProgress job;
+	Moment lastTurn;
 };
 
 struct Calc
@@ -308,12 +314,28 @@ int FocusCost(const std::string& id);
 bool Ultimate(const std::string& id);
 bool Mastery(const std::string& id);
 bool Battlefield(const std::string& id);
+// A skill that belongs to two classes worn together. Planned ones have a name and an idea but no rules yet.
+struct Pairing
+{
+	const char *id, *first, *second, *name, *idea;
+	bool built;
+	bool Open(const std::string& cls, const std::string& other) const { return (cls == first && other == second) || (cls == second && other == first); }
+};
+const std::vector<Pairing>& Pairings();
+bool Resonance(const std::string& id);
+constexpr int RESONANCE_JP = 40;
+// Always on while worn. Learned through its own class, then worn on any class, one at a time.
+struct Passive { const char *id, *cls, *name, *effect; };
+const std::vector<Passive>& Passives();
+const Passive* FindPassive(const std::string& id);
+bool WearPassive(Unit& u, const std::string& id); // puts a learned one on, or takes it off
+constexpr int PASSIVE_JP = 20, SPRING_MP = 3, QUICK_CT = 10;
 bool Landshaping(const std::string& id); // the Landshaper's skills: they work the ground and spare allies
 bool TimeMagic(const std::string& id);   // the Time Mage's spells: turn order and gravity
 std::string SecondKit(const std::string& id); // the second class a skill belongs to, or empty
 std::string ElementFX(const std::string& id);
 // What a skill is for, so a long list can be filtered. A skill can carry several tags.
-enum SkillTag { TagDamage = 1, TagHealing = 2, TagUtility = 4, TagFire = 8, TagFrost = 16, TagLightning = 32, TagTime = 64 };
+enum SkillTag { TagDamage = 1, TagHealing = 2, TagUtility = 4, TagFire = 8, TagFrost = 16, TagLightning = 32, TagTime = 64, TagResonance = 128 };
 struct TagName { int tag; const char* name; };
 const std::vector<TagName>& SkillTagNames(); // in the order the menus show them
 int SkillTags(const std::string& id);
@@ -376,6 +398,9 @@ public:
 	std::vector<Step> FieldFootprint(const Resolved& ab, const Unit& caster, int tx, int tz) const;
 	// Every tile a cast leaves painted. Freezing one tile of a puddle freezes all the wet ground joined to it.
 	std::vector<Step> PaintFootprint(const Resolved& ab, const Unit& caster, int tx, int tz) const;
+	// Wildshot: the last fire, ice or water the arrow flies over. None: it carries plain earth.
+	Field ArrowCharge(const Unit& caster, int tx, int tz) const;
+	std::vector<Step> ArrowBurst(int tx, int tz) const; // the tiles its landing changes
 	// Tiles a Gale would set alight: each fire on its line spreads downwind, one tile per rank.
 	std::vector<Step> FannedTiles(const Resolved& ab, const Unit& caster, int tx, int tz) const;
 	Field PaintKind(const Resolved& ab) const;
