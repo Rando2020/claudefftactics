@@ -18,3 +18,7 @@
 
 # Rigged character meshes, read by the game at runtime
 *.pup binary
+# Stand-in Time Mage art, small enough to keep as plain files
+RawAssets/Figures/chrono.png -filter -diff -merge -text
+RawAssets/Portraits_full/Orin.png -filter -diff -merge -text
+RawAssets/Puppets/chrono.png -filter -diff -merge -text

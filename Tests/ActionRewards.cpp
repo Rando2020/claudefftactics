@@ -35,7 +35,7 @@ int main() {
     m.hp-=5;
     auto heal=b.Perform(healer,b.AbFor(healer,"renewal"),m.x,m.z);
     assert(heal.jpEarned==10 && heal.expEarned==10);
-    for (int i : {0,1,2,6}) {
+    for (int i : {0,1,2,6,7}) {
         auto game=Battle::FromStage(Stages()[0],29);
         auto& hero=game.units[i];
         const int hp=hero.hpMax,mp=hero.mpMax,pa=hero.pa,ma=hero.ma;
@@ -62,7 +62,7 @@ int main() {
         }
         assert(seen);
     }
-    std::cout<<"Four heroes passed two level-ups, rollover and stat carryover.\n";
+    std::cout<<"Five heroes passed two level-ups, rollover and stat carryover.\n";
     std::cout << hits << " strikes, " << misses << " misses. Carryover, enemy turns, empty ground, area and healing passed.\n";
 }
 

@@ -699,7 +699,7 @@ static void TestStages()
 			EXPECT(!b.Reachable(u).empty(), "every unit can move at the start");
 			(u.team == Team::Player ? players : enemies)++;
 		}
-		EXPECT(players == 4 && enemies >= 3, "a full party against a band");
+		EXPECT(players == 5 && enemies >= 3, "a full party against a band");
 		for (int z = 0; z < D; ++z)
 			for (int x = 0; x < W; ++x)
 			{
@@ -966,7 +966,7 @@ static void TestEquipment()
 	Battle c = Battle::FromStage(st[0], 6);
 	Battle::Equip(U(c, "Aldric"), 0, "lionheart");
 	c.CollectGear(g);
-	EXPECT(g.worn.size() == 4 && g.worn.count("Rowan") && !g.worn.count("Morg"), "only the party's gear is kept");
+	EXPECT(g.worn.size() == 5 && g.worn.count("Orin") && !g.worn.count("Morg"), "only the party's gear is kept");
 	Battle n = Battle::FromStage(st[1], 6, nullptr, &g);
 	EXPECT(U(n, "Aldric").gear[0] == "lionheart" && U(n, "Aldric").hp == U(n, "Aldric").hpMax, "Lionheart comes along, at full HP");
 	for (const Stage& sg : st) for (const std::string& id : sg.loot) EXPECT(FindItem(id), "loot exists");
@@ -1599,17 +1599,52 @@ static void TestPull()
 
 static void TestTimeMage()
 {
+	// time magic belongs to the Time Mage; the White Mage keeps none of it
 	{
-		Battle b = FlatBoard();
-		Unit& lys = U(b, "Lys");
-		EXPECT(lys.job.second == "chrono" && b.AbFor(lys, "haste").lv == 1 && b.AbFor(lys, "gravwell").lv == 1, "Lys sets out as a Time Mage too");
-		EXPECT(b.AbFor(lys, "renewal").lv == 1, "main class kept");
+		for (const Stage& stage : Stages())
+		{
+			const Battle b = Battle::FromStage(stage, 7);
+			int mages = 0;
+			for (const Unit& u : b.units)
+			{
+				int time = 0;
+				for (const std::string& id : u.spells) time += TimeMagic(id);
+				if (u.cls != "chrono") { EXPECT(time == 0 && u.job.second != "chrono", "nobody else sets out with time magic"); continue; }
+				++mages;
+				EXPECT(u.name == "Orin" && u.team == Team::Player && time == 3, "the Time Mage brings Haste, Slow and Gravity Well");
+				EXPECT(!b.tiles[u.z][u.x].blocked && b.UnitAt(u.x, u.z) == &u, "a free tile to stand on");
+				EXPECT(!b.Reachable(u).empty(), "and a way off it");
+			}
+			EXPECT(mages == 1, "one Time Mage in every chapter");
+		}
 		EXPECT(SecondKit("slow") == "chrono" && SecondKit("gale") == "shaper" && SecondKit("fireball").empty(), "each second kit knows its own skills");
+	}
+	// anyone can train as one, or borrow the kit; progress carries over
+	{
+		Battle b = Battle::FromStage(Stages()[0], 7);
+		PartyGear gear = StartingGear();
+		Unit& lys = U(b, "Lys");
+		auto pick = [&](Unit& u, int page, const char* id) {
+			const auto rows = Training(b, u, page);
+			for (int r = 0; r < static_cast<int>(rows.size()); ++r) if (rows[r].id == id) return Train(b, u, gear, page, r);
+			return false;
+		};
+		EXPECT(pick(lys, 3, "chrono") && lys.job.second == "chrono" && b.AbFor(lys, "haste").lv == 1, "the kit can still be borrowed");
+		EXPECT(pick(lys, 1, "chrono") && lys.cls == "chrono" && lys.job.second.empty(), "or taken as the main class");
+		EXPECT(std::count(lys.spells.begin(), lys.spells.end(), "haste") == 1, "never listed twice");
+		EXPECT(pick(lys, 1, "cleric") && std::find(lys.spells.begin(), lys.spells.end(), "haste") == lys.spells.end(), "a White Mage again, without time magic");
+		Unit& orin = U(b, "Orin");
+		orin.job.jp = 30;
+		EXPECT(b.Learn(orin, "haste"), "the Time Mage ranks up");
+		const PartyXP xp = b.CollectXP();
+		Battle next = Battle::FromStage(Stages()[1], 7, &xp);
+		EXPECT(U(next, "Orin").cls == "chrono" && next.AbFor(U(next, "Orin"), "haste").lv == 2, "and keeps it in the next chapter");
 	}
 	// haste and slow change the clock and clear each other; neither touches movement
 	{
 		Battle b = FlatBoard();
-		Unit& lys = U(b, "Lys");
+		Unit& lys = U(b, "Lys"); // any caster will do
+		lys.spells = {"haste", "slow", "gravwell"};
 		Unit& ally = U(b, "Aldric");
 		Unit& foe = U(b, "Snik");
 		Put(lys, 3, 5);
@@ -1658,7 +1693,8 @@ static void TestTimeMage()
 	// Gravity Well hurts, then gathers
 	{
 		Battle b = FlatBoard();
-		Unit& lys = U(b, "Lys");
+		Unit& lys = U(b, "Lys"); // any caster will do
+		lys.spells = {"haste", "slow", "gravwell"};
 		Unit& ally = U(b, "Aldric");
 		Unit& one = U(b, "Snik");
 		Unit& two = U(b, "Grub");

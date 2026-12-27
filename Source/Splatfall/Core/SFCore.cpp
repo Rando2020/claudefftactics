@@ -353,9 +353,9 @@ const std::map<std::string, Item>& Items()
 		add("visored_helm", "Visored Helm", Slot::Head, "knight",                            {4, 0, 0, 0, 2, 0, 0, 0, 0}, "The plume was Seren's idea.");
 		add("lion_tabard", "Lion Tabard", Slot::Body, "knight",                              {8, 0, 0, 0, 3, 1, 0, 0, 0}, "Plate under the colours of the Hollow.");
 		add("squire_belt", "Squire's Belt", Slot::Accessory, "",                             {3, 0, 0, 0, 0, 0, 0, 0, 0}, "Sturdy. Holds everything up.");
-		add("oak_staff", "Oak Staff", Slot::Weapon, "mage hexer",                            {0, 4, 0, 3, 0, 0, 0, 0, 0}, "A river stone set in old oak.");
-		add("star_hat", "Starfall Hat", Slot::Head, "mage hexer",                            {0, 6, 0, 1, 0, 1, 0, 0, 0}, "Wide enough to keep the ash off.");
-		add("star_robe", "Starfall Robe", Slot::Body, "mage hexer",                          {4, 6, 0, 0, 1, 3, 0, 0, 0}, "Stitched with the summer constellations.");
+		add("oak_staff", "Oak Staff", Slot::Weapon, "mage hexer chrono",                            {0, 4, 0, 3, 0, 0, 0, 0, 0}, "A river stone set in old oak.");
+		add("star_hat", "Starfall Hat", Slot::Head, "mage hexer chrono",                            {0, 6, 0, 1, 0, 1, 0, 0, 0}, "Wide enough to keep the ash off.");
+		add("star_robe", "Starfall Robe", Slot::Body, "mage hexer chrono",                          {4, 6, 0, 0, 1, 3, 0, 0, 0}, "Stitched with the summer constellations.");
 		add("focus_ring", "Focus Ring", Slot::Accessory, "",                                 {0, 4, 0, 0, 0, 0, 0, 0, 0}, "Warm to the touch after a cast.");
 		add("sun_mace", "Sun Mace", Slot::Weapon, "cleric",                                  {0, 0, 2, 2, 0, 0, 0, 0, 0}, "Blessed at the chapel, before it sank.");
 		add("pilgrim_veil", "Pilgrim's Veil", Slot::Head, "cleric",                          {2, 4, 0, 0, 0, 2, 0, 0, 0}, "White linen and a blue stone.");
@@ -379,7 +379,7 @@ const std::map<std::string, Item>& Items()
 		add("cinder_boots", "Cinder Boots", Slot::Accessory, "",                             {0, 0, 0, 0, 1, 0, 0, 0, 0}, "Walk through fire unharmed.").fireproof = true;
 		add("frost_greaves", "Frostspike Greaves", Slot::Accessory, "",                      {0, 0, 0, 0, 1, 0, 0, 0, 1}, "Spiked soles. Ice can't move you.").sureFooted = true;
 		add("lionheart", "Lionheart", Slot::Weapon, "knight",                                {4, 0, 5, 0, 0, 0, 0, 0, 0}, "It remembers every hand that held it.");
-		add("tidecaller", "Tidecaller", Slot::Weapon, "mage",                                {0, 8, 0, 5, 0, 1, 0, 0, 0}, "Thawed out of the Mere, still dripping.");
+		add("tidecaller", "Tidecaller", Slot::Weapon, "mage chrono",                                {0, 8, 0, 5, 0, 1, 0, 0, 0}, "Thawed out of the Mere, still dripping.");
 		add("dawnbringer", "Dawnbringer", Slot::Weapon, "cleric",                            {4, 4, 3, 4, 0, 0, 0, 0, 0}, "Holy ground answers it.");
 		add("mirror_mail", "Mirror Mail", Slot::Body, "knight cleric",                       {12, 0, 0, 0, 4, 4, 0, 0, 0}, "Hexes slide off it.");
 		return m;
@@ -409,6 +409,7 @@ const std::map<std::string, std::vector<std::string>>& Outfits()
 		{"knight", {"squire_sword", "visored_helm", "lion_tabard", "squire_belt"}},
 		{"mage", {"oak_staff", "star_hat", "star_robe", "focus_ring"}},
 		{"cleric", {"sun_mace", "pilgrim_veil", "sun_vestments", "prayer_bell"}},
+		{"chrono", {"oak_staff", "star_hat", "star_robe", "focus_ring"}},
 		{"goblin", {"rusty_dagger", "raider_cap", "raider_leathers", "red_scarf"}},
 		{"brute", {"spiked_club", "horned_helm", "fur_harness", "war_belt"}},
 		{"hexer", {"void_staff", "rune_hood", "hex_shroud", "rose_brooch"}},
@@ -557,7 +558,6 @@ Battle BuildBattle(uint32_t seed, const char* const* rows, const std::vector<std
 		if (u.name == "Vael") for (const char* skill : {"downpour", "flashfreeze"}) u.spells.push_back(skill);
 		// Seren sets out as a Landshaper too. The party can hand it to anyone before a battle.
 		if (r.team == Team::Player && u.name == "Seren") { u.job.second = "shaper"; AddSecond(u); }
-		if (r.team == Team::Player && u.name == "Lys") { u.job.second = "chrono"; AddSecond(u); }
 		b.units.push_back(u);
 	}
 	return b;
@@ -670,7 +670,7 @@ const std::vector<Stage>& Stages()
 			{
 				{"Aldric", "knight", Team::Player, 3, 2}, {"Seren", "mage", Team::Player, 1, 1}, {"Lys", "cleric", Team::Player, 2, 0},
 				{"Snik", "goblin", Team::Enemy, 8, 7}, {"Grub", "goblin", Team::Enemy, 10, 8}, {"Morg", "brute", Team::Enemy, 9, 10},
-				{"Rowan", "ranger", Team::Player, 4, 1},
+				{"Rowan", "ranger", Team::Player, 4, 1}, {"Orin", "chrono", Team::Player, 2, 1},
 			},
 			{
 				{2,6,Field::Wet,12,0}, {1,6,Field::Wet,12,0}, {3,6,Field::Wet,12,0},
@@ -712,7 +712,7 @@ const std::vector<Stage>& Stages()
 			{
 				{"Aldric", "knight", Team::Player, 1, 5}, {"Seren", "mage", Team::Player, 0, 3}, {"Lys", "cleric", Team::Player, 1, 7},
 				{"Vael", "hexer", Team::Enemy, 11, 5}, {"Snik", "goblin", Team::Enemy, 10, 3, 1}, {"Grub", "goblin", Team::Enemy, 10, 8, 1},
-				{"Rowan", "ranger", Team::Player, 1, 4},
+				{"Rowan", "ranger", Team::Player, 1, 4}, {"Orin", "chrono", Team::Player, 0, 5},
 			},
 			{}, // the ice sheet is added below
 			{
@@ -748,7 +748,7 @@ const std::vector<Stage>& Stages()
 				{"Aldric", "knight", Team::Player, 5, 1}, {"Seren", "mage", Team::Player, 4, 0}, {"Lys", "cleric", Team::Player, 7, 1},
 				{"Vael", "hexer", Team::Enemy, 5, 9, 1}, {"Morg", "brute", Team::Enemy, 6, 8},
 				{"Snik", "goblin", Team::Enemy, 3, 7}, {"Grub", "goblin", Team::Enemy, 8, 7},
-				{"Rowan", "ranger", Team::Player, 6, 0},
+				{"Rowan", "ranger", Team::Player, 6, 0}, {"Orin", "chrono", Team::Player, 5, 0},
 			},
 			{
 				{5, 8, Field::Holy, LASTING, 4}, {6, 8, Field::Holy, LASTING, 4},
@@ -1369,11 +1369,12 @@ std::vector<TrainingRow> Training(const Battle& b,const Unit& u,int page)
 	{
 		const auto& c=Classes().at(school.key);
 		const std::string key=school.key;
-		const bool extra=key=="shaper" || key=="chrono"; // no character art yet, so these are taken as a second class
+		const bool extra=key=="shaper"; // no character art yet, so this is only taken as a second class
+		const bool seconds=extra || key=="chrono"; // a Time Mage can be either
 		const bool current=u.cls==key || (extra && u.job.second==key);
-		if (page==3 && extra) rows.push_back({school.key,std::string(school.name)+"   second class",
+		if (page==3 && seconds && u.cls!=key) rows.push_back({school.key,std::string(school.name)+"   second class",
 			key=="chrono" ? "Adds Haste, Slow and Gravity Well. Select again to take it off." :
-			"Adds Downpour, Flash Freeze, Gale, Rockfall and Land's Wrath. Select again to take it off.",current?"Active":"Equip",true});
+			"Adds Downpour, Flash Freeze, Gale, Rockfall and Land's Wrath. Select again to take it off.",u.job.second==key?"Active":"Equip",true});
 		const bool known=school.perk && u.job.learned.count(school.perk)>0;
 		if (page==1 && !extra) rows.push_back({school.key,school.name,
 			"Standard kit   HP "+std::to_string(c.hp)+"   MP "+std::to_string(c.mp)+"   Attack "+std::to_string(c.pa)+"   Magic "+std::to_string(c.ma),
@@ -1426,6 +1427,7 @@ bool Train(Battle& b,Unit& u,PartyGear& gear,int page,int row)
 	if (page==1)
 	{
 		u.cls=u.job.primary=id;
+		if (u.job.second==id) u.job.second.clear();
 		const auto& list=Classes().at(id).spells;
 		if (std::find(list.begin(),list.end(),u.job.secondary)!=list.end()) u.job.secondary.clear();
 		for (auto& slot:u.gear)
@@ -2242,7 +2244,7 @@ ActionResult Battle::Perform(Unit& caster, const Resolved& ab, int tx, int tz)
 			res.leveled = true;
 			res.gains.hp = 3;
 			res.gains.mp = 1;
-			if (caster.cls=="mage" || caster.cls=="cleric" || caster.cls=="hexer") res.gains.ma = 1;
+			if (caster.cls=="mage" || caster.cls=="cleric" || caster.cls=="hexer" || caster.cls=="chrono") res.gains.ma = 1;
 			else res.gains.pa = 1;
 			AddStats(job.growth,res.gains,1);
 			RefreshStats(caster);
