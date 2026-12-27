@@ -320,10 +320,10 @@ void ASFUnitActor::TickPuppet(float DeltaSeconds)
 	if (BodyMid)
 	{
 		const float Grand = CastT > 0.f && bGrandCast ? .55f * FMath::Sin(UE_PI * (1.f - CastT / CastDuration)) : 0.f;
-		BodyMid->SetVectorParameterValue(TEXT("Flash"), FlashT > 0.f ? FLinearColor(2.2f, 1.9f, 1.5f, FlashT * .85f) : FLinearColor(1.f, 1.f, 1.f, 0.f));
+		BodyMid->SetVectorParameterValue(TEXT("Flash"), FlashT > 0.f ? FLinearColor(2.2f, 1.9f, 1.5f, FlashT * .7f) : FLinearColor(1.f, 1.f, 1.f, 0.f));
 		BodyMid->SetVectorParameterValue(TEXT("Tint"), FLinearColor(1.f + Grand, 1.f + Grand * .92f, 1.f + Grand * .7f, 1.f)); // lit by its own spell
 	}
-	FlashT = FMath::Max(0.f, FlashT - DeltaSeconds * 5.f);
+	FlashT = FMath::Max(0.f, FlashT - DeltaSeconds * 9.f);
 	if (RingMid)
 	{
 		RingMid->SetScalarParameterValue(TEXT("Active"), RingGlow);
@@ -559,7 +559,7 @@ void ASFUnitActor::Tick(float DeltaSeconds)
 	// hit flash: push the base colour into HDR so bloom catches it
 	if (FlashT > 0.f)
 	{
-		FlashT = FMath::Max(0.f, FlashT - DeltaSeconds * 5.f);
+		FlashT = FMath::Max(0.f, FlashT - DeltaSeconds * 9.f);
 		for (int32 i = 0; i < Mids.Num(); ++i) Mids[i]->SetVectorParameterValue(TEXT("Color"), BaseColors[i] * (1.f + FlashT * 4.f));
 	}
 

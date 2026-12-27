@@ -12,7 +12,7 @@ enum class Blow { Blunt, Fire, Frost, Thunder, Gravity, Holy, Shadow };
 struct BodyReaction
 {
 	static constexpr float MAX_OFFSET = 38.f; // a tile is 100 across: the feet never leave it
-	static constexpr float WALL_GAP = 20.f;   // where whatever blocked a shove is felt
+	static constexpr float WALL_GAP = 10.f;   // where whatever blocked a shove is felt
 	static constexpr float MAX_LEAN = 34.f;   // degrees
 
 	float mass = 1.f;             // brute 1.6, goblin 0.8
@@ -29,18 +29,18 @@ struct BodyReaction
 		force = std::min(force, 1.f) / std::max(mass, .25f);
 		Aim(dx, dz);
 		wall = false;
-		convulse = 0.f;
-		float push = 560.f, up = 0.f, tip = 330.f, crush = 1.4f;
-		stiff = 170.f;
+		convulse = hold = 0.f;
+		float push = 560.f, up = 0.f, tip = 480.f, crush = 1.4f;
+		stiff = 110.f;
 		switch (blow)
 		{
 		case Blow::Blunt: up = 90.f; break;
-		case Blow::Fire: push = 620.f; up = 230.f; tip = 390.f; break;                 // blown off their feet
-		case Blow::Frost: push = 230.f; tip = 90.f; crush = .5f; stiff = 420.f; break; // seizes up
-		case Blow::Thunder: push = 150.f; tip = 120.f; crush = 1.f; convulse = 7.f * force; break;
-		case Blow::Gravity: push = 700.f; tip = 440.f; crush = -1.6f; stiff = 90.f; break; // drawn out toward the well
-		case Blow::Holy: push = 180.f; tip = 110.f; crush = 4.2f; break;               // pressed down
-		case Blow::Shadow: push = 420.f; tip = 280.f; crush = 2.2f; stiff = 120.f; break;
+		case Blow::Fire: push = 620.f; up = 230.f; tip = 540.f; break;                 // blown off their feet
+		case Blow::Frost: push = 230.f; tip = 300.f; crush = .5f; hold = .5f; break; // seizes up mid-recoil
+		case Blow::Thunder: push = 150.f; tip = 140.f; crush = 1.f; convulse = 8.f + 9.f * force; break;
+		case Blow::Gravity: push = 700.f; tip = 520.f; crush = -1.6f; stiff = 80.f; break; // drawn out toward the well
+		case Blow::Holy: push = 180.f; tip = 140.f; crush = 6.5f; break;               // pressed down
+		case Blow::Shadow: push = 420.f; tip = 420.f; crush = 2.2f; stiff = 90.f; break;
 		}
 		vx = dirX * push * force;
 		vz = dirZ * push * force;
@@ -52,7 +52,7 @@ struct BodyReaction
 	// A shove that had nowhere to go: into the obstacle and back.
 	void Slam(float dx, float dz, float force)
 	{
-		Strike(dx, dz, force, Blow::Blunt);
+		Strike(dx, dz, std::max(force, .6f * std::max(mass, 1.f)), Blow::Blunt); // always hard enough to reach it
 		wall = dirX != 0.f || dirZ != 0.f;
 	}
 
@@ -81,14 +81,14 @@ struct BodyReaction
 	bool Resting() const { return !live; }
 	void Reset()
 	{
-		x = z = lift = lean = squash = vx = vz = vLift = vLean = vSquash = convulse = 0.f;
+		x = z = lift = lean = squash = vx = vz = vLift = vLean = vSquash = convulse = hold = 0.f;
 		wall = live = false;
 	}
 
 private:
 	float vx = 0.f, vz = 0.f, vLift = 0.f, vLean = 0.f, vSquash = 0.f;
 	float spineX = 0.f, spineZ = 0.f; // the sprung offset, before the convulsion on top
-	float stiff = 170.f, convulse = 0.f, clock = 0.f;
+	float stiff = 170.f, convulse = 0.f, hold = 0.f, clock = 0.f;
 	bool wall = false, live = false;
 
 	void Aim(float dx, float dz)
@@ -102,6 +102,8 @@ private:
 
 	void Tick(float h)
 	{
+		// Frozen stiff at the far end of the recoil.
+		if (hold > 0.f && vLean <= 0.f) { hold -= h; vx = vz = vLean = vSquash = 0.f; return; }
 		const float damp = 1.15f * std::sqrt(stiff); // a little under critical: one small overshoot
 		vx += (-stiff * spineX - damp * vx) * h;
 		vz += (-stiff * spineZ - damp * vz) * h;
@@ -117,6 +119,7 @@ private:
 				vx -= dirX * speed * 1.9f;
 				vz -= dirZ * speed * 1.9f;
 				vSquash = std::max(vSquash, 3.f);
+				vLean -= 260.f; // whipped back upright and past it
 				wall = false;
 			}
 		}
@@ -135,13 +138,13 @@ private:
 				vSquash = std::max(vSquash, std::min(hit / 90.f, 2.4f));
 			}
 		}
-		vLean += (-150.f * lean - 14.f * vLean) * h;
+		vLean += (-75.f * lean - 9.5f * vLean) * h;
 		lean = std::min(std::max(lean + vLean * h, -MAX_LEAN), MAX_LEAN);
 		vSquash += (-260.f * squash - 17.f * vSquash) * h;
 		squash = std::min(std::max(squash + vSquash * h, -.22f), .3f);
 
 		clock += h;
-		convulse *= std::exp(-4.2f * h);
+		convulse *= std::exp(-3.f * h);
 		const float jerk = convulse > .1f ? convulse * std::sin(clock * 88.f) : 0.f;
 		const float jolt = convulse > .1f ? convulse * std::sin(clock * 61.f + 1.f) : 0.f;
 		const bool aimed = dirX != 0.f || dirZ != 0.f;

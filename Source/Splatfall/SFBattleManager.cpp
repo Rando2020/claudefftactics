@@ -2803,7 +2803,7 @@ void ASFBattleManager::ExecuteAttack(int32 CasterIdx, const sf::Resolved& Ab, in
 	for (int Id : R.paralyzed) Stunned.Add(Id);
 	for (int Id : R.numbed) Numbed.Add(Id);
 	// How each body takes its hit. Whether it is thrown comes only from the shoves the rules report.
-	struct FBodyHit { FVector2D Way = FVector2D::ZeroVector; float Force = .5f; bool bBlocked = false; };
+	struct FBodyHit { FVector2D Way = FVector2D::ZeroVector; float Force = .5f; bool bBlocked = false; int32 Against = -1; };
 	TArray<FBodyHit> BodyHits;
 	const sf::Blow BlowKind = BlowOfAbility(Ab);
 	const bool bBurst = bWell || Ab.leap || (Ab.kind == sf::Kind::Mag && Ab.aoe > 0);
@@ -2818,12 +2818,20 @@ void ASFBattleManager::ExecuteAttack(int32 CasterIdx, const sf::Resolved& Ab, in
 		Take.Way = bBurst ? FVector2D(AtX - Tx, AtZ - Tz) : FVector2D(AtX - C.x, AtZ - C.z);
 		if (Take.Way.IsNearlyZero()) Take.Way = FVector2D(AtX - C.x, AtZ - C.z); // the middle of the burst
 		if (bWell) Take.Way = FVector2D(Tx - AtX, Tz - AtZ);
-		Take.Force = FMath::Clamp(.3f + 1.6f * H.amount / FMath::Max(1, Body.hpMax), .3f, 1.f);
+		Take.Force = FMath::Clamp(.4f + 1.4f * H.amount / FMath::Max(1, Body.hpMax), .4f, 1.f);
 		if (H.critical || Deaths.Contains(H.unit)) Take.Force = 1.f;
 		const bool bHolds = Body.st.iron > 0;
 		if (bHolds) Take.Force *= .4f;
 		const bool bShovable = Body.team != C.team || sf::Battle::PushesByFire(Ab);
 		Take.bBlocked = !bMovedOff && !bHolds && !Body.st.prison && Body.alive && bShovable && H.unit != C.id && sf::Battle::Pushes(Ab);
+		if (Take.bBlocked && !Take.Way.IsNearlyZero())
+		{
+			// whoever stands in the way feels it too
+			const bool bAlongX = FMath::Abs(Take.Way.X) >= FMath::Abs(Take.Way.Y);
+			const int32 NextX = AtX + (bAlongX ? FMath::Sign(FMath::RoundToInt32(Take.Way.X)) : 0);
+			const int32 NextZ = AtZ + (bAlongX ? 0 : FMath::Sign(FMath::RoundToInt32(Take.Way.Y)));
+			if (const sf::Unit* Other = Battle.UnitAt(NextX, NextZ)) Take.Against = Other->id;
+		}
 		BodyHits.Add(Take);
 	}
 	auto Land = [this, BodyHits, BlowKind, Hits, Deaths, LandedHits, ImpactOnce, Ranked, Shoves, BuffLabel, Stunned, Numbed, Exp = R.expEarned, Jp = R.jpEarned](int32 I) {
@@ -2863,6 +2871,8 @@ void ASFBattleManager::ExecuteAttack(int32 CasterIdx, const sf::Resolved& Ab, in
 			AddFloater(H.unit, FString::FromInt(H.amount), DmgColor, H.critical ? FString(TEXT("CRITICAL")) : H.dir == "front" || H.dir.empty() ? FString() : ToF(H.dir).ToUpper());
 			UnitActors[H.unit]->Flash();
 			UnitActors[H.unit]->TakeHit(BodyHits[I].Way, BodyHits[I].Force, BlowKind, BodyHits[I].bBlocked);
+			if (BodyHits[I].Against >= 0)
+				After(.07f, [this, Other = BodyHits[I].Against, Way = BodyHits[I].Way]() { UnitActors[Other]->TakeHit(Way, .4f, sf::Blow::Blunt); });
 			const sf::Unit& Struck = Battle.units[H.unit];
 			if (Stunned.Contains(H.unit) || Numbed.Contains(H.unit))
 				After(.45f, [this, Id = H.unit, bStun = Stunned.Contains(H.unit)]() {

@@ -716,7 +716,7 @@ void ASFBattleManager::TestImpact()
 				else { Body.x = Spare++; Body.z = 0; }
 				Body.alive = true;
 				Body.st = sf::Status{};
-				Body.hp = Body.hpMax = 120;
+				Body.hp = Body.hpMax; // real health: force depends on the share lost
 				UnitActors[I]->SetActorLocation(TileTop(Body.x, Body.z));
 				UnitActors[I]->SetShown(true);
 			}

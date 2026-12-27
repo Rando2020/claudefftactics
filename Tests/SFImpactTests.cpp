@@ -63,9 +63,9 @@ int main()
 		const Peak f = Run(fire), k = Run(blunt), c = Run(frost), t = Run(bolt), g = Run(pull), h = Run(holy);
 		EXPECT(f.lift > k.lift * 1.5f, "fire lifts them off their feet");
 		EXPECT(c.along < k.along * .6f && c.lift == 0.f, "frost locks the body");
-		EXPECT(t.side > 1.f, "thunder makes them convulse");
+		EXPECT(t.side > 5.f, "thunder makes them convulse");
 		EXPECT(g.back < -8.f, "gravity drags them toward the well");
-		EXPECT(h.squash > k.squash, "holy light presses them down");
+		EXPECT(h.squash > k.squash * 1.5f, "holy light presses them down");
 	}
 	{
 		BodyReaction s;
@@ -96,6 +96,34 @@ int main()
 		BodyReaction b;
 		for (int i = 0; i < 12; ++i) { b.Strike(1.f, 0.f, 1.f, Blow::Fire); b.Step(.03f); }
 		EXPECT(b.x <= BodyReaction::MAX_OFFSET && Run(b).lift < 80.f && b.Resting(), "a flurry stays bounded");
+	}
+	{
+		// the white hit flash lasts about a tenth of a second: the lean has to outlast it
+		BodyReaction b;
+		b.Strike(1.f, 0.f, .5f, Blow::Blunt);
+		float peak = 0.f, late = 0.f;
+		for (int i = 1; i <= 60; ++i) { b.Step(1.f / 60.f); peak = std::max(peak, b.lean); if (i == 13) late = b.lean; }
+		EXPECT(peak > 12.f && late > peak * .6f, "a middling hit still leans well after the flash");
+	}
+	{
+		BodyReaction weak, brute;
+		brute.mass = 1.6f;
+		weak.Slam(1.f, 0.f, .3f);
+		brute.Slam(1.f, 0.f, .3f);
+		EXPECT(Run(weak).back < -2.f && Run(brute).back < -1.f, "every blocked shove reaches the obstacle and rebounds");
+	}
+	{
+		BodyReaction ice, steel;
+		ice.Strike(1.f, 0.f, .6f, Blow::Frost);
+		steel.Strike(1.f, 0.f, .6f, Blow::Blunt);
+		float held = 0.f, low = 99.f, high = 0.f;
+		for (int i = 1; i <= 27; ++i)
+		{
+			ice.Step(1.f / 60.f); steel.Step(1.f / 60.f);
+			if (i >= 15) { low = std::min(low, ice.lean); high = std::max(high, ice.lean); held = ice.lean; }
+		}
+		EXPECT(low > 4.f && high - low < .5f && held > steel.lean, "frost holds the body mid-recoil");
+		EXPECT((Run(ice), ice.Resting()), "and then lets go");
 	}
 	std::printf("%d passed, %d failed\n", Passed, Failed);
 	return Failed ? 1 : 0;
