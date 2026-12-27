@@ -362,7 +362,7 @@ void ASFBattleManager::CastLab()
 	const bool Cluster = (Lab.Formation == 2 || (Lab.Formation==0 && Id==TEXT("judgment"))) && Fx.Aoe > 0 && !Ability.leap && Id != TEXT("slam");
 	const bool WindLine = Id == TEXT("windpiercer");
 	const int32 CountWanted = Lab.Formation == 1 ? 1 : WindLine ? 3 : Cluster ? 4 : 1 + Level.chain + Level.pierce;
-	const int32 Wanted = School==TEXT("guard") ? (Cluster ? 3 : 1) : (Id == TEXT("icewall") || Id == TEXT("beacon")) ? 0 : FMath::Min(UnitActors.Num() - 1, CountWanted);
+	const int32 Wanted = School==TEXT("guard") ? (Cluster ? 3 : 1) : (Id == TEXT("icewall") || Id == TEXT("beacon") || Id == TEXT("stonepillar")) ? 0 : FMath::Min(UnitActors.Num() - 1, CountWanted);
 	if (School==TEXT("guard"))
 	{
 		auto& Self = Fx.Hits.AddDefaulted_GetRef();
@@ -676,7 +676,7 @@ void ASFBattleManager::TestCombatStorm()
 	});
 }
 
-// -LandshaperTest: Rowan soaks, freezes and blows a foe along the ice through the real controls, then exits 0 on a pass.
+// -LandshaperTest: Rowan soaks the ground, a freeze stands in for Seren's ice, and Gale slides a foe into a Stone Pillar, then exits 0 on a pass.
 void ASFBattleManager::TestLandshaper()
 {
 	Battle.rng.seed(7);
@@ -749,16 +749,18 @@ void ASFBattleManager::TestLandshaper()
 		After(.3f,[Shot] { Shot(TEXT("Land_3_AimFreeze.png")); });
 	});
 	After(7.5f,[this,Shot,CastAt,Rx,Rz] { CastAt("flashfreeze",Rx+3,Rz); After(2.f,[Shot] { Shot(TEXT("Land_4_Frozen.png")); }); });
-	After(10.5f,[this,Shot,Rx,Rz] { bActed = false; BeginTarget("gale",1); HoverTile(Rx+1,Rz); After(.3f,[Shot] { Shot(TEXT("Land_5_AimGale.png")); }); });
-	After(11.5f,[CastAt,Rx,Rz] { CastAt("gale",Rx+1,Rz); });
-	After(14.5f,[this,Shot,bMenu,Rx,Rz,Foe] {
+	After(10.f,[CastAt,Rx,Rz] { CastAt("stonepillar",Rx+4,Rz); });
+	After(13.f,[this,Shot,Rx,Rz] { bActed = false; BeginTarget("gale",1); HoverTile(Rx+1,Rz); After(.3f,[Shot] { Shot(TEXT("Land_5_AimGale.png")); }); });
+	After(14.f,[CastAt,Rx,Rz] { CastAt("gale",Rx+1,Rz); });
+	After(17.f,[this,Shot,bMenu,Rx,Rz,Foe] {
 		Shot(TEXT("Land_6_Slid.png"));
 		const auto& Pushed = Battle.units[Foe];
 		const bool bIce = Battle.FieldAt(Rx+2,Rz) == sf::Field::Ice && Battle.FieldAt(Rx+5,Rz) == sf::Field::Ice;
-		const bool bSlid = Pushed.x == Rx+6 && Pushed.z == Rz &&
-			FVector::Dist2D(UnitActors[Foe]->GetActorLocation(),TileTop(Rx+6,Rz)) < 5.f;
-		const bool bPass = bMenu && bIce && bSlid;
-		UE_LOG(LogTemp,Display,TEXT("Landshaper menu=%d frozen=%d slid=%d at=%d,%d passed=%d"),int32(bMenu),int32(bIce),int32(bSlid),Pushed.x,Pushed.z,int32(bPass));
+		const bool bRock = Battle.tiles[Rz][Rx+4].stone && Battle.tiles[Rz][Rx+4].blocked;
+		const bool bSlid = Pushed.x == Rx+3 && Pushed.z == Rz &&
+			FVector::Dist2D(UnitActors[Foe]->GetActorLocation(),TileTop(Rx+3,Rz)) < 5.f;
+		const bool bPass = bMenu && bIce && bRock && bSlid;
+		UE_LOG(LogTemp,Display,TEXT("Landshaper menu=%d frozen=%d pillar=%d slid=%d at=%d,%d passed=%d"),int32(bMenu),int32(bIce),int32(bRock),int32(bSlid),Pushed.x,Pushed.z,int32(bPass));
 		After(1.f,[bPass] { FPlatformMisc::RequestExitWithStatus(false,bPass ? 0 : 1); });
 	});
 }

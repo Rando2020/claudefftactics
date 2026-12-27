@@ -2443,8 +2443,12 @@ void ASFBattleManager::UpdateTargetHint()
 	}
 	if (Targeting.id=="sunthread" && !Aff.empty())
 		Line += (Reactions || Battle.units[Aff.front()].st.burn) ? TEXT("  Ward 8") : TEXT("  Ward 4");
-	if (Aff.empty() && sf::Battlefield(Targeting.id)) Line = ToF(Targeting.desc);
-	else if (Aff.empty()) Line += Targeting.leap ? TEXT("  leap here") : TEXT("  no one there");
+	const std::vector<sf::Step> Fanned = Battle.FannedTiles(Targeting, U, HoverX, HoverZ);
+	for (const sf::Step& Cell : Fanned) AoeSet.Add(sf::Battle::Key(Cell.x, Cell.z));
+	if (!Fanned.empty()) Line += FString::Printf(TEXT("  spreads fire to %d"), static_cast<int32>(Fanned.size()));
+	if (Targeting.id == "stonepillar") Line = Battle.ValidTarget(Targeting,U,HoverX,HoverZ) ? ToF(Targeting.desc) : FString(TEXT("Stone Pillar needs an empty tile"));
+	else if (Aff.empty() && sf::Battlefield(Targeting.id)) Line = ToF(Targeting.desc);
+	else if (Aff.empty() && Fanned.empty()) Line += Targeting.leap ? TEXT("  leap here") : TEXT("  no one there");
 	if ((Targeting.id == "haste" || Targeting.id == "slow") && !Aff.empty())
 	{
 		// Cast it on a copy so the turn order can show who moves up and who drops back.
@@ -2618,7 +2622,7 @@ void ASFBattleManager::ExecuteAttack(int32 CasterIdx, const sf::Resolved& Ab, in
 	Fx.Id = ToF(sf::ElementFX(Ab.id));
 	if (Ab.id=="anchorfall" || Ab.id=="stormdebt" || Ab.id=="sunthread") Fx.Id=ToF(Ab.id);
 	// Landshaping borrows the ice, line and ground impact effects. Downpour has its own rain below.
-	const bool bRain = Ab.id == "downpour", bGround = Ab.id == "rockfall" || Ab.id == "landswrath";
+	const bool bRain = Ab.id == "downpour", bGround = Ab.id == "rockfall" || Ab.id == "landswrath" || Ab.id == "stonepillar";
 	if (Ab.id == "flashfreeze") Fx.Id = TEXT("frost");
 	if (Ab.id == "gale") Fx.Id = TEXT("shockwave");
 	if (bGround) Fx.Id = TEXT("slam");

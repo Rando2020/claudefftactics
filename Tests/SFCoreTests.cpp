@@ -1759,6 +1759,79 @@ static void TestLandshaper()
 		b.Perform(m, b.AbFor(m, "gale"), 2, 5);
 		EXPECT(g.x == 5, "the slide stops at another unit");
 	}
+	// the kit: Stone Pillar is in, Flash Freeze has gone to whoever brings ice
+	{
+		std::vector<std::string> kit;
+		Battle b = Battle::FromStage(Stages()[0], 5);
+		for (const std::string& id : U(b, "Rowan").spells) if (Landshaping(id)) kit.push_back(id);
+		EXPECT(kit.size() == 5 && std::count(kit.begin(), kit.end(), "stonepillar") == 1 && std::count(kit.begin(), kit.end(), "flashfreeze") == 0, "five skills, no freeze of its own");
+	}
+	// Stone Pillar blocks the way, stops a slide, smothers fire and crumbles
+	{
+		Battle b = FlatBoard();
+		Unit& m = U(b, "Rowan");
+		Unit& g = U(b, "Snik");
+		Put(m, 1, 5);
+		Put(g, 2, 5);
+		m.mp = m.mpMax = 200;
+		g.hp = g.hpMax = 500;
+		for (int x = 3; x <= 8; ++x) b.Paint(x, 5, Field::Ice, 12, 0, m.team);
+		const Resolved pillar = b.AbFor(m, "stonepillar");
+		EXPECT(!b.ValidTarget(pillar, m, 2, 5), "not on top of someone");
+		const int mp = m.mp;
+		EXPECT(b.Perform(m, pillar, 2, 5).hits.empty() && m.mp == mp && !b.tiles[5][2].wall, "a refused cast is free");
+		const ActionResult r = b.Perform(m, pillar, 5, 5);
+		EXPECT(b.tiles[5][5].blocked && b.tiles[5][5].stone && b.FieldAt(5, 5) == Field::None && r.fields.size() == 1, "the rock stands and clears its tile");
+		EXPECT(m.mp == mp - 6 && r.jpEarned == 10, "costs 6 MP and earns JP");
+		EXPECT(!b.ValidTarget(pillar, m, 5, 5), "one rock per tile");
+		b.Perform(m, b.AbFor(m, "gale"), 2, 5);
+		EXPECT(g.x == 4 && g.z == 5, "the slide stops at the rock");
+		for (int i = 0; i < 6; ++i) b.EndTurn(m, false, false);
+		EXPECT(b.tiles[5][5].blocked, "stands for six turns after the caster's");
+		b.EndTurn(m, false, false);
+		EXPECT(!b.tiles[5][5].blocked && !b.tiles[5][5].stone && !b.tiles[5][5].wall, "then crumbles");
+		b.Paint(3, 7, Field::Holy, 12, 3, m.team);
+		EXPECT(!b.ValidTarget(pillar, m, 3, 7), "holy ground refuses it");
+		m.job.learned["stonepillar"] = 3;
+		b.Perform(m, b.AbFor(m, "stonepillar"), 3, 6);
+		EXPECT(b.tiles[6][3].wall == 11, "level 3 stands longer");
+	}
+	// Gale spreads fire downwind, one tile per level, and only where it can burn
+	{
+		Battle b = FlatBoard();
+		b.vegetated = true;
+		for (auto& row : b.tiles) for (Tile& t : row) t.grass = true;
+		Unit& m = U(b, "Rowan");
+		Unit& g = U(b, "Snik");
+		Put(m, 1, 5);
+		Put(g, 11, 11);
+		m.mp = m.mpMax = 200;
+		EXPECT(!b.ValidTarget(b.AbFor(m, "gale"), m, 3, 5), "nothing to blow on");
+		b.Paint(3, 5, Field::Fire, 5, 4, m.team);
+		EXPECT(!b.ValidTarget(b.AbFor(m, "gale"), m, 2, 5), "the wind has to reach the fire");
+		EXPECT(b.ValidTarget(b.AbFor(m, "gale"), m, 3, 5), "fire can be fanned with nobody there");
+		const ActionResult one = b.Perform(m, b.AbFor(m, "gale"), 3, 5);
+		EXPECT(one.fields.size() == 1 && b.FieldAt(4, 5) == Field::Fire && b.FieldAt(5, 5) == Field::None, "level 1 spreads one tile");
+		EXPECT(b.tiles[5][4].fieldPower == 4 && b.tiles[5][4].fieldTurns == 5, "it burns like the fire it came from");
+		m.job.learned["gale"] = 3;
+		b.Paint(7, 5, Field::Wet, 12, 0, m.team);
+		const ActionResult three = b.Perform(m, b.AbFor(m, "gale"), 4, 5);
+		EXPECT(three.fields.size() == 2 && b.FieldAt(6, 5) == Field::Fire && b.FieldAt(7, 5) == Field::Wet && b.FieldAt(8, 5) == Field::None, "wet ground stops it");
+		// a foe shoved out of the fire has it follow them
+		Battle c = FlatBoard();
+		c.vegetated = true;
+		for (auto& row : c.tiles) for (Tile& t : row) t.grass = true;
+		Unit& r = U(c, "Rowan");
+		Unit& f = U(c, "Snik");
+		Put(r, 1, 5);
+		Put(f, 3, 5);
+		f.hp = f.hpMax = 500;
+		c.Paint(3, 5, Field::Fire, 1, 4, r.team);
+		c.Perform(r, c.AbFor(r, "gale"), 3, 5);
+		EXPECT(f.x == 4 && c.FieldAt(4, 5) == Field::Fire && c.tiles[5][4].fieldTurns == FIREBALL_TURNS, "the flames chase the foe");
+		c.EndTurn(r, false, true);
+		EXPECT(c.FieldAt(3, 5) == Field::None && c.FieldAt(4, 5) == Field::Fire, "embers catch before the old fire dies");
+	}
 	// a knight's shove slides them too, and Frost Lance also freezes a puddle without hurting who stands in it
 	{
 		Battle b = FlatBoard();

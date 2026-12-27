@@ -25,6 +25,7 @@ inline const SpellStyle* StyleFor(const std::string& id, const std::string& job)
 		{"downpour", "terrain", "whoosh", "#318cca", "#a3faff", 5, 10},
 		{"flashfreeze", "ice", "zap", "#60dcff", "#efffff", 6, 10},
 		{"gale", "whoosh", "terrain", "#5acbad", "#caffdd", 7, 10},
+		{"stonepillar", "quake", "shield", "#a98a62", "#e6d3ac", 8, 12},
 		{"rockfall", "quake", "hit_heavy", "#bd692c", "#edcb82", 8, 10},
 		{"landswrath", "terrain", "quake", "#d79548", "#fff3ad", 3, 11},
 		{"haste", "buff", "whoosh", "#e8b04a", "#fff0c0", 7, 11},

@@ -43,6 +43,7 @@ struct Tile
 	bool grass = true;
 	int rubble = 0;
 	int wall = 0, beacon = 0, boltPower = 0, beaconRank = 0;
+	bool stone = false; // the wall here is a Stone Pillar, not ice
 	bool tree = false;
 	bool crystal = false;
 	Field field = Field::None;
@@ -370,6 +371,8 @@ public:
 	std::vector<Step> FieldFootprint(const Resolved& ab, const Unit& caster, int tx, int tz) const;
 	// Every tile a cast leaves painted. Freezing one tile of a puddle freezes all the wet ground joined to it.
 	std::vector<Step> PaintFootprint(const Resolved& ab, const Unit& caster, int tx, int tz) const;
+	// Tiles a Gale would set alight: each fire on its line spreads downwind, one tile per rank.
+	std::vector<Step> FannedTiles(const Resolved& ab, const Unit& caster, int tx, int tz) const;
 	Field PaintKind(const Resolved& ab) const;
 	bool CanCastOnGround(const Resolved& ab, const Unit& caster, int tx, int tz) const;
 	bool PaintsField(const Resolved& ab) const; // can target empty ground because it leaves terrain

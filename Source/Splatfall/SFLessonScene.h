@@ -32,6 +32,7 @@ struct Scene
 		case 83: return {58,38}; // Haste
 		case 84: return {9,62};  // Slow
 		case 85: return {43,20}; // Gravity Well
+		case 86: return {41,37}; // Stone Pillar
 		default: return {index,-1};
 		}
 	}
@@ -54,7 +55,7 @@ struct Scene
 			{"judgment",71},{"haven",72},{"trinity",73},
 			{"anchorfall",75},{"stormdebt",76},{"sunthread",77},{"downpour",78},
 			{"flashfreeze",79},{"gale",80},{"rockfall",81},{"landswrath",82},
-			{"haste",83},{"slow",84},{"gravwell",85}
+			{"haste",83},{"slow",84},{"gravwell",85},{"stonepillar",86}
 		};
 		const auto found=cells.find(id);
 		if (found==cells.end()) return -1;
@@ -105,7 +106,7 @@ struct Scene
 			place(6,6,"foe"); place(4,4,"knight");
 		}
 		else if (id=="frost" && rank==1) before.tiles[tz][tx].water=true;
-		else if (reach && !spell.leap && id!="icewall" && id!="firewall")
+		else if (reach && !spell.leap && id!="icewall" && id!="firewall" && id!="stonepillar")
 		{
 			auto& target=place(tx,tz,aid ? ally : "foe");
 			if (id=="rebirth") { target.alive=false; target.hp=0; }

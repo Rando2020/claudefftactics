@@ -99,7 +99,7 @@ for (int32 X=2;X<=8;++X) for (int32 Z=2;Z<=8;++Z)
 	if (Tile.field==sf::Field::Fire) Effect(0,P-FVector2D(0,12),36);
 	if (Tile.field==sf::Field::Holy) Effect(64,P-FVector2D(0,7),29);
 	if (Tile.rubble) Prop(5,P.X,P.Y+6,37);
-	if (Tile.wall || (Phase==1 && Id=="icewall" && Scene.area[Z][X])) Effect(17,P-FVector2D(0,18),55);
+	if (Tile.wall || (Phase==1 && Id=="icewall" && Scene.area[Z][X])) Effect(Tile.stone ? 41 : 17,P-FVector2D(0,18),55);
 	if (Phase==1 && Id=="firewall" && Scene.area[Z][X]) Effect(14,P-FVector2D(0,19),55);
 }
 if (!Phase || Id!="seraph") Outline(Aim,Phase ? Cream : Brass,2.9f);

@@ -645,8 +645,17 @@ void ASFHUD::DrawWorldOverlays(ASFBattleManager* M)
 			if (!Cell.wall && !Cell.beacon) continue;
 			const FVector P = Project(M->TileTop(X,Z) + FVector(0,0,10));
 			if (P.Z <= 0) continue;
-			const FLinearColor Tint = Cell.wall ? FLinearColor(.32f,.82f,1.f) : FLinearColor(.9f,.56f,1.f);
-			if (Cell.wall)
+			const FLinearColor Tint = Cell.stone ? FLinearColor(.78f,.66f,.48f) : Cell.wall ? FLinearColor(.32f,.82f,1.f) : FLinearColor(.9f,.56f,1.f);
+			if (Cell.stone)
+			{
+				// one squat boulder: a lit face and a shaded one, flat on top
+				const float Half = 27.f*s, Top = P.Y - 58.f*s;
+				const FLinearColor Shade(.3f,.23f,.17f);
+				Tri({P.X-Half,P.Y},{P.X+Half,P.Y},{P.X-Half*.6f,Top},Tint);
+				Tri({P.X+Half,P.Y},{P.X+Half*.5f,Top},{P.X-Half*.6f,Top},Tint);
+				Tri({P.X+Half*.2f,P.Y},{P.X+Half,P.Y},{P.X+Half*.5f,Top},Shade);
+			}
+			else if (Cell.wall)
 			{
 				for (int32 K = -1; K <= 1; ++K)
 				{

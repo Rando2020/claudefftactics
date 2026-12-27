@@ -45,7 +45,7 @@ const std::map<std::string, ClassDef>& Classes()
 		{"mage", {"Arcanist", 28, 48, 5, 15, 3, 8, 7, 3, 2, 1.f, {"fireball", "frost", "chain", "stormdebt", "cinder", "rime", "fulgur", "flare", "whiteout", "staticarc",
 			"firewall", "detonate", "prison", "icewall", "beacon", "conduction", "thermal", "tempest", "sunfall", "winterhold", "thundercrown"}}},
 		{"cleric", {"Cleric", 34, 40, 7, 12, 4, 8, 6, 4, 2, 1.f, {"renewal", "sunlance", "sanctuary", "sunthread", "mend", "purify", "protect", "shell", "radiance", "hallow", "veil", "rebirth", "seraph", "celestial", "revelation", "trinity", "daybreak", "judgment", "haven"}}},
-		{"shaper", {"Landshaper", 34, 40, 7, 13, 5, 6, 7, 4, 3, 1.f, {"downpour", "flashfreeze", "gale", "rockfall", "landswrath"}}},
+		{"shaper", {"Landshaper", 34, 40, 7, 13, 5, 6, 7, 4, 3, 1.f, {"downpour", "gale", "stonepillar", "rockfall", "landswrath"}}},
 		{"chrono", {"Time Mage", 32, 42, 5, 13, 4, 7, 7, 3, 3, 1.f, {"haste", "slow", "gravwell"}}},
 		{"goblin", {"Goblin", 34, 12, 11, 0, 4, 2, 9, 4, 3, .86f, {"bomb"}}},
 		{"brute", {"Ogre Brute", 56, 12, 16, 0, 8, 2, 5, 3, 2, 1.22f, {"slam"}}},
@@ -141,10 +141,14 @@ const std::map<std::string, Ability>& Abilities()
 			l3 = Lv(13, 1.3f, "Freeze a cross and every puddle it touches. Slows foes for two turns."); l3.aoe = 1; l3.slow = 2;
 			m["flashfreeze"] = Make("flashfreeze", "Flash Freeze", Kind::Mag, 5, 1, 0, {l1, l2, l3});
 			m["gale"] = Make("gale", "Gale", Kind::Mag, 4, 1, 0, {
-				Lv(6, .7f, "Blow a line of foes back one tile. On ice they slide to the end."),
-				Lv(9, .85f, "Blow a line of foes back two tiles. On ice they slide to the end."),
-				Lv(12, 1.f, "Blow a line of foes back three tiles. On ice they slide to the end.")});
+				Lv(6, .7f, "Blow a line of foes back one tile, and spread fire on the line one tile downwind."),
+				Lv(9, .85f, "Blow a line of foes back two tiles, and spread fire on the line two tiles downwind."),
+				Lv(12, 1.f, "Blow a line of foes back three tiles, and spread fire on the line three tiles downwind.")});
 			m["gale"].line = true;
+			m["stonepillar"] = Make("stonepillar", "Stone Pillar", Kind::Mag, 4, 1, 0, {
+				Lv(6, 0.f, "Raise a rock on an empty tile for six unit turns. It blocks the way and stops slides."),
+				Lv(8, 0.f, "Raise a rock on an empty tile for eight unit turns. It blocks the way and stops slides."),
+				Lv(10, 0.f, "Raise a rock on an empty tile for ten unit turns. It blocks the way and stops slides.")});
 			l1 = Lv(9, 1.05f, "Rubble over a cross. It costs double to cross and breaks ice."); l1.aoe = 1;
 			l2 = Lv(12, 1.25f, "Heavier rocks. Rubble costs double to cross and breaks ice."); l2.aoe = 1;
 			l3 = Lv(16, 1.35f, "Rubble over a wide area. Breaks ice."); l3.aoe = 2;
@@ -1114,6 +1118,26 @@ std::vector<Step> Battle::PaintFootprint(const Resolved& ab, const Unit& caster,
 	return cells;
 }
 
+std::vector<Step> Battle::FannedTiles(const Resolved& ab, const Unit& caster, int tx, int tz) const
+{
+	std::vector<Step> cells;
+	if (ab.id != "gale" || (tx != caster.x && tz != caster.z)) return cells;
+	const int dx = Sign(tx - caster.x), dz = Sign(tz - caster.z);
+	const int n = Manh(caster.x, caster.z, tx, tz);
+	for (int k = 1; k <= n; ++k)
+	{
+		if (FieldAt(caster.x + dx * k, caster.z + dz * k) != Field::Fire) continue;
+		// Another fire ends this one's run and carries on with its own.
+		for (int step = 1; step <= ab.lv; ++step)
+		{
+			const int x = caster.x + dx * (k + step), z = caster.z + dz * (k + step);
+			if (!CanIgnite(x, z) || FieldAt(x, z) != Field::None) break;
+			cells.push_back({x, z});
+		}
+	}
+	return cells;
+}
+
 bool Battle::CanCastOnGround(const Resolved& ab, const Unit& caster, int tx, int tz) const
 {
 	if (ab.id == "rockfall")
@@ -1121,6 +1145,7 @@ bool Battle::CanCastOnGround(const Resolved& ab, const Unit& caster, int tx, int
 		for (const Step& s : AoeTiles(ab, tx, tz)) if (CanHoldField(s.x, s.z)) return true;
 		return false;
 	}
+	if (ab.id == "gale") return !FannedTiles(ab, caster, tx, tz).empty();
 	if (!PaintsField(ab)) return false;
 	const Field f = PaintKind(ab);
 	for (const Step& s : FieldFootprint(ab, caster, tx, tz))
@@ -1217,7 +1242,7 @@ bool Battlefield(const std::string& id)
 
 bool Landshaping(const std::string& id)
 {
-	return id == "downpour" || id == "flashfreeze" || id == "gale" || id == "rockfall" || id == "landswrath";
+	return id == "downpour" || id == "flashfreeze" || id == "gale" || id == "stonepillar" || id == "rockfall" || id == "landswrath";
 }
 
 bool TimeMagic(const std::string& id)
@@ -1374,7 +1399,7 @@ std::vector<TrainingRow> Training(const Battle& b,const Unit& u,int page)
 		const bool current=u.cls==key || (extra && u.job.second==key);
 		if (page==3 && seconds && u.cls!=key) rows.push_back({school.key,std::string(school.name)+"   second class",
 			key=="chrono" ? "Adds Haste, Slow and Gravity Well. Select again to take it off." :
-			"Adds Downpour, Flash Freeze, Gale, Rockfall and Land's Wrath. Select again to take it off.",u.job.second==key?"Active":"Equip",true});
+			"Adds Downpour, Gale, Stone Pillar, Rockfall and Land's Wrath. Select again to take it off.",u.job.second==key?"Active":"Equip",true});
 		const bool known=school.perk && u.job.learned.count(school.perk)>0;
 		if (page==1 && !extra) rows.push_back({school.key,school.name,
 			"Standard kit   HP "+std::to_string(c.hp)+"   MP "+std::to_string(c.mp)+"   Attack "+std::to_string(c.pa)+"   Magic "+std::to_string(c.ma),
@@ -1641,7 +1666,7 @@ int Battle::ChainReach(int x, int z) const
 std::vector<int> Battle::Affected(const Resolved& ab, const Unit& caster, int tx, int tz) const
 {
 	std::vector<int> list;
-	if (ab.id == "icewall" || ab.id == "beacon") return list;
+	if (ab.id == "icewall" || ab.id == "beacon" || ab.id == "stonepillar") return list;
 	const Unit* primary = UnitAt(tx, tz);
 	if (ab.id=="rebirth")
 	{
@@ -1763,6 +1788,8 @@ bool Battle::ValidTarget(const Resolved& ab, const Unit& caster, int tx, int tz)
 	}
 	if ((ab.id=="guard" || ab.id=="bastion") && (tx!=caster.x || tz!=caster.z)) return false;
 	if (ab.id == "beacon") return CanHoldField(tx,tz) && !tiles[tz][tx].beacon;
+	if (ab.id == "stonepillar")
+		return CanHoldField(tx,tz) && !UnitAt(tx,tz) && !tiles[tz][tx].beacon && FieldAt(tx,tz) != Field::Holy;
 	if (ab.id == "icewall" || ab.id == "firewall")
 	{
 		for (const Step& s : AoeTiles(ab,tx,tz)) if (s.x == tx && s.z == tz) return true;
@@ -1932,7 +1959,7 @@ ActionResult Battle::Perform(Unit& caster, const Resolved& ab, int tx, int tz)
 	ActionResult res;
 	if (!ab.lv || ab.lv > SpellLv(caster, ab.id) || ab.mp > caster.mp) return res;
 	if (!caster.alive || caster.st.paralyzed || !ReadyFocus(caster,ab.id)) return res;
-	if ((Archery(ab.id) || ElementFX(ab.id)!=ab.id || Battlefield(ab.id) || Ultimate(ab.id) || TimeMagic(ab.id) || ab.id=="guard" || ab.leap) && !ValidTarget(ab,caster,tx,tz)) return res;
+	if ((Archery(ab.id) || ElementFX(ab.id)!=ab.id || Battlefield(ab.id) || Ultimate(ab.id) || TimeMagic(ab.id) || ab.id=="guard" || ab.id=="stonepillar" || ab.leap) && !ValidTarget(ab,caster,tx,tz)) return res;
 	FaceToward(caster, tx, tz);
 	res.hits = Resolve(ab, caster, tx, tz);
 	const bool paints = CanCastOnGround(ab, caster, tx, tz);
@@ -1944,6 +1971,15 @@ ActionResult Battle::Perform(Unit& caster, const Resolved& ab, int tx, int tz)
 			t.blocked = true;
 			t.wall = 7 + 2*(ab.lv-1); // includes caster's remaining turn
 		}
+	}
+	else if (ab.id == "stonepillar")
+	{
+		// The rock smothers whatever lay on the tile.
+		FieldChange change;
+		if (FieldAt(tx,tz) != Field::None && Paint(tx,tz,Field::None,0,0,caster.team,&change)) res.fields.push_back(change);
+		Tile& t = tiles[tz][tx];
+		t.blocked = t.stone = true;
+		t.wall = 7 + 2*(ab.lv-1); // includes caster's remaining turn
 	}
 	else if (ab.id == "beacon")
 	{
@@ -2195,7 +2231,20 @@ ActionResult Battle::Perform(Unit& caster, const Resolved& ab, int tx, int tz)
 			}
 			res.fields.push_back(c);
 		};
-		if (ab.id == "rockfall")
+		if (ab.id == "gale")
+		{
+			const int dx = Sign(tx - caster.x), dz = Sign(tz - caster.z);
+			for (const Step& s : FannedTiles(ab, caster, tx, tz))
+			{
+				// The tile upwind is the fire itself or one it has just lit.
+				const Tile source = tiles[s.z - dz][s.x - dx];
+				paint(s.x, s.z, Field::Fire, std::clamp(source.fieldTurns, FIREBALL_TURNS, FIRE_TURNS), source.fieldPower);
+				if (FieldAt(s.x, s.z) != Field::Fire) continue;
+				tiles[s.z][s.x].fireball = source.fireball;
+				tiles[s.z][s.x].freshCaster = caster.id;
+			}
+		}
+		else if (ab.id == "rockfall")
 		{
 			for (const Step& s : AoeTiles(ab, tx, tz))
 			{
@@ -2225,7 +2274,7 @@ ActionResult Battle::Perform(Unit& caster, const Resolved& ab, int tx, int tz)
 	if (ab.leap) FaceNearestFoe(caster);
 	// A landed action awards one share of experience and JP regardless of target count.
 	const bool connected = std::any_of(res.hits.begin(), res.hits.end(), [](const Hit& hit) { return !hit.miss; });
-	const bool placedTerrain = id == "icewall" || id == "beacon" ||
+	const bool placedTerrain = id == "icewall" || id == "beacon" || id == "stonepillar" ||
 		((Battlefield(id) || ElementFX(id) != id) && !res.fields.empty());
 	if (caster.team == Team::Player && (connected || placedTerrain))
 	{
@@ -2362,7 +2411,7 @@ std::vector<Hit> Battle::EndTurn(Unit& u, bool moved, bool acted)
 		{
 			Tile& t = tiles[z][x];
 			if (t.rubble) --t.rubble;
-			if (t.wall && !--t.wall) t.blocked = false;
+			if (t.wall && !--t.wall) t.blocked = t.stone = false;
 			if (!t.beacon || --t.beacon) continue;
 			if (Unit* victim = UnitAt(x,z))
 			{
@@ -2502,6 +2551,10 @@ AIPlan Battle::PlanAI(int unitIdx)
 					if (rain) land = std::min(4.f,changed * .6f);
 					else if (changed >= 3) land = std::min(10.f,changed * 1.6f);
 				}
+				if (ab.id == "gale")
+					for (const Step& c : FannedTiles(ab,u,t.x,t.z))
+						if (const Unit* over = UnitAt(c.x,c.z))
+							if (!over->fireproof) land += over->team == u.team ? -6.f : 4.f;
 				if (aff.empty() && land <= 0.f) continue;
 				float v = land;
 				const bool pushes = Pushes(ab), thunder = ElementFX(ab.id) == "chain";
