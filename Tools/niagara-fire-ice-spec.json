@@ -1,0 +1,66 @@
+{
+  "schema": "niagara-review-v1",
+  "status": "PROPOSED_NOT_BUILT",
+  "engine": "Unreal 5.9",
+  "source": "SFSpellFX.cpp::PrepareCastEffects",
+  "effects": [
+    {
+      "id": "fireball",
+      "assets": [
+        "NS_Spell_Fire_HybridWindup",
+        "NS_FireSpell_Hybrid",
+        "NS_Spell_Fire_HybridImpact",
+        "NS_Spell_Fire_HybridAftermath"
+      ],
+      "visual": "sharp flame impact, angular embers, restrained residual ash"
+    },
+    {
+      "id": "frost",
+      "assets": [
+        "NS_Spell_Ice_BurstWindup",
+        "NS_IceSpell_Burst",
+        "NS_Spell_Ice_BurstImpact",
+        "NS_Spell_Ice_BurstAftermath"
+      ],
+      "visual": "crystalline projectile, angular ice impact, restrained frost residue"
+    }
+  ],
+  "userParameters": [
+    {
+      "name": "User.TileSize",
+      "type": "float",
+      "value": "Size"
+    },
+    {
+      "name": "User.Density",
+      "type": "float",
+      "value": "0.5 low quality, otherwise 1"
+    },
+    {
+      "name": "User.Radius",
+      "type": "float",
+      "value": "Aoe+0.5"
+    },
+    {
+      "name": "User.Power",
+      "type": "float",
+      "value": "1/1.25/1.6 rank"
+    }
+  ],
+  "maxActive": 4,
+  "authority": "Gameplay Land callbacks, never particles",
+  "required": [
+    "read-only editor asset inspection",
+    "approval of exact package edits and backups",
+    "SplatfallEditor compile",
+    "FX Lab headless test",
+    "FX Lab screenshot suite",
+    "Unreal Insights GPU timings",
+    "live battle validation"
+  ],
+  "blockers": [
+    "no local Unreal editor access in this chat",
+    "no exact existing .uasset graph inspection",
+    "no GPU performance measurements"
+  ]
+}

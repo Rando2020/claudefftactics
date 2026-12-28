@@ -1,0 +1,1 @@
+const s=require('./niagara-fire-ice-spec.json');const assert=require('node:assert/strict');assert.equal(s.effects.length,2);for(const e of s.effects){assert.equal(e.assets.length,4);assert.ok(e.assets.every(n=>/^NS_[A-Za-z0-9_]+$/.test(n)))}assert.equal(s.userParameters.length,4);assert.equal(s.maxActive,4);console.log('STATIC_NIAGARA_SPEC_OK')
